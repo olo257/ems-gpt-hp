@@ -240,7 +240,7 @@ class Store:
         with self.connection() as conn,conn.cursor() as cur:
             cur.execute("SELECT hour_start_utc,candidate_kwh,core_hourly_proxy_kwh,persistence_kwh FROM "+PREFIX+
                         "forecast_hourly WHERE forecast_id=%s ORDER BY hour_start_utc LIMIT 48",(batch["forecast_id"],))
-            return {"batch":batch,"steps":cur.fetchall()}
+            return {"batch":batch,"steps":list(cur.fetchall())}
 
     def overview(self,tz,now):
         with self.connection() as conn,conn.cursor() as cur:
