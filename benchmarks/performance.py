@@ -9,8 +9,8 @@ from pathlib import Path
 import statistics
 from ems_gpt_hp.demo import run_demo
 from ems_gpt_hp.hourly import issue, backtest
-from test_hourly import synthetic_quarters
-from test_hybrid import synthetic_quarters
+from test_hourly import synthetic_quarters as synthetic_hp_quarters
+from test_hybrid import synthetic_quarters as synthetic_hybrid_quarters
 from ems_gpt_hp.hybrid import calibrate, Hybrid, scenario
 from ems_gpt_hp.house_pilot import pilot
 from ems_gpt_hp.data import SLOT
@@ -32,11 +32,11 @@ def main():
     arch=platform.machine()
     if args.expect_arch and arch != args.expect_arch:
         raise SystemExit(f"Wrong native architecture: {arch}")
-    rows=synthetic_quarters()
+    rows=synthetic_hp_quarters()
     thermal,t=measure(run_demo,3)
     hourly,i=measure(lambda:issue(rows,rows[-1].start),5)
     validation,v=measure(lambda:backtest(rows),3)
-    quarters=synthetic_quarters()
+    quarters=synthetic_hybrid_quarters()
     hybrid,h=measure(lambda:calibrate(quarters),5)
     fitted=Hybrid.from_dict(h["model_parameters"])
     t0=quarters[-1].start+SLOT
