@@ -15,7 +15,7 @@ from .telemetry import Quarter, UNITS, LIMITS, EVENT_KEYS, _mode
 MINUTE=timedelta(minutes=1)
 HOUR=timedelta(hours=1)
 UTC=timezone.utc
-HA_STATE_URL="http://supervisor/core/api/states"
+HA_STATE_URL="http://supervisor/core/api/template"
 MAX_RESPONSE=12*1024*1024
 NUMERIC=tuple(UNITS)
 FLAGS=EVENT_KEYS
@@ -65,14 +65,22 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):
         raise ValueError("HA redirect denied")
 
-def get_states(token):
-    """One explicit GET. No arbitrary URL, POST, service or MQTT path.
-    HA Supervisor token has broader rights than this implementation.
+def get_states(token,mapping):
+    """Fixed read-only HA template evaluation; never call a service or state-write endpoint.
+    Rendering the state object avoids stale serialized last_reported timestamps.
     """
     if not token:
         raise ValueError("Supervisor token missing")
+    ids=json.dumps(list(validate_entities(mapping).values()),ensure_ascii=True)
+    template=("{% set ns = namespace(rows=[]) %}{% for eid in "+ids+
+        " %}{% set s = states[eid] %}{% if s is defined and s is not none %}"
+        "{% set ns.rows = ns.rows + [{'entity_id':eid,'state':s.state,"
+        "'attributes':{'unit_of_measurement':s.attributes.get('unit_of_measurement')},"
+        "'last_reported':s.last_reported.isoformat(),'last_updated':s.last_updated.isoformat()}] %}"
+        "{% endif %}{% endfor %}{{ ns.rows | to_json }}")
     request=urllib.request.Request(HA_STATE_URL,headers={"Authorization":"Bearer "+token,
-                          "Accept":"application/json"},method="GET")
+                          "Accept":"application/json","Content-Type":"application/json"},
+                          data=json.dumps({"template":template}).encode("utf-8"),method="POST")
     opener=urllib.request.build_opener(NoRedirect())
     with opener.open(request,timeout=10) as response:
         payload=response.read(MAX_RESPONSE+1)
@@ -136,7 +144,7 @@ def decode_snapshot(states,mapping,captured):
             state="UNKNOWN";issues[key]="UNKNOWN_STATE"
         row[key]=state
     row["numeric_present"]=sum(row[k] is not None for k in NUMERIC)
-    row["quality_json"]=json.dumps({"source":"HA_GET_STATES_MINUTE_SNAPSHOT",
+    row["quality_json"]=json.dumps({"source":"HA_TEMPLATE_MINUTE_SNAPSHOT",
                            "flag_evidence":"CURRENT_STATE_AT_POLL_NOT_EVENT_HISTORY",
                            "issues":issues},allow_nan=False)
     return row

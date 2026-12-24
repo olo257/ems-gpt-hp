@@ -21,7 +21,7 @@ class MariaDBIntegration(unittest.TestCase):
             c.execute("CREATE TABLE ems_gpt_core_slot_calendar (slot_id VARCHAR(32) PRIMARY KEY, slot_start_utc DATETIME(6) UNIQUE)")
             c.execute("INSERT INTO ems_gpt_core_slot_calendar VALUES (%s,%s)",("core-quarter-test",START.replace(tzinfo=None)))
             for _ in range(2):
-                for statement in (root/"schema.sql").read_text().split(";"):
+                for statement in ((root/"schema.sql").read_text()+"\n"+(root/"history.sql").read_text()).split(";"):
                     if statement.strip():c.execute(statement)
             spec=(root/"grants.example.sql").read_text().replace("REPLACE_APP_HOST","%").replace(
                "REPLACE_STRONG_PASSWORD","test-hp-only").replace("ON ems_gpt.","ON ems_gpt_hp_ci.")
@@ -54,6 +54,29 @@ class MariaDBIntegration(unittest.TestCase):
         d=s.overview(TZ,START+timedelta(minutes=30))
         self.assertEqual(d["today"]["expected_slots"],96)
         self.assertEqual(d["coverage_40d"]["n"],2)
+        # Import using precisely the DBA-generated SQL, twice. Runtime must
+        # prefer a reliable full live quarter, historical hour for partial live.
+        from test_history_seed import fixture,build
+        from ems_gpt_hp.history_seed import write_sql,QUARTER_SOURCE,HOUR_SOURCE
+        import tempfile
+        q,h=build(*fixture())
+        with tempfile.TemporaryDirectory() as tmp:
+            seed=Path(tmp)/"seed.sql";write_sql(seed,q,h)
+            sql="\n".join(line for line in seed.read_text().splitlines() if not line.startswith("--"))
+            with self.admin.cursor() as c:
+                for _ in range(2):
+                    for statement in sql.split(";"):
+                        if statement.strip():c.execute(statement)
+                for table in ("ems_gpt_hp_history_15","ems_gpt_hp_history_hourly"):
+                    c.execute("SELECT COUNT(*) FROM "+table)
+                    self.assertEqual(c.fetchone()[0],1)
+        self.assertEqual(s.quarters(START+timedelta(minutes=30),1)[0]["source"],"HA_MINUTE_SNAPSHOT")
+        self.assertEqual(s.hourly(START+timedelta(hours=1),2)[0]["source"],HOUR_SOURCE)
+        self.assertEqual(s.overview(TZ,START+timedelta(hours=1))["seed_history"],{"quarters":1,"hours":1})
+        for statement in ("DELETE FROM ems_gpt_hp_history_15",
+                          "UPDATE ems_gpt_hp_history_hourly SET co_electric_kwh=0"):
+            with self.assertRaises(self.pymysql.MySQLError):
+                with s.connection() as conn,conn.cursor() as cur:cur.execute(statement)
         from ems_gpt_hp.hybrid import MIN_COVERAGE,MIN_TRAIN,MIN_TEST
         model=dict(model="KIT-WC07K3E5",minimums=[-5,25,1],maximums=[5,40,6],
              center=[0,32,3],scale=[2,2,1],coefficients=[0,0,0],intercept=0,

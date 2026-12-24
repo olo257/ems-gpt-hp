@@ -13,6 +13,7 @@ import uuid
 from .learning_data import (aware, sqltime, quarter_at, hour_at, day_bounds,
                             aggregate_slot, summarize, NUMERIC, FLAGS, ENERGY_KEYS, HOUR, UTC)
 from .data import SLOT
+from .history_seed import QUARTER_SOURCE,HOUR_SOURCE,LIVE_SOURCE
 
 PREFIX="ems_gpt_hp_"
 FIELDS={
@@ -78,6 +79,22 @@ def _json(obj):
 def _report_json(value):
     try:return json.loads(value)
     except (ValueError,TypeError):return {}
+
+def merge_history(live,seed,key):
+    """Deduplicate by UTC boundary, never mix channels or count seed as live."""
+    if key not in {"slot_start_utc","hour_start_utc"}:raise ValueError("invalid boundary")
+    def reliable(r):
+        if key=="slot_start_utc":
+            # Room and environmental channels are not required for COP/HP mode.
+            return (r.get("sample_count")==15 and r.get("mode") not in (None,"UNKNOWN")
+                    and all(r.get(k) is not None for k in ("outdoor","inlet","outlet","flow","freq","heat","electric","dhw","cool")))
+        return all(r.get(k) is not None for k in ("co_electric_kwh","outdoor_c"))
+    out={aware(r[key]):dict(r) for r in seed}
+    for r in live:
+        t=aware(r[key])
+        if t not in out or reliable(r):
+            out[t]=dict(r,source=LIVE_SOURCE)
+    return [out[t] for t in sorted(out)]
 
 class Store:
     def __init__(self,config):
@@ -169,19 +186,46 @@ class Store:
                                      "updated_at_utc":aware(now)},upsert=True)
         return {"processed":processed,"caught_up":start>=cutoff}
 
+    def _history(self,cur,table,key,start,end,source,*,count=False):
+        # Optional additive tables: schema v1 collectors remain usable without
+        # them. Never swallow transport or other unexpected DB faults.
+        if (table,key,source) not in {
+            ("history_15","slot_start_utc",QUARTER_SOURCE),
+            ("history_hourly","hour_start_utc",HOUR_SOURCE),
+        }:raise ValueError("invalid history SQL target")
+        try:
+            cur.execute(("SELECT COUNT(*) AS n FROM " if count else "SELECT * FROM ")+PREFIX+table+" WHERE "+key+" >=%s AND "+key+
+                        " <%s AND source=%s"+("" if count else " ORDER BY "+key),(sqltime(start),sqltime(end),source))
+            return int(cur.fetchone()["n"]) if count else list(cur.fetchall())
+        except Exception as exc:
+            if not exc.args or exc.args[0] not in (1142,1146,1044):raise
+            return 0 if count else []
+
     def quarters(self,end,days):
         if not 1<=days<=90:raise ValueError("history range")
+        start=aware(end)-timedelta(days=days)
         with self.connection() as conn,conn.cursor() as cur:
             cur.execute("SELECT * FROM "+PREFIX+"slot_15 WHERE slot_start_utc >=%s AND slot_start_utc <%s ORDER BY slot_start_utc",
-                        (sqltime(aware(end)-timedelta(days=days)),sqltime(end)))
-            return cur.fetchall()
+                        (sqltime(start),sqltime(end)))
+            live=list(cur.fetchall())
+            seed=self._history(cur,"history_15","slot_start_utc",start,end,QUARTER_SOURCE)
+            return merge_history(live,seed,"slot_start_utc")
 
     def hourly(self,end,hours):
         if not 1<=hours<=2160:raise ValueError("history range")
+        start=aware(end)-timedelta(hours=hours)
         with self.connection() as conn,conn.cursor() as cur:
             cur.execute("SELECT * FROM "+PREFIX+"hourly WHERE hour_start_utc >=%s AND hour_start_utc <%s ORDER BY hour_start_utc",
-                        (sqltime(aware(end)-timedelta(hours=hours)),sqltime(end)))
-            return cur.fetchall()
+                        (sqltime(start),sqltime(end)))
+            live=list(cur.fetchall())
+            seed=self._history(cur,"history_hourly","hour_start_utc",start,end,HOUR_SOURCE)
+            return merge_history(live,seed,"hour_start_utc")
+
+    def seed_counts(self,end,days):
+        start=aware(end)-timedelta(days=days)
+        with self.connection() as conn,conn.cursor() as cur:
+            return dict(quarters=self._history(cur,"history_15","slot_start_utc",start,quarter_at(end),QUARTER_SOURCE,count=True),
+                        hours=self._history(cur,"history_hourly","hour_start_utc",start,hour_at(end),HOUR_SOURCE,count=True))
 
     def latest_run(self):
         with self.connection() as conn,conn.cursor() as cur:
@@ -214,7 +258,7 @@ class Store:
 
     def latest_forecast_batch(self):
         with self.connection() as conn,conn.cursor() as cur:
-            cur.execute("SELECT * FROM "+PREFIX+"forecast_batches ORDER BY issued_at_utc DESC,forecast_id DESC LIMIT 1")
+            cur.execute("SELECT * FROM "+PREFIX+"forecast_batches ORDER BY issued_at_utc DESC,(status='RESEARCH_COMPLETE') DESC,(status='RESEARCH_PARTIAL') DESC,training_examples DESC,forecast_id DESC LIMIT 1")
             return cur.fetchone()
 
     def record_forecast(self,report,origin):
@@ -224,7 +268,7 @@ class Store:
         if any(aware(s["start_utc"])!=aware(origin)+i*HOUR for i,s in enumerate(steps)):
             raise ValueError("forecast alignment")
         batch={"forecast_id":forecast_id,"issued_at_utc":origin,"model_kind":"HOURLY_CO_0.2",
-               "source":"PAST_MEASUREMENTS_ONLY","status":report["status"],
+               "source":report.get("source","PAST_MEASUREMENTS_ONLY"),"status":report["status"],
                "training_examples":report.get("training_examples",0),"horizon_hours":len(steps)}
         with self.connection() as conn,conn.cursor() as cur:
             _insert(cur,"forecast_batches",batch)
@@ -269,5 +313,9 @@ class Store:
                 run["metrics"]={k:h.get(k) for k in ("coverage","common_test_points","hybrid","reference","empirical")}
                 run["house_pilot"]=r.get("house_pilot",{})
                 run["quality"]=r.get("quality",{})
-            return {"latest_sample":sample,"latest_slot":slot,"today":day,"coverage_40d":coverage,
+                run["history_counts"]=r.get("history_counts",{})
+                run["data_origin"]=r.get("data_origin")
+            seed=dict(quarters=self._history(cur,"history_15","slot_start_utc",aware(now)-timedelta(days=40),quarter_at(now),QUARTER_SOURCE,count=True),
+                      hours=self._history(cur,"history_hourly","hour_start_utc",aware(now)-timedelta(days=40),hour_at(now),HOUR_SOURCE,count=True))
+            return {"seed_history":seed,"latest_sample":sample,"latest_slot":slot,"today":day,"coverage_40d":coverage,
                     "latest_model":model,"latest_run":run,"core_calendar":self.core_status}

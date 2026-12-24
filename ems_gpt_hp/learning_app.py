@@ -1,4 +1,4 @@
-"""HASS app: minute GET telemetry, SQL append/rollups and research-only UI."""
+"""HASS app: read-only minute telemetry, SQL append/rollups and research-only UI."""
 from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -70,6 +70,7 @@ class Worker:
         self.options=opts;self.store=store;self.status=status;self.stop=stop
         self.token=token;self.state_reader=state_reader;self.clock=clock
         self.schema_ready=False;self.last_minute=None
+        self.seed_checked=False
     def tick(self):
         at=self.clock()
         if not self.options.database.password:
@@ -90,7 +91,7 @@ class Worker:
             if (at-minute).total_seconds()<=35:
                 self.status.update(last_poll_utc=at.isoformat())
                 try:
-                    states=self.state_reader(self.token)
+                    states=self.state_reader(self.token,self.options.entities)
                     captured=self.clock()
                     if minute_at(captured)!=minute or (captured-minute).total_seconds()>50:
                         self.status.update(collector="MISSED_DEADLINE",last_error_code="LATE_POLL")
@@ -111,7 +112,9 @@ class Worker:
             at=self.clock()
             end=quarter_at(at)
             last=self.store.latest_run()
-            if due(last,"finished_at_utc",at,self.options.learning_interval_hours):
+            seed=self.store.seed_counts(at,self.options.history_days) if not self.seed_checked else {}
+            retry_learning=bool(seed.get("quarters") and last and last["status"].startswith("INSUFFICIENT"))
+            if retry_learning or due(last,"finished_at_utc",at,self.options.learning_interval_hours):
                 begun=self.clock()
                 report,rows=evaluate_learning(self.store.quarters(end,self.options.history_days),end,self.options.history_days)
                 self.store.record_learning(report,begun,self.clock(),
@@ -121,12 +124,14 @@ class Worker:
                 self.status.update(learning=last["status"])
             origin=hour_at(at)
             batch=self.store.latest_forecast_batch()
-            if due(batch,"issued_at_utc",origin,self.options.forecast_interval_hours):
+            retry_forecast=bool(seed.get("hours") and batch and batch["status"]!="RESEARCH_COMPLETE")
+            if retry_forecast or due(batch,"issued_at_utc",origin,self.options.forecast_interval_hours):
                 r=evaluate_hourly(self.store.hourly(origin,min(self.options.history_days*24,2160)),origin)
                 self.store.record_forecast(r,origin)
                 self.status.update(forecast=r["status"])
             elif batch:
                 self.status.update(forecast=batch["status"])
+            self.seed_checked=True
         except Exception:
             self.schema_ready=False
             self.status.update(database="LEARNING_OR_SQL_ERROR",last_error_code="SQL_OR_LEARNING")

@@ -60,17 +60,23 @@ class TestSnapshot(unittest.TestCase):
         for bad in [{**MAPPING,"room":"switch.pump"},{**MAPPING,"room":MAPPING["outlet"]},
                     {**MAPPING,"room":"sensor.room?foo"}]:
             with self.assertRaises(ValueError):validate_entities(bad)
-    def test_get_only(self):
+    def test_read_only_template(self):
         with patch("ems_gpt_hp.learning_data.urllib.request.build_opener") as build:
             op=build.return_value
             op.open.return_value.__enter__.return_value.read.return_value=b'[]'
-            self.assertEqual(get_states("test-token"),[])
+            self.assertEqual(get_states("test-token",MAPPING),[])
             req=op.open.call_args.args[0]
             self.assertEqual(req.full_url,HA_STATE_URL)
-            self.assertEqual(req.get_method(),"GET")
+            self.assertEqual(req.get_method(),"POST")
+            tpl=json.loads(req.data)["template"]
+            self.assertIn("last_reported.isoformat()",tpl)
+            self.assertIn("states[eid]",tpl)
+            for eid in MAPPING.values():self.assertIn(eid,tpl)
+            self.assertNotIn("services",req.full_url)
+            self.assertNotIn("call_service",tpl)
             self.assertEqual(req.get_header("Authorization"),"Bearer test-token")
             self.assertIsInstance(build.call_args.args[0],NoRedirect)
-        with self.assertRaises(ValueError):get_states("")
+        with self.assertRaises(ValueError):get_states("",MAPPING)
         with self.assertRaises(ValueError):NoRedirect().redirect_request()
     def test_full_quarter_mode_and_energy(self):
         q=aggregate_slot(minutes(),START,"core-id")
@@ -175,13 +181,13 @@ class TestStore(unittest.TestCase):
 
 class TestWorker(unittest.TestCase):
     def test_tick_deduplicates_poll_and_gates_learning(self):
-        store=Mock();store.materialize.return_value={"caught_up":True,"processed":0}
+        store=Mock();store.seed_counts.return_value={};store.materialize.return_value={"caught_up":True,"processed":0}
         store.latest_run.return_value={"finished_at_utc":START,"status":"INSUFFICIENT_HISTORY"}
         store.latest_forecast_batch.return_value={"issued_at_utc":START,"status":"INSUFFICIENT_HISTORY"}
         reader=Mock(return_value=states(START));status=Status()
         w=Worker(options(),store,status,threading.Event(),token="test",state_reader=reader,clock=lambda:START)
         w.tick();w.tick()
-        reader.assert_called_once_with("test");store.add_sample.assert_called_once()
+        reader.assert_called_once_with("test",MAPPING);store.add_sample.assert_called_once()
         self.assertEqual(status.get()["collector"],"COLLECTING")
         store.record_learning.assert_not_called()
     def test_no_insert_when_schema_missing(self):
