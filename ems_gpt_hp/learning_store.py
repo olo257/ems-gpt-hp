@@ -33,7 +33,8 @@ FIELDS.update({
  "models":("model_id","run_id","model_kind","equipment_model","trained_until_utc",
            "validated_through_utc","created_at_utc","status","model_json"),
  "forecast_batches":("forecast_id","issued_at_utc","model_kind","source","status","training_examples","horizon_hours"),
- "forecast_hourly":("forecast_id","hour_start_utc","candidate_kwh","core_hourly_proxy_kwh","persistence_kwh")
+ "forecast_hourly":("forecast_id","hour_start_utc","candidate_kwh","core_hourly_proxy_kwh","persistence_kwh"),
+ "forecast_slots":("forecast_id","slot_start_utc","candidate_kwh","core_proxy_kwh","persistence_kwh")
 })
 IDENT=re.compile(r"^[A-Za-z0-9_]{1,64}$")
 HNAME=re.compile(r"^[a-zA-Z0-9_.:\-]{1,253}$")
@@ -122,7 +123,7 @@ class Store:
         with self.connection() as conn, conn.cursor() as cur:
             cur.execute("SELECT schema_version FROM "+PREFIX+"schema WHERE id=1")
             data=cur.fetchone()
-            if not data or data["schema_version"]!=1:
+            if not data or data["schema_version"]!=2:
                 raise ValueError("HP schema not initialized or incompatible")
             for table,cols in FIELDS.items():
                 cur.execute("SELECT "+",".join("`"+c+"`" for c in cols)+" FROM "+PREFIX+table+" LIMIT 0")
@@ -264,27 +265,27 @@ class Store:
     def record_forecast(self,report,origin):
         forecast_id=str(uuid.uuid4())
         steps=report.get("steps",[])
-        if len(steps) not in (0,48):raise ValueError("invalid hourly research horizon")
-        if any(aware(s["start_utc"])!=aware(origin)+i*HOUR for i,s in enumerate(steps)):
+        if len(steps) not in (0,192):raise ValueError("invalid quarter-hour research horizon")
+        if any(aware(s["start_utc"])!=aware(origin)+i*SLOT for i,s in enumerate(steps)):
             raise ValueError("forecast alignment")
-        batch={"forecast_id":forecast_id,"issued_at_utc":origin,"model_kind":"HOURLY_CO_0.2",
+        batch={"forecast_id":forecast_id,"issued_at_utc":origin,"model_kind":"QUARTER_HOUR_CO_0.3",
                "source":report.get("source","PAST_MEASUREMENTS_ONLY"),"status":report["status"],
-               "training_examples":report.get("training_examples",0),"horizon_hours":len(steps)}
+               "training_examples":report.get("training_examples",0),"horizon_hours":48}
         with self.connection() as conn,conn.cursor() as cur:
             _insert(cur,"forecast_batches",batch)
             for s in steps:
-                _insert(cur,"forecast_hourly",{"forecast_id":forecast_id,"hour_start_utc":aware(s["start_utc"]),
-                    "candidate_kwh":s["candidate_kwh"],"core_hourly_proxy_kwh":s["core_hourly_proxy_kwh"],
+                _insert(cur,"forecast_slots",{"forecast_id":forecast_id,"slot_start_utc":aware(s["start_utc"]),
+                    "candidate_kwh":s["candidate_kwh"],"core_proxy_kwh":s["core_proxy_kwh"],
                     "persistence_kwh":s["persistence_24h_mean_kwh"]})
         return forecast_id
 
     def forecast_view(self):
         batch=self.latest_forecast_batch()
-        if not batch:return {"batch":None,"steps":[]}
+        if not batch:return {"batch":None,"steps":[],"resolution_minutes":15}
         with self.connection() as conn,conn.cursor() as cur:
-            cur.execute("SELECT hour_start_utc,candidate_kwh,core_hourly_proxy_kwh,persistence_kwh FROM "+PREFIX+
-                        "forecast_hourly WHERE forecast_id=%s ORDER BY hour_start_utc LIMIT 48",(batch["forecast_id"],))
-            return {"batch":batch,"steps":list(cur.fetchall())}
+            cur.execute("SELECT slot_start_utc,candidate_kwh,core_proxy_kwh,persistence_kwh FROM "+PREFIX+
+                        "forecast_slots WHERE forecast_id=%s ORDER BY slot_start_utc LIMIT 192",(batch["forecast_id"],))
+            return {"batch":batch,"steps":list(cur.fetchall()),"resolution_minutes":15,"horizon_slots":192}
 
     def overview(self,tz,now):
         with self.connection() as conn,conn.cursor() as cur:

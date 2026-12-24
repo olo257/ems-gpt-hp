@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import Mock,patch
 from ems_gpt_hp.history_seed import build_seed,write_sql,load_exports,QUARTER_SOURCE,HOUR_SOURCE
 from ems_gpt_hp.learning_store import merge_history,Store,DBConfig,_insert
-from ems_gpt_hp.learning_service import evaluate_learning,evaluate_hourly
+from ems_gpt_hp.learning_service import evaluate_learning,evaluate_quarterly
 from ems_gpt_hp.learning_data import aggregate_slot,NUMERIC,UNITS,FLAGS,get_states
 from ems_gpt_hp.learning_app import Worker,Status
 from test_learning_app import START,VALUES,FVALUES,MAPPING,minutes,options,states
@@ -76,7 +76,7 @@ class TestSeed(unittest.TestCase):
         r,_=evaluate_learning(q,START+timedelta(minutes=15),40)
         self.assertEqual(r["data_origin"],QUARTER_SOURCE)
         self.assertEqual(r["history_counts"],{QUARTER_SOURCE:1})
-        r=evaluate_hourly(h,START+timedelta(hours=1))
+        r=evaluate_quarterly(q,START+timedelta(minutes=15))
         self.assertEqual(r["source"],"PAST_MEASUREMENTS_WITH_HA_RECORDER")
     def test_optional_db_permission_and_transport(self):
         s=Store(DBConfig("localhost",3306,"ems_gpt","hp","test",False))
@@ -91,7 +91,7 @@ class TestSeed(unittest.TestCase):
         s=Mock();s.seed_counts.return_value={"quarters":672,"hours":960}
         s.materialize.return_value={"caught_up":True}
         s.latest_run.return_value={"finished_at_utc":START,"status":"INSUFFICIENT_HISTORY"}
-        s.latest_forecast_batch.return_value={"issued_at_utc":START,"status":"INSUFFICIENT_HISTORY"}
+        s.latest_forecast_batch.return_value={"issued_at_utc":START,"status":"INSUFFICIENT_HISTORY","model_kind":"QUARTER_HOUR_CO_0.3"}
         s.quarters.return_value=[];s.hourly.return_value=[]
         w=Worker(options(),s,Status(),threading.Event(),token="test",state_reader=lambda *_:states(START),clock=lambda:START)
         w.tick();w.tick()

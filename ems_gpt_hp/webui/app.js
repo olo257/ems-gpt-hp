@@ -26,7 +26,7 @@ function plot(id,rows,series,timeKey){
 }
 function draw(){plot("energyChart",history,[{key:"co_thermal_kwh",color:"--teal"},{key:"co_electric_kwh",color:"--blue"}],"hour_start_utc");
   plot("temperatureChart",history,[{key:"room_c",color:"--teal"},{key:"supply_c",color:"--blue"},{key:"outdoor_c",color:"--amber"}],"hour_start_utc");
-  plot("forecastChart",forecast,[{key:"candidate_kwh",color:"--teal"},{key:"core_hourly_proxy_kwh",color:"--amber"},{key:"persistence_kwh",color:"--blue"}],"hour_start_utc")}
+  plot("forecastChart",forecast,[{key:"candidate_kwh",color:"--teal"},{key:"core_proxy_kwh",color:"--amber"},{key:"persistence_kwh",color:"--blue"}],"slot_start_utc")}
 function clearData(){history=[];forecast=[];draw();put("historyEmpty","Brak dostępnej historii.");put("forecastEmpty","Brak dostępnej prognozy.")}
 function renderStatus(s){
   if(s.timezone)uiTimezone=s.timezone;

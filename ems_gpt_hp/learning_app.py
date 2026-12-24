@@ -15,7 +15,7 @@ from . import __version__
 from .learning_data import (get_states, decode_snapshot, validate_entities, aware,
                             minute_at, quarter_at, hour_at, UTC, MINUTE)
 from .learning_store import DBConfig, Store
-from .learning_service import evaluate_learning,evaluate_hourly
+from .learning_service import evaluate_learning,evaluate_quarterly
 
 EQUIPMENT="KIT-WC07K3E5"
 INGRESS_IP="172.30.32.2"
@@ -122,11 +122,13 @@ class Worker:
                 self.status.update(learning=report["status"])
             elif last:
                 self.status.update(learning=last["status"])
-            origin=hour_at(at)
+            origin=quarter_at(at)
             batch=self.store.latest_forecast_batch()
-            retry_forecast=bool(seed.get("hours") and batch and batch["status"]!="RESEARCH_COMPLETE")
+            retry_forecast=bool(batch and (
+                batch.get("model_kind")!="QUARTER_HOUR_CO_0.3"
+                or seed.get("quarters") and batch["status"]!="RESEARCH_COMPLETE"))
             if retry_forecast or due(batch,"issued_at_utc",origin,self.options.forecast_interval_hours):
-                r=evaluate_hourly(self.store.hourly(origin,min(self.options.history_days*24,2160)),origin)
+                r=evaluate_quarterly(self.store.quarters(origin,self.options.history_days),origin)
                 self.store.record_forecast(r,origin)
                 self.status.update(forecast=r["status"])
             elif batch:

@@ -12,7 +12,7 @@ from .data import read_forecast, read_history, utc_slot
 from .forecast import forecast
 from .physics import ThermalState
 from .demo import run_demo
-from .hourly import read_hourly, backtest, issue
+from .hourly import read_quarters as read_hp_quarters, backtest, issue
 from .catalog import profile
 from .telemetry import prepare, read_quarters, write_quarters, quality, defrost_events
 from .hybrid import calibrate, Hybrid, scenario, read_scenario
@@ -49,9 +49,9 @@ def main(argv=None):
         f.add_argument("--"+name,required=True)
     f = sp.add_parser("demo",help="synthetic validation including 48h forecast")
     f.add_argument("--output",required=True)
-    f = sp.add_parser("hourly-backtest",help="offline hourly CO backtest (research only)")
+    f = sp.add_parser("quarter-hour-backtest",aliases=["hourly-backtest"],help="offline 15-minute CO backtest (research only)")
     f.add_argument("--history",required=True); f.add_argument("--output",required=True)
-    f = sp.add_parser("hourly-issue",help="offline 48h hourly CO shadow forecast")
+    f = sp.add_parser("quarter-hour-issue",aliases=["hourly-issue"],help="offline 48h quarter-hour CO shadow forecast")
     for name in ("history","origin","output"):
         f.add_argument("--"+name,required=True)
     f = sp.add_parser("catalog",help="exact model nominal performance")
@@ -77,10 +77,10 @@ def main(argv=None):
             state = _json(args.state)
             start = utc_slot(state.pop("start_utc"))
             result = forecast(model, ThermalState(**state), read_forecast(args.inputs), state_at=start)
-        elif args.action == "hourly-backtest":
-            result = backtest(read_hourly(args.history))
-        elif args.action == "hourly-issue":
-            result = issue(read_hourly(args.history),args.origin)
+        elif args.action in ("quarter-hour-backtest", "hourly-backtest"):
+            result = backtest(read_hp_quarters(args.history))
+        elif args.action in ("quarter-hour-issue", "hourly-issue"):
+            result = issue(read_hp_quarters(args.history),args.origin)
         elif args.action == "catalog":
             result = profile(args.model)
         elif args.action == "prepare-quarters":
