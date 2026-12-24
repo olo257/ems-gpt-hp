@@ -9,7 +9,7 @@ from pathlib import Path
 import statistics
 from ems_gpt_hp.demo import run_demo
 from ems_gpt_hp.hourly import issue, backtest
-from test_hourly import synthetic_hourly
+from test_hourly import synthetic_quarters
 from test_hybrid import synthetic_quarters
 from ems_gpt_hp.hybrid import calibrate, Hybrid, scenario
 from ems_gpt_hp.house_pilot import pilot
@@ -32,7 +32,7 @@ def main():
     arch=platform.machine()
     if args.expect_arch and arch != args.expect_arch:
         raise SystemExit(f"Wrong native architecture: {arch}")
-    rows=synthetic_hourly()
+    rows=synthetic_quarters()
     thermal,t=measure(run_demo,3)
     hourly,i=measure(lambda:issue(rows,rows[-1].start),5)
     validation,v=measure(lambda:backtest(rows),3)
@@ -45,12 +45,12 @@ def main():
     building,b=measure(lambda:pilot(quarters),5)
     report={"architecture":arch,"platform":platform.platform(),"python":sys.version.split()[0],
             "data_origin":"SYNTHETIC_ONLY","thermal_fit_plus_48h":thermal,
-            "hourly_48h":hourly,"hourly_rolling_backtest":validation,
+            "quarter_hour_48h":hourly,"quarter_hour_rolling_backtest":validation,
             "hybrid_fit_672_quarters":hybrid,"hybrid_scenario_192_quarters":conditional,
             "house_pilot_672_quarters":building,"hybrid_test_quarters":len(quarters),
             "hybrid_scenario_slots":len(c["steps"]),"hybrid_status":h["status"],
-            "hourly_rows":len(rows),"thermal_slots":len(t["forecast"]["steps"]),
-            "hourly_slots":len(i["steps"]),"backtest_folds":len(v["folds"]),
+            "quarter_hour_rows":len(rows),"thermal_slots":len(t["forecast"]["steps"]),
+            "quarter_hour_slots":len(i["steps"]),"backtest_folds":len(v["folds"]),
             "max_rss_mib":resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1024}
     payload=json.dumps(report,indent=2,allow_nan=False)
     Path(args.output).write_text(payload+"\n")
