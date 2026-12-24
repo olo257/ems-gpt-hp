@@ -1,0 +1,244 @@
+"""HASS app: minute GET telemetry, SQL append/rollups and research-only UI."""
+from __future__ import annotations
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+import json
+import logging
+import os
+from pathlib import Path
+import signal
+import threading
+from urllib.parse import urlsplit, parse_qs
+from zoneinfo import ZoneInfo
+from . import __version__
+from .learning_data import (get_states, decode_snapshot, validate_entities, aware,
+                            minute_at, quarter_at, hour_at, UTC, MINUTE)
+from .learning_store import DBConfig, Store
+from .learning_service import evaluate_learning,evaluate_hourly
+
+EQUIPMENT="KIT-WC07K3E5"
+INGRESS_IP="172.30.32.2"
+WEB=Path(__file__).with_name("webui")
+LOG=logging.getLogger("ems-gpt-hp")
+OPTIONS_PATH="/data/options.json"
+
+def now():
+    return datetime.now(UTC)
+
+@dataclass(frozen=True)
+class Options:
+    database:DBConfig
+    timezone:ZoneInfo
+    history_days:int
+    learning_interval_hours:int
+    forecast_interval_hours:int
+    entities:dict
+    @classmethod
+    def load(cls,raw):
+        if raw.get("mode")!="learning":
+            raise ValueError("only learning mode exists")
+        def bounded_int(key,a,b):
+            v=raw[key]
+            if isinstance(v,bool) or not isinstance(v,int) or not a<=v<=b:
+                raise ValueError("invalid bounded integer option")
+            return v
+        cal=raw.get("core_calendar_enabled")
+        if type(cal) is not bool:raise ValueError("calendar flag must be boolean")
+        return cls(DBConfig(raw["db_host"],bounded_int("db_port",1,65535),
+                     raw["db_name"],raw["db_user"],raw["db_password"],cal),
+                   ZoneInfo(raw["timezone"]),bounded_int("history_days",14,90),
+                   bounded_int("learning_interval_hours",6,168),bounded_int("forecast_interval_hours",1,24),
+                   validate_entities(raw["entities"]))
+
+class Status:
+    def __init__(self):
+        self.lock=threading.Lock()
+        self.data={"version":__version__,"mode":"LEARNING","equipment":EQUIPMENT,"actuation":False,
+                   "database":"WAITING_SCHEMA","collector":"WAITING","learning":"WAITING","forecast":"WAITING",
+                   "last_poll_utc":None,"last_success_utc":None,"last_error_code":None,"catchup":None}
+    def update(self,**kwargs):
+        with self.lock:self.data.update(kwargs)
+    def get(self):
+        with self.lock:return dict(self.data)
+
+def due(last,key,at,hours):
+    return not last or aware(last[key])+timedelta(hours=hours)<=aware(at)
+
+class Worker:
+    def __init__(self,opts,store,status,stop,*,token,state_reader=get_states,clock=now):
+        self.options=opts;self.store=store;self.status=status;self.stop=stop
+        self.token=token;self.state_reader=state_reader;self.clock=clock
+        self.schema_ready=False;self.last_minute=None
+    def tick(self):
+        at=self.clock()
+        if not self.options.database.password:
+            self.status.update(database="WAITING_DB_PASSWORD",collector="PAUSED",last_error_code="CONFIG")
+            return
+        if not self.schema_ready:
+            try:
+                self.store.check_schema()
+                self.schema_ready=True
+                self.status.update(database="CONNECTED",last_error_code=None)
+            except Exception:
+                self.status.update(database="SCHEMA_OR_CONNECTION_ERROR",collector="PAUSED",last_error_code="SCHEMA")
+                return
+        # Sampling once per real elapsed minute, no catch-up/repeated states.
+        minute=minute_at(at)
+        if self.last_minute!=minute:
+            self.last_minute=minute
+            if (at-minute).total_seconds()<=35:
+                self.status.update(last_poll_utc=at.isoformat())
+                try:
+                    states=self.state_reader(self.token)
+                    captured=self.clock()
+                    if minute_at(captured)!=minute or (captured-minute).total_seconds()>50:
+                        self.status.update(collector="MISSED_DEADLINE",last_error_code="LATE_POLL")
+                    else:
+                        sample=decode_snapshot(states,self.options.entities,captured)
+                        self.store.add_sample(sample)
+                        state="COLLECTING" if sample["numeric_present"] else "NO_VALID_NUMERIC"
+                        self.status.update(collector=state,last_success_utc=captured.isoformat(),last_error_code=None)
+                except Exception:
+                    # No exception body may contain DB credentials or HA data.
+                    self.status.update(collector="READ_OR_SQL_ERROR",last_error_code="POLL_FAILED")
+            else:self.status.update(collector="MISSED_DEADLINE",last_error_code="LATE_POLL")
+        # Always materialize closed slots (even when HA read failed).
+        try:
+            catch=self.store.materialize(self.clock(),self.options.timezone)
+            self.status.update(catchup=catch,database="CONNECTED")
+            if not catch["caught_up"]:return
+            at=self.clock()
+            end=quarter_at(at)
+            last=self.store.latest_run()
+            if due(last,"finished_at_utc",at,self.options.learning_interval_hours):
+                begun=self.clock()
+                report,rows=evaluate_learning(self.store.quarters(end,self.options.history_days),end,self.options.history_days)
+                self.store.record_learning(report,begun,self.clock(),
+                     rows[0].start if rows else None,end if rows else None)
+                self.status.update(learning=report["status"])
+            elif last:
+                self.status.update(learning=last["status"])
+            origin=hour_at(at)
+            batch=self.store.latest_forecast_batch()
+            if due(batch,"issued_at_utc",origin,self.options.forecast_interval_hours):
+                r=evaluate_hourly(self.store.hourly(origin,min(self.options.history_days*24,2160)),origin)
+                self.store.record_forecast(r,origin)
+                self.status.update(forecast=r["status"])
+            elif batch:
+                self.status.update(forecast=batch["status"])
+        except Exception:
+            self.schema_ready=False
+            self.status.update(database="LEARNING_OR_SQL_ERROR",last_error_code="SQL_OR_LEARNING")
+    def loop(self):
+        while not self.stop.is_set():
+            try:self.tick()
+            except Exception:
+                self.status.update(database="ERROR",last_error_code="WORKER")
+            # Align minute polling to UTC minute boundaries. A long catch-up
+            # never inserts retrospective fabricated samples.
+            t=self.clock()
+            wait=max(.2,(minute_at(t)+MINUTE-t).total_seconds()+.15)
+            self.stop.wait(wait)
+
+def json_default(obj):
+    from datetime import date
+    from decimal import Decimal
+    if isinstance(obj,datetime):return aware(obj).isoformat()
+    if isinstance(obj,date):return obj.isoformat()
+    if isinstance(obj,Decimal):return float(obj)
+    raise TypeError("not JSON serializable")
+
+def make_handler(store,status,tz,*,allowed_ip=INGRESS_IP,clock=now):
+    class Handler(BaseHTTPRequestHandler):
+        server_version="EMS-GPT-HP"
+        sys_version=""
+        def log_message(self,fmt,*args):
+            # Avoid logging untrusted URL/query strings; no access token logs.
+            pass
+        def _send(self,body,content_type,code=200):
+            self.send_response(code)
+            self.send_header("Content-Type",content_type)
+            self.send_header("Content-Length",str(len(body)))
+            self.send_header("Cache-Control","no-store")
+            self.send_header("X-Content-Type-Options","nosniff")
+            self.send_header("Referrer-Policy","no-referrer")
+            self.send_header("Content-Security-Policy",
+                "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; object-src 'none'; base-uri 'none'")
+            self.end_headers();self.wfile.write(body)
+        def _json(self,obj,code=200):
+            self._send(json.dumps(obj,default=json_default,allow_nan=False,ensure_ascii=False).encode(),
+                       "application/json; charset=utf-8",code)
+        def _authorized(self):
+            # Trust TCP peer only, never spoofable forwarded header.
+            return self.client_address[0]==allowed_ip
+        def _reject(self):
+            self._json({"error":"METHOD_NOT_ALLOWED","actuation":False},405)
+        do_POST=do_PUT=do_PATCH=do_DELETE=do_OPTIONS=_reject
+        def do_GET(self):
+            if not self._authorized():
+                self._json({"error":"INGRESS_ONLY"},403);return
+            url=urlsplit(self.path);path=url.path
+            if path=="/live":
+                self._json({"status":"LIVE","actuation":False});return
+            assets={"/":("index.html","text/html; charset=utf-8"),
+                    "/index.html":("index.html","text/html; charset=utf-8"),
+                    "/style.css":("style.css","text/css; charset=utf-8"),
+                    "/app.js":("app.js","application/javascript; charset=utf-8")}
+            if path in assets:
+                f,kind=assets[path]
+                self._send((WEB/f).read_bytes(),kind);return
+            if path=="/api/status":
+                s=status.get()
+                # Never busy-loop DB permission errors from the browser.
+                s["data"]=None
+                if s["database"]=="CONNECTED":
+                    try:s["data"]=store.overview(tz,clock())
+                    except Exception:s["database"]="READ_UNAVAILABLE"
+                self._json(s);return
+            if path not in {"/api/history","/api/forecast"}:
+                self._json({"error":"NOT_FOUND"},404);return
+            if status.get()["database"]!="CONNECTED":
+                self._json({"status":"DATABASE_NOT_READY","steps":[],"rows":[]},503);return
+            try:
+                if path=="/api/history":
+                    q=parse_qs(url.query,keep_blank_values=True)
+                    if set(q)-{"hours"} or "hours" in q and (len(q["hours"])!=1 or q["hours"][0] not in {"24","48","168","720"}):
+                        self._json({"error":"INVALID_RANGE"},400);return
+                    hours=int(q.get("hours",["48"])[0])
+                    end=hour_at(clock())+timedelta(hours=1)
+                    self._json({"resolution":"hourly","rows":store.hourly(end,hours)})
+                else:
+                    if url.query:
+                        self._json({"error":"INVALID_QUERY"},400);return
+                    self._json(store.forecast_view())
+            except Exception:
+                self._json({"error":"READ_UNAVAILABLE"},503)
+    return Handler
+
+def main():
+    logging.basicConfig(level=logging.INFO,format="%(asctime)s %(levelname)s %(message)s")
+    # Configuration errors must not expose option values (notably passwords).
+    try:
+        with open(OPTIONS_PATH,encoding="utf-8") as f:opts=Options.load(json.load(f))
+    except Exception:
+        LOG.error("Invalid or missing app options; check explicit entity mapping and SQL settings.")
+        return 2
+    status=Status();status.update(timezone=opts.timezone.key);stop=threading.Event()
+    store=Store(opts.database)
+    worker=Worker(opts,store,status,stop,token=os.environ.get("SUPERVISOR_TOKEN",""))
+    t=threading.Thread(target=worker.loop,daemon=True,name="hp-learning")
+    t.start()
+    server=ThreadingHTTPServer(("0.0.0.0",8099),make_handler(store,status,opts.timezone))
+    def shutdown(*_):
+        stop.set()
+        threading.Thread(target=server.shutdown,daemon=True).start()
+    signal.signal(signal.SIGTERM,shutdown);signal.signal(signal.SIGINT,shutdown)
+    LOG.info("EMS-GPT HP %s, LEARNING ONLY; no actuator",__version__)
+    try:server.serve_forever(poll_interval=.5)
+    finally:
+        stop.set();server.server_close();t.join(timeout=20)
+    return 0
+
+if __name__=="__main__":
+    raise SystemExit(main())

@@ -1,0 +1,83 @@
+name: EMS-GPT HP
+version: "0.4.0"
+slug: ems_gpt_hp
+description: Uczenie offline/shadow pompy ciepła bez sterowania
+url: https://github.com/olo257/ems-gpt-hp
+arch:
+  - aarch64
+  - amd64
+startup: application
+boot: manual
+init: false
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:heat-pump
+panel_title: EMS-GPT HP
+homeassistant_api: true
+hassio_api: false
+options:
+  mode: learning
+  db_host: core-mariadb
+  db_port: 3306
+  db_name: ems_gpt
+  db_user: ems_gpt_hp_app
+  db_password: ""
+  timezone: Europe/Warsaw
+  core_calendar_enabled: true
+  history_days: 40
+  learning_interval_hours: 24
+  forecast_interval_hours: 6
+  entities:
+    outdoor: sensor.panasonic_heat_pump_main_outside_temp
+    inlet: sensor.panasonic_heat_pump_main_main_inlet_temp
+    outlet: sensor.panasonic_heat_pump_main_main_outlet_temp
+    flow: sensor.panasonic_heat_pump_main_pump_flow
+    freq: sensor.panasonic_heat_pump_main_compressor_freq
+    heat: sensor.panasonic_heat_pump_main_heat_power_production
+    electric: sensor.panasonic_heat_pump_main_heat_power_consumption
+    dhw: sensor.panasonic_heat_pump_main_dhw_power_consumption
+    cool: sensor.panasonic_heat_pump_main_cool_power_consumption
+    room: sensor.klimat_salon_temperatura
+    rh: sensor.klimat_w_ogrodzie_wilgotnosc
+    garden: sensor.klimat_w_ogrodzie_temperatura
+    pv: sensor.inverter_pv_power
+    wind: sensor.warszawa_predkosc_wiatru
+    defrosting_state: switch.panasonic_heat_pump_main_defrosting_state
+    threeway_valve_state: sensor.panasonic_heat_pump_main_threeway_valve_state
+    twoway_valve_state: sensor.panasonic_heat_pump_main_twoway_valve_state
+    internal_heater_state: binary_sensor.panasonic_heat_pump_main_internal_heater_state
+    external_heater_state: binary_sensor.panasonic_heat_pump_main_external_heater_state
+    force_heater_state: binary_sensor.panasonic_heat_pump_main_force_heater_state
+schema:
+  mode: list(learning)
+  db_host: str
+  db_port: port
+  db_name: str
+  db_user: str
+  db_password: password
+  timezone: str
+  core_calendar_enabled: bool
+  history_days: int(14,90)
+  learning_interval_hours: int(6,168)
+  forecast_interval_hours: int(1,24)
+  entities:
+    outdoor: str
+    inlet: str
+    outlet: str
+    flow: str
+    freq: str
+    heat: str
+    electric: str
+    dhw: str
+    cool: str
+    room: str
+    rh: str
+    garden: str
+    pv: str
+    wind: str
+    defrosting_state: str
+    threeway_valve_state: str
+    twoway_valve_state: str
+    internal_heater_state: str
+    external_heater_state: str
+    force_heater_state: str

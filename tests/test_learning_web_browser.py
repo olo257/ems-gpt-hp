@@ -1,0 +1,47 @@
+"""Desktop/mobile browser smoke with explicitly synthetic UI fixture data."""
+import os
+import unittest
+from datetime import timedelta
+from unittest.mock import Mock
+from threading import Thread
+from http.server import ThreadingHTTPServer
+from test_learning_app import START,TZ,minutes
+from ems_gpt_hp.learning_app import Status,make_handler
+from ems_gpt_hp.learning_data import aggregate_slot
+
+@unittest.skipUnless(os.environ.get("HP_BROWSER_TEST")=="1","CI Chromium required")
+class BrowserSmoke(unittest.TestCase):
+    def test_desktop_mobile_tabs_and_data(self):
+        from playwright.sync_api import sync_playwright
+        s=Status();s.update(database="CONNECTED",collector="COLLECTING",timezone=TZ.key)
+        store=Mock();sample=minutes(n=1)[0];sample.update(quality={"issues":{}})
+        store.overview.return_value=dict(latest_sample=sample,latest_slot=aggregate_slot(minutes(),START),
+          today=dict(known_co_electric_kwh=3.1,known_co_thermal_kwh=9.7,expected_slots=96,complete_slots=20),
+          coverage_40d=dict(n=20,full_slots=20,linked_slots=20),core_calendar="LINKED")
+        store.hourly.return_value=[dict(hour_start_utc=START+timedelta(hours=i),co_electric_kwh=1.2+i*.03,
+          co_thermal_kwh=4.2+i*.06,room_c=21,supply_c=32,outdoor_c=-3) for i in range(24)]
+        store.forecast_view.return_value=dict(batch=None,steps=[])
+        server=ThreadingHTTPServer(("127.0.0.1",0),make_handler(store,s,TZ,allowed_ip="127.0.0.1",clock=lambda:START))
+        t=Thread(target=server.serve_forever,daemon=True);t.start()
+        try:
+            with sync_playwright() as p:
+                launch={"args":["--no-sandbox"]}
+                if os.environ.get("HP_CHROME"):launch["executable_path"]=os.environ["HP_CHROME"]
+                browser=p.chromium.launch(**launch)
+                for viewport in [{"width":1280,"height":920},{"width":390,"height":844}]:
+                    page=browser.new_page(viewport=viewport)
+                    errors=[]
+                    page.on("pageerror",lambda e: errors.append(str(e)))
+                    page.goto(f"http://127.0.0.1:{server.server_port}/")
+                    page.wait_for_function("document.getElementById('db').textContent==='Połączona'")
+                    page.wait_for_function("document.getElementById('room').textContent.includes('21')")
+                    for tab in page.locator("[data-tab]").all():
+                        tab.click()
+                        self.assertTrue(page.locator("#"+tab.get_attribute("data-tab")).is_visible())
+                        self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+                    page.locator("[data-tab]").first.click()
+                    page.screenshot(path=f"webui-{viewport['width']}.png",full_page=True)
+                    self.assertFalse(errors,errors)
+                    page.close()
+                browser.close()
+        finally:server.shutdown();server.server_close();t.join()

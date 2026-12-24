@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>EMS-GPT HP • Uczenie</title>
+  <link rel="stylesheet" href="./style.css">
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <main class="shell">
+    <header class="top">
+      <div>
+        <div class="brand"><span class="mark" aria-hidden="true">HP</span><h1>EMS-GPT HP</h1></div>
+        <p>Panasonic Aquarea K · KIT-WC07K3E5</p>
+      </div>
+      <div class="top-right"><span class="pill learning">Tryb uczenia · bez sterowania</span><span id="version" class="muted">—</span></div>
+    </header>
+    <div id="notice" role="status" class="notice">Łączenie z aplikacją…</div>
+    <div class="tabs" aria-label="Widoki">
+      <button data-tab="monitor" class="active" aria-selected="true">Monitor</button>
+      <button data-tab="model" aria-selected="false">Uczenie i COP</button>
+      <button data-tab="forecast" aria-selected="false">Prognoza</button>
+      <button data-tab="data" aria-selected="false">Jakość danych</button>
+    </div>
+
+    <section id="monitor" class="page">
+      <div class="metrics">
+        <article class="card kpi"><span>Temperatura salonu</span><strong id="room">—</strong><small>°C</small></article>
+        <article class="card kpi"><span>Temperatura zewnętrzna</span><strong id="outdoor">—</strong><small>°C</small></article>
+        <article class="card kpi"><span>Moc cieplna CO</span><strong id="heat">—</strong><small>kW</small></article>
+        <article class="card kpi"><span>Moc elektryczna CO</span><strong id="electric">—</strong><small>kW</small></article>
+      </div>
+      <div class="layout">
+        <article class="card chart-card">
+          <div class="card-head"><div><h2>Moc i energia CO</h2><p>kWh w godzinie · bez dopełniania braków zerem</p></div>
+            <div class="range" aria-label="Okres">
+              <button data-hours="24">24 h</button><button data-hours="48" class="active">48 h</button>
+              <button data-hours="168">7 dni</button><button data-hours="720">30 dni</button>
+            </div>
+          </div>
+          <div class="legend"><span><i class="teal"></i> Ciepło CO</span><span><i class="blue"></i> Elektryczne CO</span></div>
+          <canvas id="energyChart" aria-label="Wykres godzinowego zużycia CO"></canvas>
+          <p id="historyEmpty" class="empty">Oczekiwanie na dane.</p>
+        </article>
+        <article class="card">
+          <h2>Dzisiejszy bilans</h2><p>Wartości znane; pełna suma dopiero po zamknięciu doby.</p>
+          <dl class="stats">
+            <div><dt>CO elektryczne</dt><dd id="dayElectric">—</dd></div>
+            <div><dt>CO cieplne</dt><dd id="dayHeat">—</dd></div>
+            <div><dt>CWU elektryczne (pełna doba)</dt><dd id="dayDhw">—</dd></div>
+            <div><dt>COP CO (pełna doba)</dt><dd id="dayCop">—</dd></div>
+            <div><dt>Kwadranse kompletne</dt><dd id="dayCoverage">—</dd></div>
+          </dl>
+          <div class="progress"><div id="dayProgress"></div></div>
+          <p class="footnote">Brak pomiaru to brak wartości, nie zero kWh.</p>
+        </article>
+      </div>
+      <div class="layout">
+        <article class="card chart-card"><h2>Temperatury</h2>
+          <div class="legend"><span><i class="teal"></i> Salon</span><span><i class="blue"></i> Zasilanie</span><span><i class="amber"></i> Zewnętrzna</span></div>
+          <canvas id="temperatureChart" aria-label="Wykres temperatur"></canvas>
+        </article>
+        <article class="card"><h2>Aktualny odczyt</h2>
+          <dl class="stats">
+            <div><dt>Zasilanie / powrót</dt><dd id="water">—</dd></div>
+            <div><dt>Sprężarka</dt><dd id="freq">—</dd></div>
+            <div><dt>Przepływ</dt><dd id="flow">—</dd></div>
+            <div><dt>Tryb ostatniego kwadransa</dt><dd id="mode">—</dd></div>
+            <div><dt>Ostatni zapis</dt><dd id="lastSample">—</dd></div>
+          </dl>
+        </article>
+      </div>
+    </section>
+
+    <section id="model" class="page hidden">
+      <div class="layout">
+        <article class="card">
+          <h2>Status uczenia</h2>
+          <dl class="stats">
+            <div><dt>Ostatnie badanie</dt><dd id="lastRun">—</dd></div>
+            <div><dt>Status</dt><dd id="learningStatus">—</dd></div>
+            <div><dt>Kwadranse historii</dt><dd id="trainingSlots">—</dd></div>
+            <div><dt>Model COP</dt><dd id="hybridStatus">—</dd></div>
+            <div><dt>Kalibracja termiczna</dt><dd id="physicalStatus">—</dd></div>
+            <div><dt>Ostatni przyjęty model badawczy</dt><dd id="acceptedModel">—</dd></div>
+          </dl>
+          <p class="footnote">Nieudane uczenie nie zastępuje poprzedniego przyjętego modelu. Żaden model nie wykonuje poleceń.</p>
+        </article>
+        <article class="card"><h2>Walidacja COP</h2><p>Warunkowa estymacja mocy, wspólne punkty holdout.</p>
+          <dl class="stats">
+            <div><dt>Pokrycie domeny</dt><dd id="copCoverage">—</dd></div>
+            <div><dt>Wspólne punkty</dt><dd id="copPoints">—</dd></div>
+            <div><dt>Referencja — MAE</dt><dd id="copRef">—</dd></div>
+            <div><dt>Hybryda — MAE</dt><dd id="copHybrid">—</dd></div>
+            <div><dt>Empiryczny — MAE</dt><dd id="copEmpirical">—</dd></div>
+            <div><dt>Pilot domu — RMSE</dt><dd id="roomRmse">—</dd></div>
+          </dl>
+        </article>
+      </div>
+    </section>
+
+    <section id="forecast" class="page hidden">
+      <article class="card chart-card">
+        <div class="card-head"><div><h2>Prognoza badawcza CO · 48 godzin</h2><p>Model godzinowy na danych przeszłych; bez wysyłania planu do Core.</p></div><span class="pill" id="forecastStatus">—</span></div>
+        <div class="legend"><span><i class="teal"></i> Kandydat HP</span><span><i class="amber"></i> Historyczne proxy Core</span><span><i class="blue"></i> Średnia 24 h</span></div>
+        <canvas id="forecastChart" aria-label="Wykres prognozy"></canvas>
+        <p class="empty" id="forecastEmpty">Wymagane co najmniej 14 dni historii i poprawne dane.</p>
+        <p id="forecastIssued" class="footnote">—</p>
+      </article>
+    </section>
+
+    <section id="data" class="page hidden">
+      <div class="layout">
+        <article class="card">
+          <h2>Baza danych i synchronizacja</h2>
+          <dl class="stats">
+            <div><dt>MariaDB</dt><dd id="db">—</dd></div>
+            <div><dt>Kolektor</dt><dd id="collector">—</dd></div>
+            <div><dt>Kalendarz Core (tylko odczyt)</dt><dd id="core">—</dd></div>
+            <div><dt>Kwadranse 40 dni</dt><dd id="qTotal">—</dd></div>
+            <div><dt>Kwadranse z 15 odczytami</dt><dd id="qFull">—</dd></div>
+            <div><dt>Powiązane z Core</dt><dd id="qLinked">—</dd></div>
+            <div><dt>Ostatnia próba odczytu</dt><dd id="pollTime">—</dd></div>
+            <div><dt>Ostatni błąd</dt><dd id="errorCode">—</dd></div>
+          </dl>
+        </article>
+        <article class="card"><h2>Jakość ostatniej próbki</h2><p id="presentCount">—</p>
+          <ul id="issues" class="issue-list"></ul>
+          <p class="footnote">Odczyty stanów co minutę. Rozdzielczość zdarzeń defrost ograniczona do zaobserwowanych próbek. Brak energii straconej w defroście nie jest interpretowany jako zero.</p>
+        </article>
+      </div>
+    </section>
+    <footer>EMS-GPT HP · oddzielne tabele SQL · wyłącznie badania i monitoring</footer>
+  </main>
+</body>
+</html>

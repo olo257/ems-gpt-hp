@@ -1,0 +1,231 @@
+import json
+import threading
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest.mock import Mock, patch
+from urllib.request import urlopen, Request
+from urllib.error import HTTPError
+from http.server import ThreadingHTTPServer
+from zoneinfo import ZoneInfo
+from ems_gpt_hp.learning_data import (NUMERIC, FLAGS, HA_STATE_URL, UNITS, decode_snapshot,
+    aggregate_slot, summarize, validate_entities, get_states, NoRedirect, day_bounds, as_quarters)
+from ems_gpt_hp.learning_store import DBConfig, Store, FIELDS, PREFIX, _insert
+from ems_gpt_hp.learning_service import evaluate_learning,evaluate_hourly
+from ems_gpt_hp.learning_app import Options, Status, Worker, make_handler
+
+UTC=timezone.utc
+START=datetime(2026,12,24,8,tzinfo=UTC)
+TZ=ZoneInfo("Europe/Warsaw")
+MAPPING={k:"sensor."+k for k in NUMERIC+FLAGS}
+VALUES=dict(outdoor=-3,inlet=28,outlet=32,flow=12,freq=40,heat=4,electric=1.2,
+            dhw=0,cool=0,room=21,rh=80,garden=-3,pv=0,wind=8)
+FVALUES=dict(zip(FLAGS,["off","Room","Heating","off","off","off"]))
+ROOT=Path(__file__).resolve().parents[1]
+
+def states(t,values=None,flags=None):
+    v={**VALUES,**(values or {})};f={**FVALUES,**(flags or {})}
+    return [{"entity_id":MAPPING[k],"state":str(x),"attributes":{"unit_of_measurement":UNITS[k]},
+             "last_reported":t.isoformat()} for k,x in v.items()]+[
+            {"entity_id":MAPPING[k],"state":x} for k,x in f.items()]
+
+def minutes(start=START,values=None,flags=None,n=15):
+    return [decode_snapshot(states(start+timedelta(minutes=i),values,flags),
+                     MAPPING,start+timedelta(minutes=i,seconds=2)) for i in range(n)]
+
+def options(**kw):
+    return Options.load(dict(mode="learning",db_host="core-mariadb",db_port=3306,
+         db_name="ems_gpt",db_user="ems_gpt_hp_app",db_password="test-only",
+         timezone="Europe/Warsaw",core_calendar_enabled=True,history_days=40,
+         learning_interval_hours=24,forecast_interval_hours=6,entities=MAPPING,**kw))
+
+class TestSnapshot(unittest.TestCase):
+    def test_numeric_zero_is_measurement(self):
+        r=decode_snapshot(states(START),MAPPING,START)
+        self.assertEqual(r["dhw"],0);self.assertEqual(r["numeric_present"],14)
+        self.assertEqual(r["threeway_valve_state"],"ROOM")
+    def test_invalid_freshness_unit_and_unknown(self):
+        s=states(START,{"heat":"nan","electric":"unavailable"},{"defrosting_state":"unknown"})
+        next(x for x in s if x["entity_id"]==MAPPING["freq"])["last_reported"]=(START-timedelta(minutes=6)).isoformat()
+        next(x for x in s if x["entity_id"]==MAPPING["outlet"])["attributes"]["unit_of_measurement"]="°F"
+        next(x for x in s if x["entity_id"]==MAPPING["room"])["last_reported"]=(START+timedelta(minutes=1)).isoformat()
+        s=[x for x in s if x["entity_id"]!=MAPPING["flow"]]
+        s.append({"entity_id":"sensor.private","state":"private secret","attributes":{}})
+        r=decode_snapshot(s,MAPPING,START)
+        for k in ("heat","electric","freq","outlet","room","flow"):self.assertIsNone(r[k])
+        self.assertEqual(r["defrosting_state"],"UNKNOWN")
+        self.assertNotIn("private secret",json.dumps(r,default=str))
+    def test_duplicates_and_mapping_rejected(self):
+        with self.assertRaises(ValueError):decode_snapshot(states(START)*2,MAPPING,START)
+        for bad in [{**MAPPING,"room":"switch.pump"},{**MAPPING,"room":MAPPING["outlet"]},
+                    {**MAPPING,"room":"sensor.room?foo"}]:
+            with self.assertRaises(ValueError):validate_entities(bad)
+    def test_get_only(self):
+        with patch("ems_gpt_hp.learning_data.urllib.request.build_opener") as build:
+            op=build.return_value
+            op.open.return_value.__enter__.return_value.read.return_value=b'[]'
+            self.assertEqual(get_states("test-token"),[])
+            req=op.open.call_args.args[0]
+            self.assertEqual(req.full_url,HA_STATE_URL)
+            self.assertEqual(req.get_method(),"GET")
+            self.assertEqual(req.get_header("Authorization"),"Bearer test-token")
+            self.assertIsInstance(build.call_args.args[0],NoRedirect)
+        with self.assertRaises(ValueError):get_states("")
+        with self.assertRaises(ValueError):NoRedirect().redirect_request()
+    def test_full_quarter_mode_and_energy(self):
+        q=aggregate_slot(minutes(),START,"core-id")
+        self.assertEqual(q["core_slot_id"],"core-id")
+        self.assertEqual(q["mode"],"HEAT")
+        self.assertAlmostEqual(q["co_electric_kwh"],.3)
+        self.assertEqual(q["co_thermal_kwh"],1)
+        self.assertEqual(q["defrost_sample_minutes"],0)
+        self.assertEqual(q["quality_status"],"COMPLETE_SNAPSHOT")
+    def test_partial_and_empty_no_invention(self):
+        for n in (0,1,14):
+            r=aggregate_slot(minutes(n=n),START)
+            self.assertEqual(r["sample_count"],n)
+            for k in ("co_electric_kwh","co_thermal_kwh","defrost_sample_minutes","room"):
+                self.assertIsNone(r[k])
+            self.assertEqual(r["mode"],"UNKNOWN")
+        q=aggregate_slot(minutes(values={"heat":0,"freq":0,"electric":0}),START)
+        self.assertEqual(q["co_electric_kwh"],0)
+        self.assertEqual(q["mode"],"IDLE")
+    def test_missing_channel_keeps_other_measured_channels(self):
+        q=aggregate_slot(minutes(values={"electric":"unknown"}),START)
+        self.assertIsNone(q["co_electric_kwh"])
+        self.assertEqual(q["co_thermal_kwh"],1)
+        self.assertEqual(q["quality_status"],"PARTIAL")
+    def test_sampled_defrost_and_mixed(self):
+        m=minutes();m[2]["defrosting_state"]="ON"
+        q=aggregate_slot(m,START)
+        self.assertEqual(q["mode"],"DEFROST")
+        self.assertEqual(q["defrost_sample_minutes"],1)
+        m[3]["defrosting_state"]="UNKNOWN"
+        self.assertIsNone(aggregate_slot(m,START)["defrost_sample_minutes"])
+        q=aggregate_slot(minutes(flags={"threeway_valve_state":"Tank"}),START)
+        self.assertEqual(q["mode"],"DHW")
+        self.assertIsNone(q["signed_water_proxy_kw"])
+    def test_duplicate_and_misdated_samples(self):
+        for data in [minutes()+minutes(n=1),minutes(START+timedelta(minutes=15))]:
+            with self.assertRaises(ValueError):aggregate_slot(data,START)
+    def test_rollup_totals_and_partial_distinction(self):
+        q=[aggregate_slot(minutes(START+timedelta(minutes=15*i)),START+timedelta(minutes=15*i)) for i in range(4)]
+        self.assertAlmostEqual(summarize(q,4)["co_electric_kwh"],1.2)
+        self.assertAlmostEqual(summarize(q,4)["cop"],4/1.2)
+        day=summarize(q,96)
+        self.assertIsNone(day["co_electric_kwh"])
+        self.assertAlmostEqual(day["known_co_electric_kwh"],1.2)
+        q[3]["co_electric_kwh"]=None
+        self.assertIsNone(summarize(q,4)["cop"])
+    def test_dst_day_bounds(self):
+        for date,h in [("2026-03-29",23),("2026-10-25",25),("2026-12-24",24)]:
+            a,b=day_bounds(date,TZ)
+            self.assertEqual((b-a).total_seconds(),3600*h)
+    def test_learning_input_explicit_gaps(self):
+        end=START+timedelta(hours=1)
+        a=aggregate_slot(minutes(),START)
+        rows=as_quarters([a],end,14)
+        self.assertEqual(len(rows),4)
+        self.assertIsNone(rows[1].electric)
+        self.assertEqual(rows[1].mode,"UNKNOWN")
+
+class TestLearning(unittest.TestCase):
+    def test_history_gates(self):
+        r,rows=evaluate_learning([aggregate_slot(minutes(),START)],START+timedelta(minutes=15),40)
+        self.assertEqual(r["status"],"INSUFFICIENT_HISTORY")
+        self.assertFalse(r["actuation"]);self.assertEqual(len(rows),1)
+        self.assertEqual(evaluate_hourly([],START)["steps"],[])
+    def test_missing_week_not_accepted(self):
+        r,_=evaluate_learning([aggregate_slot(minutes(),START)],START+timedelta(days=7),40)
+        self.assertIsNone(r["hybrid"]["model_parameters"])
+    def test_hourly_sql_naive_utc_conversion(self):
+        r=evaluate_hourly([dict(hour_start_utc=(START-timedelta(hours=i)).replace(tzinfo=None),
+            co_electric_kwh=1.1,outdoor_c=-3,co_thermal_kwh=4,supply_c=32,dhw_electric_kwh=0,cool_electric_kwh=0)
+            for i in range(14*24,0,-1)],START)
+        self.assertEqual(len(r["steps"]),48)
+        self.assertFalse(r["actuation"])
+    def test_only_learning_options(self):
+        with self.assertRaises(ValueError):
+            Options.load({"mode":"control"})
+        self.assertEqual(options().timezone.key,"Europe/Warsaw")
+
+class TestStore(unittest.TestCase):
+    def test_sql_names_no_learning_and_no_core_target(self):
+        sql=(ROOT/"ems_gpt_hp/sql/schema.sql").read_text()
+        self.assertEqual(PREFIX,"ems_gpt_hp_")
+        self.assertNotIn("ems_gpt_hp_learning_",sql)
+        self.assertNotIn("ems_gpt_hp_schedule",sql)
+        for f in FIELDS:self.assertIn("CREATE TABLE IF NOT EXISTS "+PREFIX+f+" ",sql)
+        cur=Mock()
+        with self.assertRaises(ValueError):_insert(cur,"schedule",{})
+        with self.assertRaises(ValueError):_insert(cur,"schema",{})
+        _insert(cur,"samples",minutes(n=1)[0],immutable=True)
+        query,args=cur.execute.call_args.args
+        self.assertIn("INSERT INTO ems_gpt_hp_samples",query)
+        self.assertIn("ON DUPLICATE KEY UPDATE minute_start_utc=minute_start_utc",query)
+        self.assertEqual(len(args),len(FIELDS["samples"]))
+        self.assertNotIn("HA_GET_STATES",query)
+    def test_optional_calendar_error(self):
+        cur=Mock();cur.execute.side_effect=Exception(1142,"no permission")
+        s=Store(DBConfig("localhost",3306,"ems_gpt","hp","test",True))
+        self.assertIsNone(s._calendar(cur,START))
+        self.assertEqual(s.core_status,"CALENDAR_UNAVAILABLE")
+        cur.execute.side_effect=Exception(2013,"lost connection")
+        with self.assertRaises(Exception):s._calendar(cur,START)
+
+class TestWorker(unittest.TestCase):
+    def test_tick_deduplicates_poll_and_gates_learning(self):
+        store=Mock();store.materialize.return_value={"caught_up":True,"processed":0}
+        store.latest_run.return_value={"finished_at_utc":START,"status":"INSUFFICIENT_HISTORY"}
+        store.latest_forecast_batch.return_value={"issued_at_utc":START,"status":"INSUFFICIENT_HISTORY"}
+        reader=Mock(return_value=states(START));status=Status()
+        w=Worker(options(),store,status,threading.Event(),token="test",state_reader=reader,clock=lambda:START)
+        w.tick();w.tick()
+        reader.assert_called_once_with("test");store.add_sample.assert_called_once()
+        self.assertEqual(status.get()["collector"],"COLLECTING")
+        store.record_learning.assert_not_called()
+    def test_no_insert_when_schema_missing(self):
+        store=Mock();store.check_schema.side_effect=RuntimeError()
+        reader=Mock();s=Status()
+        w=Worker(options(),store,s,threading.Event(),token="test",state_reader=reader,clock=lambda:START)
+        w.tick();reader.assert_not_called();store.add_sample.assert_not_called()
+        self.assertEqual(s.get()["database"],"SCHEMA_OR_CONNECTION_ERROR")
+    def test_no_delayed_or_backdated_sample(self):
+        store=Mock();store.materialize.return_value={"caught_up":False,"processed":1}
+        reader=Mock();s=Status()
+        w=Worker(options(),store,s,threading.Event(),token="test",state_reader=reader,
+                 clock=lambda:START+timedelta(seconds=40))
+        w.tick();reader.assert_not_called();store.add_sample.assert_not_called()
+        self.assertEqual(s.get()["collector"],"MISSED_DEADLINE")
+
+class TestWeb(unittest.TestCase):
+    def request(self,path,method="GET",allowed="127.0.0.1",db=True):
+        s=Status();store=Mock();store.overview.return_value={};store.hourly.return_value=[]
+        store.forecast_view.return_value={"batch":None,"steps":[]}
+        if db:s.update(database="CONNECTED")
+        server=ThreadingHTTPServer(("127.0.0.1",0),make_handler(store,s,TZ,allowed_ip=allowed,clock=lambda:START))
+        thread=threading.Thread(target=server.serve_forever,args=(.01,),daemon=True);thread.start()
+        try:
+            url=f"http://127.0.0.1:{server.server_port}"+path
+            try:r=urlopen(Request(url,method=method,headers={"X-Forwarded-For":"172.30.32.2"}))
+            except HTTPError as e:r=e
+            with r:return r.code,r.read(),dict(r.headers)
+        finally:server.shutdown();server.server_close();thread.join()
+    def test_web_assets_and_status(self):
+        code,b,h=self.request("/")
+        self.assertEqual(code,200);self.assertIn(b"EMS-GPT HP",b)
+        self.assertIn("default-src 'self'",h["Content-Security-Policy"])
+        self.assertEqual(self.request("/app.js")[0],200)
+        c,b,_=self.request("/api/status")
+        self.assertEqual(c,200);self.assertFalse(json.loads(b)["actuation"])
+    def test_forbidden_methods_and_peer(self):
+        for m in ("POST","PUT","PATCH","DELETE"):
+            self.assertEqual(self.request("/api/status",m)[0],405)
+        self.assertEqual(self.request("/api/status",allowed="172.30.32.2")[0],403)
+        self.assertEqual(self.request("/../config.yaml")[0],404)
+    def test_api_query_validation_and_db_state(self):
+        self.assertEqual(self.request("/api/history?hours=1")[0],400)
+        self.assertEqual(self.request("/api/history?hours=24&hours=48")[0],400)
+        self.assertEqual(self.request("/api/history?hours=720")[0],200)
+        self.assertEqual(self.request("/api/forecast")[0],200)
+        self.assertEqual(self.request("/api/history",db=False)[0],503)

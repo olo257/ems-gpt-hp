@@ -49,3 +49,61 @@ jobs:
         with:
           name: performance-${{ matrix.arch }}
           path: performance.json
+  mariadb:
+    name: Isolated MariaDB and permissions
+    runs-on: ubuntu-24.04
+    services:
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: test-root-only
+          MARIADB_ROOT_HOST: "%"
+          MARIADB_DATABASE: ems_gpt_hp_ci
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install '.[app]'
+      - run: python -m unittest discover -s tests -p test_learning_mariadb.py -v
+        env:
+          HP_SQL_INTEGRATION: "1"
+  app-image:
+    name: HA app image (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t ems-gpt-hp-test ems_gpt_hp
+      - run: docker run --rm ems-gpt-hp-test python -m ems_gpt_hp --version
+      - run: docker run --rm ems-gpt-hp-test python -c "import pymysql; from zoneinfo import ZoneInfo; from ems_gpt_hp.learning_app import WEB; assert (WEB/'index.html').is_file(); print(ZoneInfo('Europe/Warsaw'))"
+      - run: node --check ems_gpt_hp/webui/app.js
+  webui:
+    name: WebUI desktop/mobile
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install . playwright
+      - run: |
+          export HP_CHROME="$(command -v google-chrome)"
+          test -x "$HP_CHROME"
+          HP_BROWSER_TEST=1 python -m unittest discover -s tests -p test_learning_web_browser.py -v
+      - uses: actions/upload-artifact@v4
+        with:
+          name: webui-synthetic-screenshots
+          path: webui-*.png
