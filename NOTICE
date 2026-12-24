@@ -1,0 +1,11 @@
+EMS-GPT HP 0.1.0 — research software, no actuator interface.
+
+The thermal-mass and solar smoothing formulas and emitter/water-node approach
+are adapted from HeishaOpt, Copyright (c) 2026 Heronimonimo, MIT:
+https://github.com/Heronimonimo/HeishaOpt
+Pinned upstream: 39644b5ad4981fef8b20ff3b1fdd0168cc65725f (2026.12.0b46).
+Source: custom_components/wp_optimizer/models/house_model.py, particularly
+smooth_irr, mass_step, room_step, emit and water_step.
+Upstream license is reproduced in LICENSE. The standalone data adapter,
+calibration, forecast and tests are new implementation. No unit map or
+manufacturer datasets are copied; no exact Panasonic map is claimed.

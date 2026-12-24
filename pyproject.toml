@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ems-gpt-hp"
+version = "0.1.0"
+description = "Read-only thermal modelling and shadow heat pump forecasting"
+requires-python = ">=3.11"
+dependencies = ["numpy>=1.26,<3"]
+license = "MIT"
+license-files = ["LICENSE", "NOTICE"]
+
+[project.scripts]
+ems-gpt-hp = "ems_gpt_hp.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["ems_gpt_hp*"]
