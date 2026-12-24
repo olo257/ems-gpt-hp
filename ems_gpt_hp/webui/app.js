@@ -1,0 +1,67 @@
+"use strict";
+const $=id=>document.getElementById(id);
+const fmt=(v,n=1,unit="")=>typeof v==="number"&&Number.isFinite(v)?v.toLocaleString("pl-PL",{minimumFractionDigits:n,maximumFractionDigits:n})+(unit?" "+unit:""):"—";
+const put=(id,v)=>{const el=$(id);if(el)el.textContent=v??"—"};
+let uiTimezone="Europe/Warsaw";
+const date=v=>v?new Date(v).toLocaleString("pl-PL",{timeZone:uiTimezone,month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit"}):"—";
+let hours=48,history=[],forecast=[],connected=false,generation=0;
+const labels={WAITING_SCHEMA:"Oczekiwanie na schemat",WAITING_DB_PASSWORD:"Wprowadź hasło SQL",CONNECTED:"Połączona",COLLECTING:"Zbieranie danych",PAUSED:"Wstrzymano",WAITING:"Oczekiwanie",MISSING:"Brak próbki",RESEARCH_ACCEPTED:"Zaliczone badawczo",RESEARCH_COMPLETE:"Badanie zakończone",INSUFFICIENT_HISTORY:"Za krótka historia",INSUFFICIENT_VALID_HISTORY:"Za mało poprawnych pomiarów",RESEARCH_PARTIAL:"Niepełna prognoza",NOT_CALIBRATED_NO_IRRADIANCE:"Brak danych W/m²",CALENDAR_SLOT_MISSING:"Brak kwadransu w kalendarzu",LINKED:"Powiązany",DISABLED:"Wyłączony",CALENDAR_UNAVAILABLE:"Brak dostępu",NOT_CHECKED:"Jeszcze nie sprawdzono",HEAT:"CO",DHW:"CWU",DEFROST:"Defrost",IDLE:"Postój",MIXED:"Mieszany",AUX:"Grzałka",UNKNOWN:"Nieznany",SCHEMA_OR_CONNECTION_ERROR:"Brak schematu lub połączenia",LEARNING_OR_SQL_ERROR:"Błąd SQL/uczenia",NO_VALID_NUMERIC:"Brak poprawnych liczb",READ_OR_SQL_ERROR:"Błąd odczytu lub zapisu",NOT_CALIBRATED:"Nie skalibrowano",UNAVAILABLE:"Niedostępny",REJECTED:"Odrzucony"};
+const label=v=>labels[v]||v||"—";
+async function get(path){const r=await fetch("./api/"+path,{cache:"no-store",credentials:"same-origin"});if(!r.ok)throw Error("HTTP "+r.status);return r.json()}
+function plot(id,rows,series,timeKey){
+  const c=$(id);if(!c||!c.clientWidth)return;const ctx=c.getContext("2d"),style=getComputedStyle(document.documentElement);
+  const w=c.clientWidth,h=c.clientHeight,dpr=Math.min(window.devicePixelRatio||1,2);
+  c.width=w*dpr;c.height=h*dpr;ctx.scale(dpr,dpr);ctx.clearRect(0,0,w,h);
+  const nums=rows.flatMap(r=>series.map(s=>r[s.key])).filter(x=>typeof x==="number"&&Number.isFinite(x));
+  const color=style.getPropertyValue("--muted").trim(),line=style.getPropertyValue("--line").trim();
+  ctx.font="11px system-ui";ctx.fillStyle=color;
+  if(!nums.length){ctx.textAlign="center";ctx.fillText("Brak wystarczających danych",w/2,h/2);return}
+  let lo=Math.min(0,...nums),hi=Math.max(...nums);if(hi===lo)hi=lo+1;
+  const left=42,right=14,top=12,bottom=28,ww=w-left-right,hh=h-top-bottom;
+  const x=i=>left+ww*i/Math.max(1,rows.length-1),y=v=>top+hh*(hi-v)/(hi-lo);
+  for(let i=0;i<=4;i++){const value=lo+(hi-lo)*i/4,k=y(value);ctx.strokeStyle=line;ctx.beginPath();ctx.moveTo(left,k);ctx.lineTo(w-right,k);ctx.stroke();ctx.fillStyle=color;ctx.textAlign="right";ctx.fillText(value.toLocaleString("pl-PL",{maximumFractionDigits:1}),left-6,k+4)}
+  const ticks=Math.min(rows.length,5);for(let i=0;i<ticks;i++){const k=Math.round(i*(rows.length-1)/Math.max(1,ticks-1));ctx.fillStyle=color;ctx.textAlign=i===0?"left":i===ticks-1?"right":"center";ctx.fillText(date(rows[k][timeKey]),x(k),h-7)}
+  for(const s of series){ctx.strokeStyle=style.getPropertyValue(s.color).trim();ctx.lineWidth=2;ctx.beginPath();let drawing=false;
+    rows.forEach((r,i)=>{const value=r[s.key];if(typeof value!=="number"||!Number.isFinite(value)){drawing=false;return}if(!drawing){ctx.moveTo(x(i),y(value));drawing=true}else ctx.lineTo(x(i),y(value))});ctx.stroke()}
+}
+function draw(){plot("energyChart",history,[{key:"co_thermal_kwh",color:"--teal"},{key:"co_electric_kwh",color:"--blue"}],"hour_start_utc");
+  plot("temperatureChart",history,[{key:"room_c",color:"--teal"},{key:"supply_c",color:"--blue"},{key:"outdoor_c",color:"--amber"}],"hour_start_utc");
+  plot("forecastChart",forecast,[{key:"candidate_kwh",color:"--teal"},{key:"core_hourly_proxy_kwh",color:"--amber"},{key:"persistence_kwh",color:"--blue"}],"hour_start_utc")}
+function clearData(){history=[];forecast=[];draw();put("historyEmpty","Brak dostępnej historii.");put("forecastEmpty","Brak dostępnej prognozy.")}
+function renderStatus(s){
+  if(s.timezone)uiTimezone=s.timezone;
+  put("version","v"+s.version);connected=s.database==="CONNECTED";const n=$("notice");n.className="notice "+(connected?"ok":"warn");
+  n.textContent=connected?"Baza połączona · "+label(s.collector)+" · brak sterowania":label(s.database)+" — aplikacja nie zapisuje danych. Sprawdź skonfigurowanie schematu i uprawnienia.";
+  put("db",label(s.database));put("collector",label(s.collector));put("errorCode",s.last_error_code||"Brak");put("pollTime",date(s.last_poll_utc));
+  const d=s.data||{},sample=d.latest_sample||{},q=d.latest_slot||{},day=d.today||{},cov=d.coverage_40d||{},run=d.latest_run||{},metrics=run.metrics||{},model=d.latest_model||{};
+  for(const k of ["room","outdoor","heat","electric"])put(k,fmt(sample[k],k==="heat"||k==="electric"?2:1));
+  put("water",fmt(sample.outlet,1)+" / "+fmt(sample.inlet,1)+" °C");put("freq",fmt(sample.freq,0,"Hz"));put("flow",fmt(sample.flow,1,"l/min"));put("mode",label(q.mode));put("lastSample",date(sample.captured_at_utc));
+  put("dayElectric",fmt(day.known_co_electric_kwh,2,"kWh"));put("dayHeat",fmt(day.known_co_thermal_kwh,2,"kWh"));put("dayDhw",fmt(day.dhw_electric_kwh,2,"kWh"));put("dayCop",fmt(day.cop,2));
+  put("dayCoverage",day.expected_slots!==undefined?day.complete_slots+" / "+day.expected_slots:"—");
+  $("dayProgress").style.width=(day.expected_slots?Math.min(100,100*day.complete_slots/day.expected_slots):0)+"%";
+  put("learningStatus",label(run.status||s.learning));put("lastRun",date(run.finished_at_utc));put("trainingSlots",fmt(run.training_slots,0));put("hybridStatus",label(run.hybrid_status));put("physicalStatus",label(run.physical_status));put("acceptedModel",date(model.created_at_utc));
+  put("copCoverage",fmt(typeof metrics.coverage==="number"?metrics.coverage*100:null,1,"%"));put("copPoints",fmt(metrics.common_test_points,0));
+  for(const [id,key] of [["copHybrid","hybrid"],["copRef","reference"],["copEmpirical","empirical"]])put(id,fmt(typeof metrics[key]?.mae_kw==="number"?metrics[key].mae_kw*1000:null,1,"W"));
+  put("roomRmse",fmt(run.house_pilot?.room_rmse_c,3,"°C"));
+  put("core",label(d.core_calendar));put("qTotal",fmt(cov.n,0));put("qFull",fmt(Number.isFinite(cov.full_slots)?cov.full_slots:Number(cov.full_slots??NaN),0));put("qLinked",fmt(Number.isFinite(cov.linked_slots)?cov.linked_slots:Number(cov.linked_slots??NaN),0));put("presentCount",sample.numeric_present!==undefined?sample.numeric_present+" / 14 poprawnych pól liczbowych":"Brak próbki");
+  const list=$("issues");list.replaceChildren();const problems=Object.entries(sample.quality?.issues||{});
+  if(!problems.length){const li=document.createElement("li");li.textContent=sample.numeric_present===undefined?"Brak danych":"Brak zgłoszonych problemów w ostatnim odczycie";list.append(li)}
+  for(const [k,v] of problems){const li=document.createElement("li");li.textContent=k+": "+v;list.append(li)}
+  put("forecastStatus",label(s.forecast));
+}
+async function refresh(){
+  const mine=++generation;
+  try{const s=await get("status");if(mine!==generation)return;renderStatus(s);
+    if(!connected){clearData();return}
+    const results=await Promise.allSettled([get("history?hours="+hours),get("forecast")]);if(mine!==generation)return;
+    history=results[0].status==="fulfilled"?results[0].value.rows||[]:[];
+    const f=results[1].status==="fulfilled"?results[1].value:{batch:null,steps:[]};
+    forecast=f.steps||[];
+    put("historyEmpty",history.some(r=>r.co_electric_kwh!==null||r.co_thermal_kwh!==null)?"":"Brak pełnych godzin z pomiarami.");
+    put("forecastEmpty",forecast.some(r=>r.candidate_kwh!==null)?"":"Brak wiarygodnej prognozy — aplikacja gromadzi historię.");
+    put("forecastIssued",f.batch?"Wydano: "+date(f.batch.issued_at_utc)+" · "+label(f.batch.status):"—");draw();
+  }catch(e){if(mine!==generation)return;connected=false;renderStatus({version:"0.4.0",database:"READ_UNAVAILABLE"});clearData()}
+}
+for(const button of document.querySelectorAll("[data-tab]"))button.addEventListener("click",()=>{for(const other of document.querySelectorAll("[data-tab]")){const selected=other===button;other.classList.toggle("active",selected);other.setAttribute("aria-selected",String(selected));$(other.dataset.tab).classList.toggle("hidden",!selected)}draw()});
+for(const button of document.querySelectorAll("[data-hours]"))button.addEventListener("click",()=>{hours=Number(button.dataset.hours);for(const b of document.querySelectorAll("[data-hours]"))b.classList.toggle("active",b===button);refresh()});
+window.addEventListener("resize",draw);refresh();setInterval(refresh,30000);

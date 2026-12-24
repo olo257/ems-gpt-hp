@@ -1,9 +1,19 @@
-# EMS-GPT HP 0.3.0 — wersja badawcza
+# EMS-GPT HP 0.4.0 — aplikacja badawcza i tryb uczenia
 
 Niezależny moduł badawczy EMS-GPT: model cieplny budynku i pasywna prognoza
-pompy ciepła. Projekt **offline, shadow-only**. Nie instaluje integracji, nie
-komunikuje się z Home Assistant, HeishaMon, MQTT ani z EMS-GPT Core i nie ma
-żadnych funkcji wykonawczych. Nie jest sterownikiem i nie optymalizuje harmonogramu.
+pompy ciepła. Projekt **shadow-only**, bez funkcji wykonawczych. Od 0.4.0 może działać
+oddzielnie w Home Assistant i odczytywać stany czujników oraz zapisywać
+własne tabele w bazie EMS-GPT. Nie jest sterownikiem i nie optymalizuje harmonogramu.
+
+## Nowość 0.4.0 — MariaDB + Home Assistant + WebUI
+
+Osobna aplikacja HA dla aarch64/amd64, schemat `ems_gpt_hp_*` we wspólnej
+bazie `ems_gpt`, opcjonalne powiązanie z kalendarzem UTC Core. Zbieranie
+próbek minutowych, agregaty i cykle uczenia, wersje modeli i prognoza 48 h.
+Nie zmienia istniejących tabel Core (w tym `ems_gpt_hp_schedule`).
+[Dokumentacja i instalacja](ems_gpt_hp/DOCS.md), [DDL](ems_gpt_hp/sql/schema.sql),
+[uprawnienia](ems_gpt_hp/sql/grants.example.sql). Wcześniejsze moduły
+offline nadal działają niezależnie.
 
 ## Zakres
 
@@ -23,8 +33,7 @@ profil KIT-WC07K3E5; pierwotny model termiczny nadal nie wykorzystuje
 mapy konkretnego urządzenia ani cenników, nie przewidujemy samodzielnie momentu
 defrostu, nie sterujemy CWU, nie dobieramy mocy sprężarki lub temperatury
 zasilania. Dane CWU/DEFROST muszą pochodzić z jawnego scenariusza; gdy nie ma
-znanej mocy elektrycznej, wynik jest częściowy. Nie ma połączenia z EMS-GPT Core,
-zatem jego prognozy i PPD pozostają nietknięte.
+znanej mocy elektrycznej, wynik jest częściowy. Aplikacja 0.4.0 nie zmienia prognoz ani PPD Core.
 
 ## Pochodzenie
 
@@ -35,9 +44,9 @@ integracji. Zachowano oryginalną licencję MIT oraz atrybucję w NOTICE.
 Charakterystyki OEM i mapy binarne nie są kopiowane. Nowe elementy: interfejs
 offline, kalibracja, walidacja, obliczanie prognozy, walidatory i testy.
 
-## Instalacja wyłącznie w środowisku testowym
+## Instalacja narzędzi offline w środowisku testowym
 
-Python >= 3.11, NumPy >= 1.26 i < 3. Nie instalować w produkcyjnym HASS.
+Python >= 3.11, NumPy >= 1.26 i < 3. Dla aplikacji HA użyj wyłącznie procedury opisanej wyżej.
 W repozytorium lub w rozpakowanym katalogu źródłowym:
 
     python3 -m venv .venv

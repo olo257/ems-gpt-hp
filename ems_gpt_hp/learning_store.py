@@ -1,0 +1,273 @@
+"""MariaDB boundary for the additive HP learning schema.
+
+Runtime never executes DDL, DELETE, TRUNCATE, or a Core write. All statements
+target fixed whitelisted tables; only the optional UTC calendar is read.
+"""
+from __future__ import annotations
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+from dataclasses import dataclass
+import json
+import re
+import uuid
+from .learning_data import (aware, sqltime, quarter_at, hour_at, day_bounds,
+                            aggregate_slot, summarize, NUMERIC, FLAGS, ENERGY_KEYS, HOUR, UTC)
+from .data import SLOT
+
+PREFIX="ems_gpt_hp_"
+FIELDS={
+ "schema":("id","schema_version","installed_at_utc"),
+ "samples":("minute_start_utc","captured_at_utc",*NUMERIC,*FLAGS,"numeric_present","quality_json"),
+ "slot_15":("slot_start_utc","core_slot_id","sample_count","expected_samples","quality_status",*NUMERIC,
+            "signed_water_proxy_kw","mode",*ENERGY_KEYS,"defrost_sample_minutes","updated_at_utc"),
+}
+AGG=("expected_slots","observed_slots","complete_slots",*ENERGY_KEYS,
+     "known_co_electric_kwh","known_co_thermal_kwh","cop","room_c","outdoor_c","supply_c",
+     "defrost_sample_minutes","updated_at_utc")
+FIELDS.update({
+ "hourly":("hour_start_utc",*AGG),
+ "daily":("local_day","day_start_utc","day_end_utc",*AGG),
+ "runs":("run_id","started_at_utc","finished_at_utc","status","history_start_utc","history_end_utc",
+         "training_slots","hybrid_status","physical_status","report_json"),
+ "models":("model_id","run_id","model_kind","equipment_model","trained_until_utc",
+           "validated_through_utc","created_at_utc","status","model_json"),
+ "forecast_batches":("forecast_id","issued_at_utc","model_kind","source","status","training_examples","horizon_hours"),
+ "forecast_hourly":("forecast_id","hour_start_utc","candidate_kwh","core_hourly_proxy_kwh","persistence_kwh")
+})
+IDENT=re.compile(r"^[A-Za-z0-9_]{1,64}$")
+HNAME=re.compile(r"^[a-zA-Z0-9_.:\-]{1,253}$")
+
+@dataclass(frozen=True)
+class DBConfig:
+    host:str
+    port:int
+    database:str
+    user:str
+    password:str
+    calendar:bool=True
+    def __post_init__(self):
+        if not HNAME.fullmatch(self.host) or not IDENT.fullmatch(self.database) or not IDENT.fullmatch(self.user):
+            raise ValueError("invalid database configuration")
+        if not isinstance(self.port,int) or not 1<=self.port<=65535:
+            raise ValueError("invalid database port")
+        if not isinstance(self.password,str):
+            raise ValueError("password must be a string")
+
+def _value(value):
+    return sqltime(value) if isinstance(value,datetime) else value
+
+def _insert(cur,table,row,*,upsert=False,immutable=False):
+    if table not in FIELDS or table=="schema" or set(row)!=set(FIELDS[table]):
+        raise ValueError("invalid HP write target/columns")
+    columns=FIELDS[table]
+    names=",".join("`"+k+"`" for k in columns)
+    marks=",".join(["%s"]*len(columns))
+    query=f"INSERT INTO {PREFIX+table} ({names}) VALUES ({marks})"
+    if immutable:
+        if table!="samples":raise ValueError("immutable applies to minute samples")
+        query+=" ON DUPLICATE KEY UPDATE minute_start_utc=minute_start_utc"
+    elif upsert:
+        if table not in {"slot_15","hourly","daily"}:
+            raise ValueError("upsert denied")
+        query+=" ON DUPLICATE KEY UPDATE "+",".join(f"`{k}`=VALUES(`{k}`)" for k in columns[1:])
+    cur.execute(query,tuple(_value(row[k]) for k in columns))
+
+def _json(obj):
+    return json.dumps(obj,allow_nan=False,ensure_ascii=False,separators=(",",":"))
+
+def _report_json(value):
+    try:return json.loads(value)
+    except (ValueError,TypeError):return {}
+
+class Store:
+    def __init__(self,config):
+        self.config=config
+        self.core_status="NOT_CHECKED" if config.calendar else "DISABLED"
+    @contextmanager
+    def connection(self):
+        import pymysql
+        from pymysql.cursors import DictCursor
+        c=self.config
+        conn=pymysql.connect(host=c.host,port=c.port,user=c.user,password=c.password,
+                             database=c.database,charset="utf8mb4",cursorclass=DictCursor,
+                             autocommit=False,connect_timeout=5,read_timeout=15,write_timeout=15)
+        try:
+            with conn.cursor() as cur:cur.execute("SET time_zone='+00:00'")
+            yield conn
+            conn.commit()
+        except BaseException:
+            conn.rollback()
+            raise
+        finally:conn.close()
+
+    def check_schema(self):
+        """Version and column contract; no auto-create or upgrade."""
+        with self.connection() as conn, conn.cursor() as cur:
+            cur.execute("SELECT schema_version FROM "+PREFIX+"schema WHERE id=1")
+            data=cur.fetchone()
+            if not data or data["schema_version"]!=1:
+                raise ValueError("HP schema not initialized or incompatible")
+            for table,cols in FIELDS.items():
+                cur.execute("SELECT "+",".join("`"+c+"`" for c in cols)+" FROM "+PREFIX+table+" LIMIT 0")
+        return True
+
+    def add_sample(self,row):
+        with self.connection() as conn,conn.cursor() as cur:
+            _insert(cur,"samples",row,immutable=True)
+            return cur.rowcount
+
+    def _calendar(self,cur,start):
+        if not self.config.calendar:return None
+        try:
+            cur.execute("SELECT slot_id FROM ems_gpt_core_slot_calendar WHERE slot_start_utc=%s",(sqltime(start),))
+            row=cur.fetchone()
+            self.core_status="LINKED" if row else "CALENDAR_SLOT_MISSING"
+            return row["slot_id"] if row else None
+        except Exception as exc:
+            # Expected permission/missing table failures do not block collection.
+            # Other database faults (lost connection etc.) must fail transaction.
+            code=exc.args[0] if exc.args else None
+            if code not in (1142,1146,1054,1044):
+                raise
+            self.core_status="CALENDAR_UNAVAILABLE"
+            return None
+
+    def materialize(self,now,tz,*,limit=96):
+        """Process closed slots only, bounded catch-up; restart-safe idempotency."""
+        if not 1<=limit<=96:raise ValueError("catchup limit")
+        cutoff=quarter_at(now);last_hour=set();last_day=set();processed=0
+        with self.connection() as conn,conn.cursor() as cur:
+            cur.execute("SELECT MAX(slot_start_utc) latest FROM "+PREFIX+"slot_15")
+            latest=cur.fetchone()["latest"]
+            if latest is None:
+                cur.execute("SELECT MIN(minute_start_utc) first FROM "+PREFIX+"samples")
+                first=cur.fetchone()["first"]
+                if first is None:return {"processed":0,"caught_up":True}
+                start=quarter_at(first)
+            else:
+                start=aware(latest)+SLOT
+            while start<cutoff and processed<limit:
+                cur.execute("SELECT * FROM "+PREFIX+"samples WHERE minute_start_utc >= %s AND minute_start_utc < %s ORDER BY minute_start_utc",
+                            (sqltime(start),sqltime(start+SLOT)))
+                rows=cur.fetchall()
+                linked=self._calendar(cur,start)
+                slot=aggregate_slot(rows,start,linked)
+                _insert(cur,"slot_15",{**slot,"updated_at_utc":aware(now)},upsert=True)
+                last_hour.add(hour_at(start));last_day.add(start.astimezone(tz).date())
+                processed+=1;start+=SLOT
+            for hour in sorted(last_hour):
+                cur.execute("SELECT * FROM "+PREFIX+"slot_15 WHERE slot_start_utc >=%s AND slot_start_utc <%s ORDER BY slot_start_utc",
+                            (sqltime(hour),sqltime(hour+HOUR)))
+                r=summarize(cur.fetchall(),4)
+                _insert(cur,"hourly",{"hour_start_utc":hour,**r,"updated_at_utc":aware(now)},upsert=True)
+            for day in sorted(last_day):
+                a,b=day_bounds(day,tz);expected=int((b-a)/SLOT)
+                cur.execute("SELECT * FROM "+PREFIX+"slot_15 WHERE slot_start_utc >=%s AND slot_start_utc <%s ORDER BY slot_start_utc",
+                            (sqltime(a),sqltime(b)))
+                r=summarize(cur.fetchall(),expected)
+                _insert(cur,"daily",{"local_day":day,"day_start_utc":a,"day_end_utc":b,**r,
+                                     "updated_at_utc":aware(now)},upsert=True)
+        return {"processed":processed,"caught_up":start>=cutoff}
+
+    def quarters(self,end,days):
+        if not 1<=days<=90:raise ValueError("history range")
+        with self.connection() as conn,conn.cursor() as cur:
+            cur.execute("SELECT * FROM "+PREFIX+"slot_15 WHERE slot_start_utc >=%s AND slot_start_utc <%s ORDER BY slot_start_utc",
+                        (sqltime(aware(end)-timedelta(days=days)),sqltime(end)))
+            return cur.fetchall()
+
+    def hourly(self,end,hours):
+        if not 1<=hours<=2160:raise ValueError("history range")
+        with self.connection() as conn,conn.cursor() as cur:
+            cur.execute("SELECT * FROM "+PREFIX+"hourly WHERE hour_start_utc >=%s AND hour_start_utc <%s ORDER BY hour_start_utc",
+                        (sqltime(aware(end)-timedelta(hours=hours)),sqltime(end)))
+            return cur.fetchall()
+
+    def latest_run(self):
+        with self.connection() as conn,conn.cursor() as cur:
+            cur.execute("SELECT * FROM "+PREFIX+"runs ORDER BY finished_at_utc DESC,run_id DESC LIMIT 1")
+            return cur.fetchone()
+
+    def record_learning(self,report,started,finished,history_start,history_end):
+        """Atomic append of run and accepted research model. A failed gate
+        never replaces or deletes the previous accepted model."""
+        run_id=str(uuid.uuid4());hybrid=report.get("hybrid",{})
+        model=hybrid.get("model_parameters")
+        if model is not None:
+            from .hybrid import Hybrid
+            Hybrid.from_dict(model) # fail closed before any SQL write
+        row={"run_id":run_id,"started_at_utc":started,"finished_at_utc":finished,
+             "status":report["status"],"history_start_utc":history_start,"history_end_utc":history_end,
+             "training_slots":report.get("training_slots",0),
+             "hybrid_status":hybrid.get("status","UNAVAILABLE"),
+             "physical_status":report.get("physical_status","NOT_CALIBRATED"),
+             "report_json":_json(report)}
+        with self.connection() as conn,conn.cursor() as cur:
+            _insert(cur,"runs",row)
+            if model is not None:
+                _insert(cur,"models",{"model_id":str(uuid.uuid4()),"run_id":run_id,
+                    "model_kind":"HYBRID_CONDITIONAL","equipment_model":model["model"],
+                    "trained_until_utc":aware(model["trained_until_utc"]),
+                    "validated_through_utc":aware(model["validated_through_utc"]),
+                    "created_at_utc":finished,"status":"RESEARCH_ACCEPTED","model_json":_json(model)})
+        return run_id
+
+    def latest_forecast_batch(self):
+        with self.connection() as conn,conn.cursor() as cur:
+            cur.execute("SELECT * FROM "+PREFIX+"forecast_batches ORDER BY issued_at_utc DESC,forecast_id DESC LIMIT 1")
+            return cur.fetchone()
+
+    def record_forecast(self,report,origin):
+        forecast_id=str(uuid.uuid4())
+        steps=report.get("steps",[])
+        if len(steps) not in (0,48):raise ValueError("invalid hourly research horizon")
+        if any(aware(s["start_utc"])!=aware(origin)+i*HOUR for i,s in enumerate(steps)):
+            raise ValueError("forecast alignment")
+        batch={"forecast_id":forecast_id,"issued_at_utc":origin,"model_kind":"HOURLY_CO_0.2",
+               "source":"PAST_MEASUREMENTS_ONLY","status":report["status"],
+               "training_examples":report.get("training_examples",0),"horizon_hours":len(steps)}
+        with self.connection() as conn,conn.cursor() as cur:
+            _insert(cur,"forecast_batches",batch)
+            for s in steps:
+                _insert(cur,"forecast_hourly",{"forecast_id":forecast_id,"hour_start_utc":aware(s["start_utc"]),
+                    "candidate_kwh":s["candidate_kwh"],"core_hourly_proxy_kwh":s["core_hourly_proxy_kwh"],
+                    "persistence_kwh":s["persistence_24h_mean_kwh"]})
+        return forecast_id
+
+    def forecast_view(self):
+        batch=self.latest_forecast_batch()
+        if not batch:return {"batch":None,"steps":[]}
+        with self.connection() as conn,conn.cursor() as cur:
+            cur.execute("SELECT hour_start_utc,candidate_kwh,core_hourly_proxy_kwh,persistence_kwh FROM "+PREFIX+
+                        "forecast_hourly WHERE forecast_id=%s ORDER BY hour_start_utc LIMIT 48",(batch["forecast_id"],))
+            return {"batch":batch,"steps":list(cur.fetchall())}
+
+    def overview(self,tz,now):
+        with self.connection() as conn,conn.cursor() as cur:
+            # Explicit selected columns, no token/password/config exposed.
+            cur.execute("SELECT minute_start_utc,captured_at_utc,"+",".join(NUMERIC)+",numeric_present,quality_json FROM "+PREFIX+
+                        "samples ORDER BY minute_start_utc DESC LIMIT 1")
+            sample=cur.fetchone()
+            if sample:
+                sample["quality"]=_report_json(sample.pop("quality_json"))
+            cur.execute("SELECT * FROM "+PREFIX+"slot_15 ORDER BY slot_start_utc DESC LIMIT 1")
+            slot=cur.fetchone()
+            local_day=aware(now).astimezone(tz).date()
+            cur.execute("SELECT * FROM "+PREFIX+"daily WHERE local_day=%s",(local_day,))
+            day=cur.fetchone()
+            cur.execute("SELECT COUNT(*) n,COALESCE(SUM(sample_count=15),0) full_slots,COALESCE(SUM(core_slot_id IS NOT NULL),0) linked_slots FROM "+PREFIX+
+                        "slot_15 WHERE slot_start_utc >= %s",(sqltime(aware(now)-timedelta(days=40)),))
+            coverage=cur.fetchone()
+            cur.execute("SELECT model_id,model_kind,equipment_model,trained_until_utc,validated_through_utc,created_at_utc,status FROM "+PREFIX+
+                        "models ORDER BY created_at_utc DESC,model_id DESC LIMIT 1")
+            model=cur.fetchone()
+            cur.execute("SELECT run_id,status,finished_at_utc,training_slots,hybrid_status,physical_status,report_json FROM "+PREFIX+
+                        "runs ORDER BY finished_at_utc DESC,run_id DESC LIMIT 1")
+            run=cur.fetchone()
+            if run:
+                r=_report_json(run.pop("report_json"));h=r.get("hybrid",{})
+                run["metrics"]={k:h.get(k) for k in ("coverage","common_test_points","hybrid","reference","empirical")}
+                run["house_pilot"]=r.get("house_pilot",{})
+                run["quality"]=r.get("quality",{})
+            return {"latest_sample":sample,"latest_slot":slot,"today":day,"coverage_40d":coverage,
+                    "latest_model":model,"latest_run":run,"core_calendar":self.core_status}

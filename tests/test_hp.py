@@ -266,18 +266,21 @@ class FitForecastTests(unittest.TestCase):
             self.assertFalse(res["actuation"])
 
     def test_no_actuator_or_network_imports(self):
-        imports=set()
         package=Path(__file__).resolve().parents[1]/"ems_gpt_hp"
         for f in package.glob("*.py"):
+            imports=set()
             for node in ast.walk(ast.parse(f.read_text())):
                 if isinstance(node,ast.Import):
                     imports.update(a.name.split(".")[0] for a in node.names)
                 elif isinstance(node,ast.ImportFrom) and node.level==0:
                     imports.add((node.module or "").split(".")[0])
-        self.assertFalse(imports & {"requests","httpx","aiohttp","mqtt","paho","homeassistant","socket","urllib","subprocess"})
+            denied={"requests","httpx","aiohttp","mqtt","paho","homeassistant","socket","subprocess"}
+            if f.name not in {"learning_data.py","learning_app.py"}:denied.add("urllib")
+            if f.name!="learning_store.py":denied.add("pymysql")
+            self.assertFalse(imports & denied, f.name)
 
     def test_cli_writes_demo_and_version(self):
-        self.assertEqual(__version__,"0.3.0")
+        self.assertEqual(__version__,"0.4.0")
         with TemporaryDirectory() as d:
             path=Path(d)/"result.json"
             self.assertEqual(main(["demo","--output",str(path)]),0)

@@ -1,0 +1,81 @@
+"""Real isolated MariaDB integration. Never points at a user's database."""
+import os
+import unittest
+from datetime import timedelta
+from pathlib import Path
+from ems_gpt_hp.learning_store import DBConfig, Store
+from test_learning_app import START, TZ, minutes
+
+@unittest.skipUnless(os.environ.get("HP_SQL_INTEGRATION")=="1","isolated MariaDB CI service required")
+class MariaDBIntegration(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import pymysql
+        cls.pymysql=pymysql
+        cls.admin=pymysql.connect(host="127.0.0.1",port=3306,user="root",
+          password="test-root-only",database="ems_gpt_hp_ci",autocommit=True)
+        root=Path(__file__).resolve().parents[1]/"ems_gpt_hp/sql"
+        with cls.admin.cursor() as c:
+            c.execute("CREATE TABLE ems_gpt_hp_schedule (id INT PRIMARY KEY, sentinel INT)")
+            c.execute("INSERT INTO ems_gpt_hp_schedule VALUES (1,123)")
+            c.execute("CREATE TABLE ems_gpt_core_slot_calendar (slot_id VARCHAR(32) PRIMARY KEY, slot_start_utc DATETIME(6) UNIQUE)")
+            c.execute("INSERT INTO ems_gpt_core_slot_calendar VALUES (%s,%s)",("core-quarter-test",START.replace(tzinfo=None)))
+            for _ in range(2):
+                for statement in (root/"schema.sql").read_text().split(";"):
+                    if statement.strip():c.execute(statement)
+            spec=(root/"grants.example.sql").read_text().replace("REPLACE_APP_HOST","%").replace(
+               "REPLACE_STRONG_PASSWORD","test-hp-only").replace("ON ems_gpt.","ON ems_gpt_hp_ci.")
+            for statement in spec.split(";"):
+                if statement.strip():c.execute(statement)
+        cls.store=Store(DBConfig("127.0.0.1",3306,"ems_gpt_hp_ci","ems_gpt_hp_app","test-hp-only",True))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.admin.close()
+
+    def test_end_to_end_and_permission_isolation(self):
+        s=self.store
+        self.assertTrue(s.check_schema())
+        for row in minutes():s.add_sample(row)
+        s.add_sample({**minutes(n=1)[0],"electric":9.0})
+        r=s.materialize(START+timedelta(minutes=30),TZ)
+        self.assertEqual(r,{"processed":2,"caught_up":True})
+        self.assertEqual(s.materialize(START+timedelta(minutes=30),TZ)["processed"],0)
+        data=s.quarters(START+timedelta(minutes=30),1)
+        self.assertEqual(len(data),2)
+        self.assertEqual(data[0]["core_slot_id"],"core-quarter-test")
+        self.assertAlmostEqual(data[0]["co_electric_kwh"],.3)
+        self.assertEqual(data[1]["quality_status"],"MISSING")
+        self.assertIsNone(data[1]["co_electric_kwh"])
+        h=s.hourly(START+timedelta(hours=1),2)[0]
+        self.assertEqual(h["expected_slots"],4)
+        self.assertIsNone(h["co_electric_kwh"])
+        self.assertAlmostEqual(h["known_co_electric_kwh"],.3)
+        d=s.overview(TZ,START+timedelta(minutes=30))
+        self.assertEqual(d["today"]["expected_slots"],96)
+        self.assertEqual(d["coverage_40d"]["n"],2)
+        from ems_gpt_hp.hybrid import MIN_COVERAGE,MIN_TRAIN,MIN_TEST
+        model=dict(model="KIT-WC07K3E5",minimums=[-5,25,1],maximums=[5,40,6],
+             center=[0,32,3],scale=[2,2,1],coefficients=[0,0,0],intercept=0,
+             trained_until_utc=START.isoformat(),validated_through_utc=(START+timedelta(minutes=15)).isoformat(),
+             validation=dict(status="RESEARCH_ACCEPTED",coverage=MIN_COVERAGE,train_points=MIN_TRAIN,
+                 common_test_points=MIN_TEST,hybrid=dict(mae_kw=.1)))
+        run=dict(status="RESEARCH_COMPLETE",training_slots=672,hybrid=dict(status="RESEARCH_ACCEPTED",model_parameters=model))
+        s.record_learning(run,START,START+timedelta(minutes=30),START,START+timedelta(minutes=30))
+        s.record_learning(dict(status="INSUFFICIENT_HISTORY"),START,START+timedelta(minutes=31),None,None)
+        self.assertEqual(s.latest_run()["status"],"INSUFFICIENT_HISTORY")
+        self.assertEqual(s.overview(TZ,START)["latest_model"]["status"],"RESEARCH_ACCEPTED")
+        s.record_forecast({"status":"INSUFFICIENT_HISTORY","steps":[]},START)
+        self.assertEqual(s.forecast_view()["steps"],[])
+        s.record_forecast({"status":"RESEARCH_COMPLETE","steps":[{"start_utc":(START+timedelta(hours=1+i)).isoformat(),
+             "candidate_kwh":1.0,"core_hourly_proxy_kwh":None,"persistence_24h_mean_kwh":.9} for i in range(48)]},START+timedelta(hours=1))
+        self.assertEqual(len(s.forecast_view()["steps"]),48)
+        for statement in ("UPDATE ems_gpt_hp_schedule SET sentinel=0",
+                          "UPDATE ems_gpt_core_slot_calendar SET slot_id='changed'",
+                          "DELETE FROM ems_gpt_hp_samples","CREATE TABLE forbidden (id INT)",
+                          "UPDATE ems_gpt_hp_models SET status='changed'"):
+            with self.assertRaises(self.pymysql.MySQLError):
+                with s.connection() as conn,conn.cursor() as cur:cur.execute(statement)
+        with self.admin.cursor() as cur:
+            cur.execute("SELECT sentinel FROM ems_gpt_hp_schedule WHERE id=1")
+            self.assertEqual(cur.fetchone()[0],123)
