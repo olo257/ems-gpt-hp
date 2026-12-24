@@ -10,8 +10,8 @@ from dataclasses import dataclass
 import json
 import re
 import uuid
-from .learning_data import (aware, sqltime, quarter_at, hour_at, day_bounds,
-                            aggregate_slot, summarize, NUMERIC, FLAGS, ENERGY_KEYS, HOUR, UTC)
+from .learning_data import (aware, sqltime, minute_at, quarter_at, hour_at, day_bounds,
+                            aggregate_slot, summarize, NUMERIC, FLAGS, ENERGY_KEYS, HOUR, MINUTE, UTC)
 from .data import SLOT
 from .history_seed import QUARTER_SOURCE,HOUR_SOURCE,LIVE_SOURCE
 
@@ -134,6 +134,27 @@ class Store:
             _insert(cur,"samples",row,immutable=True)
             return cur.rowcount
 
+    def continuity(self,now):
+        """Read only committed live samples; one-minute grace for an in-flight write.
+
+        The preceding 60 settled minutes exclude the current and immediately
+        preceding minute. History imports are intentionally not counted.
+        """
+        end=minute_at(now)-MINUTE
+        start=end-timedelta(hours=1)
+        with self.connection() as conn,conn.cursor() as cur:
+            cur.execute("SELECT COUNT(*) AS n,COALESCE(SUM(electric IS NULL),0) AS invalid_co "
+                        "FROM "+PREFIX+"samples WHERE minute_start_utc >=%s AND minute_start_utc <%s",
+                        (sqltime(start),sqltime(end)))
+            counts=cur.fetchone()
+            cur.execute("SELECT MAX(minute_start_utc) AS latest FROM "+PREFIX+"samples WHERE minute_start_utc <%s",
+                        (sqltime(minute_at(now)+MINUTE),))
+            latest=cur.fetchone()["latest"]
+        n=int(counts["n"])
+        return dict(window_start_utc=start,window_end_utc=end,expected_minutes=60,
+                    written_minutes=n,missing_minutes=60-n,invalid_co_minutes=int(counts["invalid_co"]),
+                    latest_minute_utc=latest)
+
     def _calendar(self,cur,start):
         if not self.config.calendar:return None
         try:
@@ -150,10 +171,13 @@ class Store:
             self.core_status="CALENDAR_UNAVAILABLE"
             return None
 
-    def materialize(self,now,tz,*,limit=96):
+    def materialize(self,now,tz,*,limit=96,finalized_through=None):
         """Process closed slots only, bounded catch-up; restart-safe idempotency."""
         if not 1<=limit<=96:raise ValueError("catchup limit")
-        cutoff=quarter_at(now);last_hour=set();last_day=set();processed=0
+        cutoff=quarter_at(now)
+        if finalized_through is not None:
+            cutoff=min(cutoff,quarter_at(finalized_through))
+        last_hour=set();last_day=set();processed=0
         with self.connection() as conn,conn.cursor() as cur:
             cur.execute("SELECT MAX(slot_start_utc) latest FROM "+PREFIX+"slot_15")
             latest=cur.fetchone()["latest"]

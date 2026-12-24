@@ -6,6 +6,7 @@ let uiTimezone="Europe/Warsaw";
 const date=v=>v?new Date(v).toLocaleString("pl-PL",{timeZone:uiTimezone,month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit"}):"—";
 let hours=48,history=[],forecast=[],connected=false,generation=0;
 const labels={WAITING_SCHEMA:"Oczekiwanie na schemat",WAITING_DB_PASSWORD:"Wprowadź hasło SQL",CONNECTED:"Połączona",COLLECTING:"Zbieranie danych",PAUSED:"Wstrzymano",WAITING:"Oczekiwanie",MISSING:"Brak próbki",RESEARCH_ACCEPTED:"Zaliczone badawczo",RESEARCH_COMPLETE:"Badanie zakończone",INSUFFICIENT_HISTORY:"Za krótka historia",INSUFFICIENT_VALID_HISTORY:"Za mało poprawnych pomiarów",RESEARCH_PARTIAL:"Niepełna prognoza",NOT_CALIBRATED_NO_IRRADIANCE:"Brak danych W/m²",CALENDAR_SLOT_MISSING:"Brak kwadransu w kalendarzu",LINKED:"Powiązany",DISABLED:"Wyłączony",CALENDAR_UNAVAILABLE:"Brak dostępu",NOT_CHECKED:"Jeszcze nie sprawdzono",HEAT:"CO",DHW:"CWU",DEFROST:"Defrost",IDLE:"Postój",MIXED:"Mieszany",AUX:"Grzałka",UNKNOWN:"Nieznany",SCHEMA_OR_CONNECTION_ERROR:"Brak schematu lub połączenia",LEARNING_OR_SQL_ERROR:"Błąd SQL/uczenia",NO_VALID_NUMERIC:"Brak poprawnych liczb",READ_OR_SQL_ERROR:"Błąd odczytu lub zapisu",NOT_CALIBRATED:"Nie skalibrowano",UNAVAILABLE:"Niedostępny",REJECTED:"Odrzucony"};
+Object.assign(labels,{READ_ERROR:"Błąd odczytu",WRITE_ERROR:"Błąd zapisu SQL",MISSED_DEADLINE:"Pominięta minuta",ROLLUP:"Agregacja",WAITING_ROLLUP:"Oczekiwanie na zamknięcie kwadransa",LEARNING:"Uczenie",FORECASTING:"Prognozowanie",ERROR:"Błąd",STARTING:"Rozruch",OUTAGE:"Przerwa w zapisie",GAPS:"Luki lub brak mocy CO",OK:"Zapis ciągły",MONITOR_STALE:"Brak świeżej kontroli SQL",READ_UNAVAILABLE:"Brak dostępu do odczytu bazy"});
 const label=v=>labels[v]||v||"—";
 async function get(path){const r=await fetch("./api/"+path,{cache:"no-store",credentials:"same-origin"});if(!r.ok)throw Error("HTTP "+r.status);return r.json()}
 function plot(id,rows,series,timeKey){
@@ -32,6 +33,19 @@ function renderStatus(s){
   if(s.timezone)uiTimezone=s.timezone;
   put("version","v"+s.version);connected=s.database==="CONNECTED";const n=$("notice");n.className="notice "+(connected?"ok":"warn");
   n.textContent=connected?"Baza połączona · "+label(s.collector)+" · brak sterowania":label(s.database)+" — aplikacja nie zapisuje danych. Sprawdź skonfigurowanie schematu i uprawnienia.";
+  const c=s.continuity||{},cs=s.continuity_status||"WAITING",alarm=$("continuityAlarm");
+  const waiting=["WAITING","STARTING"].includes(cs);
+  alarm.className="notice "+(cs==="OK"?"ok":waiting?"":"warn");
+  alarm.textContent=label(cs);
+  if(!waiting&&cs!=="OK"){
+    n.className="notice warn";
+    n.textContent+= " · "+label(cs);
+  }
+  put("continuityWritten",typeof c.written_minutes==="number"?c.written_minutes+" / "+c.expected_minutes:"—");
+  put("continuityMissing",fmt(c.missing_minutes,0));put("continuityInvalid",fmt(c.invalid_co_minutes,0));
+  put("continuityLatest",date(c.latest_minute_utc));put("continuityChecked",date(s.continuity_checked_utc));
+  put("collectorMissed",fmt(s.missed_minutes,0));put("researchStatus",s.research==="IDLE"?"Oczekiwanie":label(s.research));
+  put("researchError",s.research_error_code||"Brak");
   put("db",label(s.database));put("collector",label(s.collector));put("errorCode",s.last_error_code||"Brak");put("pollTime",date(s.last_poll_utc));
   const d=s.data||{},sample=d.latest_sample||{},q=d.latest_slot||{},day=d.today||{},cov=d.coverage_40d||{},run=d.latest_run||{},metrics=run.metrics||{},model=d.latest_model||{};
   for(const k of ["outdoor","heat","electric"])put(k,fmt(sample[k],k==="heat"||k==="electric"?2:1));
@@ -73,7 +87,7 @@ async function refresh(){
     put("historyEmpty",history.some(r=>r.co_electric_kwh!==null||r.co_thermal_kwh!==null)?"":"Brak pełnych godzin z pomiarami.");
     put("forecastEmpty",forecast.some(r=>r.candidate_kwh!==null)?"":"Brak wiarygodnej prognozy — aplikacja gromadzi historię.");
     put("forecastIssued",f.batch?"Wydano: "+date(f.batch.issued_at_utc)+" · "+label(f.batch.status)+(f.batch.source==="PAST_MEASUREMENTS_WITH_HA_RECORDER"?" · historia Recorder":""):"—");draw();
-  }catch(e){if(mine!==generation)return;connected=false;renderStatus({version:"0.4.2",database:"READ_UNAVAILABLE"});clearData()}
+  }catch(e){if(mine!==generation)return;connected=false;renderStatus({version:"0.4.4",database:"READ_UNAVAILABLE",continuity_status:"READ_ERROR"});clearData()}
 }
 for(const button of document.querySelectorAll("[data-tab]"))button.addEventListener("click",()=>{for(const other of document.querySelectorAll("[data-tab]")){const selected=other===button;other.classList.toggle("active",selected);other.setAttribute("aria-selected",String(selected));$(other.dataset.tab).classList.toggle("hidden",!selected)}draw()});
 for(const button of document.querySelectorAll("[data-hours]"))button.addEventListener("click",()=>{hours=Number(button.dataset.hours);for(const b of document.querySelectorAll("[data-hours]"))b.classList.toggle("active",b===button);refresh()});

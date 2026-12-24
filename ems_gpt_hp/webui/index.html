@@ -115,6 +115,21 @@
     </section>
 
     <section id="data" class="page hidden">
+      <article class="card">
+        <h2>Ciągłość zapisu do MariaDB</h2>
+        <p id="continuityAlarm" role="status" class="notice">Oczekiwanie na niezależny odczyt bazy.</p>
+        <dl class="stats">
+          <div><dt>Próbki zapisane (60 min)</dt><dd id="continuityWritten">—</dd></div>
+          <div><dt>Brakujące minuty (60 min)</dt><dd id="continuityMissing">—</dd></div>
+          <div><dt>Zapisane bez mocy CO (60 min)</dt><dd id="continuityInvalid">—</dd></div>
+          <div><dt>Ostatnia zapisana minuta UTC (czas lokalny)</dt><dd id="continuityLatest">—</dd></div>
+          <div><dt>Ostatnia kontrola SQL</dt><dd id="continuityChecked">—</dd></div>
+          <div><dt>Pominięte próby od uruchomienia</dt><dd id="collectorMissed">—</dd></div>
+          <div><dt>Agregacja / uczenie / prognoza</dt><dd id="researchStatus">—</dd></div>
+          <div><dt>Błąd wątku badawczego</dt><dd id="researchError">—</dd></div>
+        </dl>
+        <p class="footnote">Okno 60 min pomija bieżącą i ostatnią zakończoną minutę (czas na zapis). Braki sprzed restartu pozostają widoczne. Dane importowane nie są liczone jako próbki bieżące.</p>
+      </article>
       <div class="layout">
         <article class="card">
           <h2>Baza danych i synchronizacja</h2>

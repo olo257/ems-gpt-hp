@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import signal
 import threading
+import time
 from urllib.parse import urlsplit, parse_qs
 from zoneinfo import ZoneInfo
 from . import __version__
@@ -56,97 +57,197 @@ class Status:
         self.lock=threading.Lock()
         self.data={"version":__version__,"mode":"LEARNING","equipment":EQUIPMENT,"actuation":False,
                    "database":"WAITING_SCHEMA","collector":"WAITING","learning":"WAITING","forecast":"WAITING",
-                   "last_poll_utc":None,"last_success_utc":None,"last_error_code":None,"catchup":None}
+                   "last_poll_utc":None,"last_success_utc":None,"last_error_code":None,"catchup":None,
+                   "finalized_minute_utc":None,"last_written_utc":None,"missed_minutes":0,
+                   "research":"WAITING","research_error_code":None,
+                   "continuity_status":"WAITING","continuity":None,"continuity_checked_utc":None,"monitor_started_utc":None}
     def update(self,**kwargs):
         with self.lock:self.data.update(kwargs)
     def get(self):
         with self.lock:return dict(self.data)
+    def view(self,at):
+        s=self.get()
+        checked=s["continuity_checked_utc"] or s["monitor_started_utc"]
+        if checked is not None and (aware(at)-aware(checked)).total_seconds()>180:
+            s.update(continuity_status="MONITOR_STALE",continuity=None)
+        return s
 
 def due(last,key,at,hours):
     return not last or aware(last[key])+timedelta(hours=hours)<=aware(at)
 
-class Worker:
+class MinuteLoop:
+    """Independent loops; no replay of elapsed minutes."""
+    def loop(self):
+        while not self.stop.is_set():
+            self.tick()
+            t=self.clock()
+            self.stop.wait(max(.2,(minute_at(t)+MINUTE-t).total_seconds()+.15))
+
+class Collector(MinuteLoop):
+    """Only HA polling and immutable minute inserts. Never trains or rolls up."""
     def __init__(self,opts,store,status,stop,*,token,state_reader=get_states,clock=now):
         self.options=opts;self.store=store;self.status=status;self.stop=stop
         self.token=token;self.state_reader=state_reader;self.clock=clock
-        self.schema_ready=False;self.last_minute=None
-        self.seed_checked=False
+        self.schema_ready=False;self.last_minute=None;self.missed=0
+
+    def _miss(self,minute,code,state,*,count=1):
+        self.missed+=count
+        self.status.update(collector=state,last_error_code=code,missed_minutes=self.missed)
+        # Fixed codes and UTC only: never disclose state payload, credentials or exception text.
+        LOG.warning("HP collector gap reason=%s minute_utc=%s missing_attempts=%d",code,minute.isoformat(),count)
+
     def tick(self):
         at=self.clock()
-        if not self.options.database.password:
-            self.status.update(database="WAITING_DB_PASSWORD",collector="PAUSED",last_error_code="CONFIG")
-            return
-        if not self.schema_ready:
-            try:
-                self.store.check_schema()
-                self.schema_ready=True
-                self.status.update(database="CONNECTED",last_error_code=None)
-            except Exception:
-                self.status.update(database="SCHEMA_OR_CONNECTION_ERROR",collector="PAUSED",last_error_code="SCHEMA")
-                return
-        # Sampling once per real elapsed minute, no catch-up/repeated states.
         minute=minute_at(at)
-        if self.last_minute!=minute:
-            self.last_minute=minute
-            if (at-minute).total_seconds()<=35:
-                self.status.update(last_poll_utc=at.isoformat())
-                try:
-                    states=self.state_reader(self.token,self.options.entities)
-                    captured=self.clock()
-                    if minute_at(captured)!=minute or (captured-minute).total_seconds()>50:
-                        self.status.update(collector="MISSED_DEADLINE",last_error_code="LATE_POLL")
-                    else:
-                        sample=decode_snapshot(states,self.options.entities,captured)
-                        self.store.add_sample(sample)
-                        state="COLLECTING" if sample["numeric_present"] else "NO_VALID_NUMERIC"
-                        self.status.update(collector=state,last_success_utc=captured.isoformat(),last_error_code=None)
-                except Exception:
-                    # No exception body may contain DB credentials or HA data.
-                    self.status.update(collector="READ_OR_SQL_ERROR",last_error_code="POLL_FAILED")
-            else:self.status.update(collector="MISSED_DEADLINE",last_error_code="LATE_POLL")
-        # Always materialize closed slots (even when HA read failed).
+        if self.last_minute is not None:
+            if minute<=self.last_minute:return
+            skipped=int((minute-self.last_minute)/MINUTE)-1
+            if skipped:
+                self._miss(self.last_minute+MINUTE,"COLLECTOR_OVERRUN","MISSED_DEADLINE",count=skipped)
+        self.last_minute=minute
         try:
-            catch=self.store.materialize(self.clock(),self.options.timezone)
-            self.status.update(catchup=catch,database="CONNECTED")
-            if not catch["caught_up"]:return
+            if not self.options.database.password:
+                self.status.update(database="WAITING_DB_PASSWORD")
+                self._miss(minute,"CONFIG","PAUSED");return
+            if not self.schema_ready:
+                try:
+                    self.store.check_schema()
+                    self.schema_ready=True
+                    self.status.update(database="CONNECTED")
+                except Exception:
+                    self.status.update(database="SCHEMA_OR_CONNECTION_ERROR")
+                    self._miss(minute,"SCHEMA","PAUSED");return
             at=self.clock()
+            if minute_at(at)!=minute or (at-minute).total_seconds()>35:
+                self._miss(minute,"LATE_POLL","MISSED_DEADLINE");return
+            self.status.update(last_poll_utc=at.isoformat())
+            try:
+                states=self.state_reader(self.token,self.options.entities)
+            except Exception:
+                self._miss(minute,"HA_READ_FAILED","READ_ERROR");return
+            captured=self.clock()
+            if minute_at(captured)!=minute or (captured-minute).total_seconds()>50:
+                self._miss(minute,"LATE_POLL","MISSED_DEADLINE");return
+            try:
+                sample=decode_snapshot(states,self.options.entities,captured)
+            except Exception:
+                self._miss(minute,"SNAPSHOT_INVALID","READ_ERROR");return
+            try:
+                self.store.add_sample(sample)
+            except Exception:
+                self.schema_ready=False
+                self.status.update(database="WRITE_ERROR")
+                self._miss(minute,"SQL_WRITE_FAILED","WRITE_ERROR");return
+            state="COLLECTING" if sample["numeric_present"] else "NO_VALID_NUMERIC"
+            self.status.update(database="CONNECTED",collector=state,last_success_utc=captured.isoformat(),
+                               last_written_utc=self.clock().isoformat(),last_error_code=None)
+            if not sample["numeric_present"]:
+                LOG.warning("HP collector quality=NO_VALID_NUMERIC minute_utc=%s",minute.isoformat())
+        except Exception:
+            self.schema_ready=False
+            self.status.update(database="ERROR")
+            self._miss(minute,"COLLECTOR_ERROR","ERROR")
+        finally:
+            # Publication AFTER the immutable insert transaction has completed (or
+            # failed). No work may write this or any earlier minute after publication.
+            # Rollups use the watermark, not the collector's start time.
+            self.status.update(finalized_minute_utc=minute.isoformat())
+
+class ResearchWorker(MinuteLoop):
+    """Single writer of rollups, learning runs and forecasts. Independent of polling."""
+    def __init__(self,opts,store,status,stop,*,clock=now):
+        self.options=opts;self.store=store;self.status=status;self.stop=stop
+        self.clock=clock;self.seed_learning_checked=False;self.seed_forecast_checked=False
+
+    def tick(self):
+        s=self.status.get()
+        if s["database"]!="CONNECTED" or s["finalized_minute_utc"] is None:return
+        try:
+            at=self.clock()
+            cutoff=min(at,aware(s["finalized_minute_utc"])+MINUTE)
+            self.status.update(research="ROLLUP")
+            catch=self.store.materialize(at,self.options.timezone,finalized_through=cutoff)
+            self.status.update(catchup=catch,research_error_code=None)
+            # Do not publish a forecast with a stale origin when the collector is
+            # still committing the last minute of a quarter or rollups are behind.
+            if not catch["caught_up"] or quarter_at(cutoff)<quarter_at(at):
+                self.status.update(research="WAITING_ROLLUP");return
             end=quarter_at(at)
             last=self.store.latest_run()
-            seed=self.store.seed_counts(at,self.options.history_days) if not self.seed_checked else {}
-            retry_learning=bool(seed.get("quarters") and last and last["status"].startswith("INSUFFICIENT"))
+            seed=self.store.seed_counts(at,self.options.history_days) if not (self.seed_learning_checked and self.seed_forecast_checked) else {}
+            retry_learning=bool(not self.seed_learning_checked and seed.get("quarters") and last and last["status"].startswith("INSUFFICIENT"))
             if retry_learning or due(last,"finished_at_utc",at,self.options.learning_interval_hours):
                 begun=self.clock()
+                self.status.update(research="LEARNING")
                 report,rows=evaluate_learning(self.store.quarters(end,self.options.history_days),end,self.options.history_days)
+                if self.stop.is_set():return
                 self.store.record_learning(report,begun,self.clock(),
                      rows[0].start if rows else None,end if rows else None)
                 self.status.update(learning=report["status"])
             elif last:
                 self.status.update(learning=last["status"])
-            origin=quarter_at(at)
+            self.seed_learning_checked=True
+            if self.stop.is_set():return
+            # If learning crossed a quarter boundary, materialize that new quarter
+            # on the next tick before evaluating a forecast for the new origin.
+            origin=quarter_at(self.clock())
+            if origin!=end:
+                self.status.update(research="WAITING_ROLLUP");return
             batch=self.store.latest_forecast_batch()
             retry_forecast=bool(batch and (
                 batch.get("model_kind")!="QUARTER_HOUR_CO_0.3"
-                or seed.get("quarters") and batch["status"]!="RESEARCH_COMPLETE"))
+                or not self.seed_forecast_checked and seed.get("quarters") and batch["status"]!="RESEARCH_COMPLETE"))
             if retry_forecast or due(batch,"issued_at_utc",origin,self.options.forecast_interval_hours):
+                self.status.update(research="FORECASTING")
                 r=evaluate_quarterly(self.store.quarters(origin,self.options.history_days),origin)
+                # Origin is a UTC quarter; never issue a now-stale batch after
+                # computations overran that quarter.
+                if self.stop.is_set():return
+                if quarter_at(self.clock())!=origin:
+                    self.status.update(research="WAITING_ROLLUP");return
                 self.store.record_forecast(r,origin)
                 self.status.update(forecast=r["status"])
             elif batch:
                 self.status.update(forecast=batch["status"])
-            self.seed_checked=True
+            self.seed_forecast_checked=True
+            self.status.update(research="IDLE",research_error_code=None)
         except Exception:
-            self.schema_ready=False
-            self.status.update(database="LEARNING_OR_SQL_ERROR",last_error_code="SQL_OR_LEARNING")
-    def loop(self):
-        while not self.stop.is_set():
-            try:self.tick()
-            except Exception:
-                self.status.update(database="ERROR",last_error_code="WORKER")
-            # Align minute polling to UTC minute boundaries. A long catch-up
-            # never inserts retrospective fabricated samples.
-            t=self.clock()
-            wait=max(.2,(minute_at(t)+MINUTE-t).total_seconds()+.15)
-            self.stop.wait(wait)
+            self.status.update(research="ERROR",research_error_code="SQL_OR_LEARNING")
+            LOG.warning("HP research failed reason=SQL_OR_LEARNING; collector independent")
+
+class ContinuityMonitor(MinuteLoop):
+    """Independent read-only verification of committed samples, even without WebUI."""
+    def __init__(self,opts,store,status,stop,*,clock=now):
+        self.options=opts;self.store=store;self.status=status;self.stop=stop
+        self.clock=clock;self.started=clock();self.previous=None
+        self.status.update(monitor_started_utc=self.started.isoformat())
+
+    def tick(self):
+        at=self.clock()
+        try:
+            if not self.options.database.password:raise ValueError("configuration")
+            data=self.store.continuity(at)
+            latest=data["latest_minute_utc"]
+            age=(at-aware(latest)).total_seconds() if latest is not None else None
+            if latest is None and (at-self.started).total_seconds()<180:
+                state="STARTING"
+            elif age is None or age>=180:
+                state="OUTAGE"
+            elif data["missing_minutes"] or data["invalid_co_minutes"]:
+                state="GAPS"
+            else:
+                state="OK"
+            self.status.update(continuity_status=state,continuity=data,continuity_checked_utc=self.clock().isoformat())
+            if state!=self.previous:
+                log=LOG.warning if state in {"GAPS","OUTAGE"} else LOG.info
+                log("HP SQL continuity=%s missing_60m=%d invalid_co_60m=%d latest_utc=%s",
+                    state,data["missing_minutes"],data["invalid_co_minutes"],
+                    aware(latest).isoformat() if latest is not None else "NONE")
+            self.previous=state
+        except Exception:
+            self.status.update(continuity_status="READ_ERROR",continuity=None,continuity_checked_utc=self.clock().isoformat())
+            if self.previous!="READ_ERROR":LOG.warning("HP SQL continuity=READ_ERROR")
+            self.previous="READ_ERROR"
 
 def json_default(obj):
     from datetime import date
@@ -198,7 +299,7 @@ def make_handler(store,status,tz,*,allowed_ip=INGRESS_IP,clock=now):
                 f,kind=assets[path]
                 self._send((WEB/f).read_bytes(),kind);return
             if path=="/api/status":
-                s=status.get()
+                s=status.view(clock())
                 # Never busy-loop DB permission errors from the browser.
                 s["data"]=None
                 if s["database"]=="CONNECTED":
@@ -235,18 +336,23 @@ def main():
         return 2
     status=Status();status.update(timezone=opts.timezone.key);stop=threading.Event()
     store=Store(opts.database)
-    worker=Worker(opts,store,status,stop,token=os.environ.get("SUPERVISOR_TOKEN",""))
-    t=threading.Thread(target=worker.loop,daemon=True,name="hp-learning")
-    t.start()
+    collector=Collector(opts,Store(opts.database),status,stop,token=os.environ.get("SUPERVISOR_TOKEN",""))
+    research=ResearchWorker(opts,store,status,stop)
+    monitor=ContinuityMonitor(opts,Store(opts.database),status,stop)
+    threads=[threading.Thread(target=w.loop,daemon=True,name=name) for w,name in
+             ((collector,"hp-collector"),(research,"hp-research"),(monitor,"hp-continuity"))]
     server=ThreadingHTTPServer(("0.0.0.0",8099),make_handler(store,status,opts.timezone))
     def shutdown(*_):
         stop.set()
         threading.Thread(target=server.shutdown,daemon=True).start()
     signal.signal(signal.SIGTERM,shutdown);signal.signal(signal.SIGINT,shutdown)
+    for t in threads:t.start()
     LOG.info("EMS-GPT HP %s, LEARNING ONLY; no actuator",__version__)
     try:server.serve_forever(poll_interval=.5)
     finally:
-        stop.set();server.server_close();t.join(timeout=20)
+        stop.set();server.server_close()
+        deadline=time.monotonic()+20
+        for t in threads:t.join(timeout=max(0,deadline-time.monotonic()))
     return 0
 
 if __name__=="__main__":
