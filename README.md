@@ -1,4 +1,4 @@
-# EMS-GPT HP 0.2.0 — wersja badawcza
+# EMS-GPT HP 0.3.0 — wersja badawcza
 
 Niezależny moduł badawczy EMS-GPT: model cieplny budynku i pasywna prognoza
 pompy ciepła. Projekt **offline, shadow-only**. Nie instaluje integracji, nie
@@ -18,7 +18,8 @@ komunikuje się z Home Assistant, HeishaMon, MQTT ani z EMS-GPT Core i nie ma
 - brak kalibracji albo brak wiarygodnych danych = odmowa lub wartość null,
   nie zero; częściowy wynik elektryczny nie udaje całkowitego zużycia.
 
-Nie ustaliliśmy jeszcze dokładnego modelu Panasonic. Nadal nie wykorzystujemy
+W 0.1.0 nie znaliśmy dokładnego modelu Panasonic. Od 0.3.0 dostępny jest
+profil KIT-WC07K3E5; pierwotny model termiczny nadal nie wykorzystuje
 mapy konkretnego urządzenia ani cenników, nie przewidujemy samodzielnie momentu
 defrostu, nie sterujemy CWU, nie dobieramy mocy sprężarki lub temperatury
 zasilania. Dane CWU/DEFROST muszą pochodzić z jawnego scenariusza; gdy nie ma
@@ -93,3 +94,25 @@ nie zastępuje źródłowych kwadransów wymaganych przez kalibrację termiczną
 Szczegóły metody, ograniczeń i wyników: [raport 0.2.0](docs/RESEARCH_0.2.0.md).
 CI sprawdza 3 wersje Pythona oraz wydajność syntetyczną na natywnych x86_64
 i aarch64. Dane rzeczywiste nie są przesyłane do CI.
+
+
+## Nowość 0.3.0 — Panasonic Aquarea K, KIT-WC07K3E5
+
+Dokładny zestaw: WH-SDC0309K3E5 + WH-UDZ07KE5 (3 kW grzałka).
+Profil katalogowy: sześć nominalnych punktów A−7/A2/A7 × W35/W55.
+Interpolacja mocy cieplnej i elektrycznej wewnątrz domeny; żadnej
+ekstrapolacji OEM. Jawnie założony priorytet termodynamiczny dla niskiej
+temperatury zasilania W25–35, dopasowanie reszt COP wyłącznie w obserwowanej
+i zwalidowanej domenie. To **warunkowa estymacja**, nie prognoza doby,
+nie mapa OEM przy częściowym obciążeniu i nie algorytm sterujący.
+
+    python -m ems_gpt_hp catalog --output catalog.json
+    python -m ems_gpt_hp prepare-quarters --numeric numeric.json --events events.json --start 2026-12-17T06:00:00Z --end 2026-12-24T06:00:00Z --output quarters.csv --quality-output quality.json
+    python -m ems_gpt_hp hybrid-fit --history quarters.csv --output model.json
+    python -m ems_gpt_hp hybrid-scenario --model model.json --inputs scenario.csv --output shadow.json
+    python -m ems_gpt_hp house-pilot --history quarters.csv --output pilot.json
+
+Model eksportowany tylko po bramce badawczej; scenariusz wymaga zewnętrznych
+założeń mocy cieplnej i temperatur. Brak danych, odszranianie, CWU i grzałki
+nie są zamieniane na zero. Dane użytkownika nie trafiają do repozytorium i CI.
+Wyniki oraz kontrakt formatu: [raport 0.3.0](docs/RESEARCH_0.3.0.md).

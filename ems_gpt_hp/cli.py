@@ -13,6 +13,10 @@ from .forecast import forecast
 from .physics import ThermalState
 from .demo import run_demo
 from .hourly import read_hourly, backtest, issue
+from .catalog import profile
+from .telemetry import prepare, read_quarters, write_quarters, quality, defrost_events
+from .hybrid import calibrate, Hybrid, scenario, read_scenario
+from .house_pilot import pilot
 
 def _json(path):
     with open(path, encoding="utf-8") as f:
@@ -50,6 +54,20 @@ def main(argv=None):
     f = sp.add_parser("hourly-issue",help="offline 48h hourly CO shadow forecast")
     for name in ("history","origin","output"):
         f.add_argument("--"+name,required=True)
+    f = sp.add_parser("catalog",help="exact model nominal performance")
+    f.add_argument("--model",default="KIT-WC07K3E5");f.add_argument("--output",required=True)
+    f = sp.add_parser("prepare-quarters",help="offline Recorder export to synchronized quarter summaries")
+    for name in ("numeric","events","start","end","output"):
+        f.add_argument("--"+name,required=True)
+    f.add_argument("--quality-output")
+    f = sp.add_parser("hybrid-fit",help="chronological conditional COP calibration")
+    f.add_argument("--history",required=True);f.add_argument("--output",required=True)
+    f.add_argument("--model",default="KIT-WC07K3E5")
+    f = sp.add_parser("hybrid-scenario",help="conditional quarter scenario, no optimizer or commands")
+    for name in ("model","inputs","output"):
+        f.add_argument("--"+name,required=True)
+    f = sp.add_parser("house-pilot",help="exploratory room-temperature response")
+    f.add_argument("--history",required=True);f.add_argument("--output",required=True)
     args = p.parse_args(argv)
     try:
         if args.action == "fit":
@@ -63,6 +81,26 @@ def main(argv=None):
             result = backtest(read_hourly(args.history))
         elif args.action == "hourly-issue":
             result = issue(read_hourly(args.history),args.origin)
+        elif args.action == "catalog":
+            result = profile(args.model)
+        elif args.action == "prepare-quarters":
+            if args.quality_output and Path(args.output).resolve()==Path(args.quality_output).resolve():
+                raise ValueError("CSV and quality paths must differ")
+            events=_json(args.events)
+            rows=prepare(_json(args.numeric),events,args.start,args.end)
+            write_quarters(args.output,rows)
+            if args.quality_output:
+                _write(args.quality_output,{**quality(rows),"defrost_events":defrost_events(events,args.start,args.end)})
+            print(f"Saved {args.output}")
+            return 0
+        elif args.action == "hybrid-fit":
+            result = calibrate(read_quarters(args.history),args.model)
+        elif args.action == "hybrid-scenario":
+            raw=_json(args.model)
+            model=Hybrid.from_dict(raw.get("model_parameters",raw))
+            result = scenario(model,read_scenario(args.inputs))
+        elif args.action == "house-pilot":
+            result=pilot(read_quarters(args.history))
         else:
             result = run_demo()
         _write(args.output,result)
