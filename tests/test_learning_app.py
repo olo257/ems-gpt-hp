@@ -1,5 +1,6 @@
 import json
 import threading
+from contextlib import nullcontext
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -11,7 +12,7 @@ from zoneinfo import ZoneInfo
 from ems_gpt_hp.learning_data import (NUMERIC, FLAGS, HA_STATE_URL, UNITS, decode_snapshot,
     aggregate_slot, summarize, validate_entities, get_states, NoRedirect, day_bounds, as_quarters)
 from ems_gpt_hp.learning_store import DBConfig, Store, FIELDS, PREFIX, _insert
-from ems_gpt_hp.learning_service import evaluate_learning,evaluate_hourly
+from ems_gpt_hp.learning_service import evaluate_learning,evaluate_quarterly
 from ems_gpt_hp.learning_app import Options, Status, Worker, make_handler
 
 UTC=timezone.utc
@@ -169,15 +170,18 @@ class TestLearning(unittest.TestCase):
         r,rows=evaluate_learning([aggregate_slot(minutes(),START)],START+timedelta(minutes=15),40)
         self.assertEqual(r["status"],"INSUFFICIENT_HISTORY")
         self.assertFalse(r["actuation"]);self.assertEqual(len(rows),1)
-        self.assertEqual(evaluate_hourly([],START)["steps"],[])
+        self.assertEqual(evaluate_quarterly([],START)["steps"],[])
     def test_missing_week_not_accepted(self):
         r,_=evaluate_learning([aggregate_slot(minutes(),START)],START+timedelta(days=7),40)
         self.assertIsNone(r["hybrid"]["model_parameters"])
-    def test_hourly_sql_naive_utc_conversion(self):
-        r=evaluate_hourly([dict(hour_start_utc=(START-timedelta(hours=i)).replace(tzinfo=None),
-            co_electric_kwh=1.1,outdoor_c=-3,co_thermal_kwh=4,supply_c=32,dhw_electric_kwh=0,cool_electric_kwh=0)
-            for i in range(14*24,0,-1)],START)
-        self.assertEqual(len(r["steps"]),48)
+    def test_quarter_sql_naive_utc_conversion(self):
+        rows = [dict(slot_start_utc=(START-timedelta(minutes=15*i)).replace(tzinfo=None),
+            co_electric_kwh=0.275,outdoor=-3,co_thermal_kwh=1.0,
+            inlet=28,outlet=32,dhw_electric_kwh=0,cool_electric_kwh=0)
+            for i in range(14*96,0,-1)]
+        r=evaluate_quarterly(rows,START)
+        self.assertEqual(len(r["steps"]),192)
+        self.assertEqual(r["resolution_minutes"],15)
         self.assertFalse(r["actuation"])
     def test_only_learning_options(self):
         with self.assertRaises(ValueError):
@@ -207,12 +211,31 @@ class TestStore(unittest.TestCase):
         self.assertEqual(s.core_status,"CALENDAR_UNAVAILABLE")
         cur.execute.side_effect=Exception(2013,"lost connection")
         with self.assertRaises(Exception):s._calendar(cur,START)
+    def test_forecast_persists_192_quarter_slots(self):
+        calls=[]
+        class Cursor:
+            def __enter__(self):return self
+            def __exit__(self,*args):return False
+            def execute(self,query,args):calls.append((query,args))
+        class Connection:
+            def cursor(self):return Cursor()
+        store=Store(DBConfig("localhost",3306,"ems_gpt","hp","test",False))
+        store.connection=lambda:nullcontext(Connection())
+        origin=START.replace(minute=0,second=0,microsecond=0)
+        steps=[{"start_utc":(origin+timedelta(minutes=15*i)).isoformat(),
+                "candidate_kwh":0.15,"core_proxy_kwh":0.15,
+                "persistence_24h_mean_kwh":0.15} for i in range(192)]
+        store.record_forecast({"status":"RESEARCH_COMPLETE","steps":steps},origin)
+        self.assertEqual(len(calls),193)
+        self.assertIn("ems_gpt_hp_forecast_batches",calls[0][0])
+        self.assertTrue(all("ems_gpt_hp_forecast_slots" in query for query,_ in calls[1:]))
+        self.assertEqual(calls[-1][1][1],(origin+timedelta(minutes=15*191)).replace(tzinfo=None))
 
 class TestWorker(unittest.TestCase):
     def test_tick_deduplicates_poll_and_gates_learning(self):
         store=Mock();store.seed_counts.return_value={};store.materialize.return_value={"caught_up":True,"processed":0}
         store.latest_run.return_value={"finished_at_utc":START,"status":"INSUFFICIENT_HISTORY"}
-        store.latest_forecast_batch.return_value={"issued_at_utc":START,"status":"INSUFFICIENT_HISTORY"}
+        store.latest_forecast_batch.return_value={"issued_at_utc":START,"status":"INSUFFICIENT_HISTORY","model_kind":"QUARTER_HOUR_CO_0.3"}
         reader=Mock(return_value=states(START));status=Status()
         w=Worker(options(),store,status,threading.Event(),token="test",state_reader=reader,clock=lambda:START)
         w.tick();w.tick()
@@ -236,7 +259,7 @@ class TestWorker(unittest.TestCase):
 class TestWeb(unittest.TestCase):
     def request(self,path,method="GET",allowed="127.0.0.1",db=True):
         s=Status();store=Mock();store.overview.return_value={};store.hourly.return_value=[]
-        store.forecast_view.return_value={"batch":None,"steps":[]}
+        store.forecast_view.return_value={"batch":None,"steps":[],"resolution_minutes":15}
         if db:s.update(database="CONNECTED")
         server=ThreadingHTTPServer(("127.0.0.1",0),make_handler(store,s,TZ,allowed_ip=allowed,clock=lambda:START))
         thread=threading.Thread(target=server.serve_forever,args=(.01,),daemon=True);thread.start()

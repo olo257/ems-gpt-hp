@@ -1,9 +1,14 @@
-# EMS-GPT HP 0.4.2 — aplikacja badawcza i tryb uczenia
+# EMS-GPT HP 0.4.3 — aplikacja badawcza i tryb uczenia
 
 Niezależny moduł badawczy EMS-GPT: model cieplny budynku i pasywna prognoza
 pompy ciepła. Projekt **shadow-only**, bez funkcji wykonawczych. Od 0.4.0 może działać
 oddzielnie w Home Assistant i odczytywać stany czujników oraz zapisywać
 własne tabele w bazie EMS-GPT. Nie jest sterownikiem i nie optymalizuje harmonogramu.
+
+## Nowość 0.4.3
+
+- Prognoza CO w kwadransach (192 sloty / 48 h), z tym samym progiem aktywności >0,02 kWh co Core.
+- Rozróżnienie braków od zmierzonego zera; nowa addytywna tabela prognoz kwadransowych.
 
 ## Nowość 0.4.2
 
@@ -95,25 +100,21 @@ nie jest automatycznie uznawany za wiarygodny pomiar rzeczywisty.
 
 MIT. Patrz LICENSE i NOTICE.
 
-## Nowość 0.2.0 — prognoza godzinowa CO i backtest
+## Prognoza badawcza CO 0.4.3 — interwał kwadransowy
 
-Moduł niezależny od modelu fizycznego 0.1.0. Trenuje na historii
-godzinowej i prognozuje **wyłącznie energię elektryczną CO**, na 48 godzin.
-Nie przewiduje CWU ani chłodzenia, nie rozdziela energii na wymyślone kwadranse,
-nie dobiera temperatur zasilania i nie wpływa na plan Core.
+Model prognozuje energię elektryczną CO co 15 minut, do 48 h (192 sloty).
+Aktywność historii jest oceniana dla każdego kwadransa przed agregacją:
+energia >0,02 kWh. Braki pozostają nieznane, zmierzone zero nie jest
+aktywnością. Prognoza pozostaje badawcza i nie wpływa na plan Core.
 
-    python -m ems_gpt_hp hourly-backtest --history hourly.csv --output backtest.json
-    python -m ems_gpt_hp hourly-issue --history hourly.csv --origin 2026-12-24T06:00:00Z --output shadow.json
+    python -m ems_gpt_hp quarter-hour-backtest --history quarters.csv --output backtest.json
+    python -m ems_gpt_hp quarter-hour-issue --history quarters.csv --origin 2026-12-24T06:00:00Z --output shadow.json
 
-CSV: start (początek godziny z offsetem UTC), electric_kw (średnia moc CO),
-outdoor_c (średnia temperatura), opcjonalnie heat_kw, inlet_c, outlet_c,
-dhw_kw, cool_kw. Puste pole = brak, nie zero. Wartość średnia kW w godzinie
-ma liczbowo tę samą wartość co energia kWh w tej godzinie. Ten format
-nie zastępuje źródłowych kwadransów wymaganych przez kalibrację termiczną.
-
-Szczegóły metody, ograniczeń i wyników: [raport 0.2.0](docs/RESEARCH_0.2.0.md).
-CI sprawdza 3 wersje Pythona oraz wydajność syntetyczną na natywnych x86_64
-i aarch64. Dane rzeczywiste nie są przesyłane do CI.
+CSV: start (początek kwadransa z offsetem UTC), electric_kw (średnia moc CO
+w kwadransie), outdoor_c (średnia temperatura), opcjonalnie heat_kw, inlet_c,
+outlet_c, dhw_kw i cool_kw. Wartość slotu candidate_kwh jest energią przez
+15 minut (moc × 0,25 h). Stare nazwy poleceń hourly-backtest i hourly-issue
+pozostają aliasami, ale przyjmują już tylko dane kwadransowe.
 
 
 ## Nowość 0.3.0 — Panasonic Aquarea K, KIT-WC07K3E5

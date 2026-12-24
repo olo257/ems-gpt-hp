@@ -1,8 +1,8 @@
-"""Research-only hourly heating electricity and conditional COP backtests.
+"""Research-only quarter-hour heating electricity and conditional COP backtests.
 
-No sensor/network clients, no controller, no claim of quarter-hour precision.
-All forecast features are available at the issuance time. Historical measured
-weather *after* issuance is never an input to the demand forecast.
+No sensor/network clients and no controller. All forecast and comparison rows
+use the same 15-minute interval as EMS-GPT Core.
+Historical measured weather *after* issuance is never an input to demand forecasts.
 """
 from __future__ import annotations
 
@@ -16,15 +16,16 @@ import numpy as np
 from .data import scalar
 from .physics import bounded
 
-HOUR = timedelta(hours=1)
+SLOT = timedelta(minutes=15)
+SLOT_HOURS = 0.25
 DAY = timedelta(days=1)
 WARSAW = ZoneInfo("Europe/Warsaw")
 MIN_TRAIN_DAYS = 14
-HORIZON = 48
+HORIZON_SLOTS = 192
 
 
 @dataclass(frozen=True)
-class Hour:
+class Quarter:
     start: datetime
     electric_kw: float | None
     outdoor_c: float | None
@@ -41,8 +42,8 @@ class Hour:
         if t.tzinfo is None or t.utcoffset() is None:
             raise ValueError("explicit timezone required")
         t = t.astimezone(timezone.utc)
-        if t.minute or t.second or t.microsecond:
-            raise ValueError("hourly UTC boundary required")
+        if t.minute % 15 or t.second or t.microsecond:
+            raise ValueError("quarter-hour UTC boundary required")
         object.__setattr__(self, "start", t)
         for k, lo, hi in (("electric_kw", 0, 30), ("outdoor_c", -50, 55),
                           ("heat_kw", -20, 30), ("inlet_c", 0, 85),
@@ -53,39 +54,39 @@ class Hour:
                 bounded(k, v, lo, hi)
 
 
-def read_hourly(path):
+def read_quarters(path):
     with open(path, encoding="utf-8-sig", newline="") as stream:
         r = csv.DictReader(stream)
         if not r.fieldnames or len(set(r.fieldnames)) != len(r.fieldnames):
-            raise ValueError("invalid hourly CSV header")
+            raise ValueError("invalid quarter-hour CSV header")
         if not {"start", "electric_kw", "outdoor_c"} <= set(r.fieldnames):
-            raise ValueError("required hourly CSV fields missing")
-        rows = [Hour(start=line["start"], **{k: scalar(line.get(k)) for k in Hour.__dataclass_fields__ if k != "start"}) for line in r]
+            raise ValueError("required quarter-hour CSV fields missing")
+        rows = [Quarter(start=line["start"], **{k: scalar(line.get(k)) for k in Quarter.__dataclass_fields__ if k != "start"}) for line in r]
     index(rows)
     return rows
 
 
 def index(rows):
     if not rows or any(a.start >= b.start for a, b in zip(rows, rows[1:])):
-        raise ValueError("nonempty strictly sorted unique hourly data required")
-    times = (rows[-1].start - rows[0].start) // HOUR
-    if times > 24 * 366:
+        raise ValueError("nonempty strictly sorted unique quarter-hour data required")
+    times = (rows[-1].start - rows[0].start) // SLOT
+    if times > 24 * 366 * 4:
         raise ValueError("research input limited to one year")
     return {r.start: r for r in rows}
 
 
 def _values(data, origin, n, field):
     vals = [getattr(data[t], field) if t in data else None
-            for t in (origin-i*HOUR for i in range(1, n+1))]
+            for t in (origin-i*SLOT for i in range(1, n+1))]
     return vals if all(v is not None for v in vals) else None
 
 
 def _context(data, origin):
-    prior = _values(data, origin, 24, "electric_kw")
-    outdoor = _values(data, origin, 24, "outdoor_c")
+    prior = _values(data, origin, 96, "electric_kw")
+    outdoor = _values(data, origin, 96, "outdoor_c")
     if prior is None or outdoor is None:
         return None
-    return mean(prior), mean(outdoor), mean(outdoor[:6])
+    return mean(prior), mean(outdoor), mean(outdoor[:24])
 
 
 def _features(data, context, origin, target):
@@ -93,7 +94,7 @@ def _features(data, context, origin, target):
     if context is None:
         return None
     prev_load, out24, out6 = context
-    # Compare same local hour on earlier days. For h=24..47 no target-day
+    # Compare the same local quarter on earlier days. For h=24..47 no target-day
     # measurements are used. Select only dates before issuance.
     local = target.astimezone(WARSAW)
     recent = []
@@ -106,9 +107,9 @@ def _features(data, context, origin, target):
             recent.append(v)
     if len(recent) < 3:
         return None
-    phase = 2*pi*local.hour/24
+    phase = 2*pi*(local.hour*60+local.minute)/1440
     return (prev_load, out24, out6, mean(recent), sin(phase), cos(phase),
-            (target-origin)/HOUR/48)
+            (target-origin)/SLOT/HORIZON_SLOTS)
 
 
 def _ridge(x, y, penalty=10.0):
@@ -134,8 +135,8 @@ def _fit_at(data, origin):
         if train_origin < start + 7*DAY:
             continue
         context = _context(data, train_origin)
-        for j in range(HORIZON):
-            t = train_origin+j*HOUR
+        for j in range(HORIZON_SLOTS):
+            t = train_origin+j*SLOT
             assert t < origin
             f = _features(data, context, train_origin, t)
             if f is not None and t in data and data[t].electric_kw is not None:
@@ -145,23 +146,22 @@ def _fit_at(data, origin):
 
 
 def _core_proxy(data, origin, target):
-    """Hourly approximation of Core 0.41.5 active slot 7/14/28-day rule.
+    """Core-compatible 7/14/28-day mean over active quarter-hour slots.
 
-    Threshold .08 kW is the hourly analogue of .02 kWh/quarter, NOT
-    equivalent to filtering active quarters. History is frozen at issuance.
-    Day-two window is defined by target local calendar date as in Core.
-    No recent-two-hour override: hourly data cannot prove four active quarters.
+    A row is active exactly when its 15-minute energy exceeds 0.02 kWh;
+    electric_kw is the row-average power, so the equivalent cut is >0.08 kW.
+    The active test runs before aggregation, and the result is slot energy.
     """
     day = target.astimezone(WARSAW).date()
     pairs = []
     for days, weight in ((7, .5), (14, .25), (28, .25)):
         vals = [r.electric_kw for r in data.values()
-                if r.start < origin and r.electric_kw is not None and r.electric_kw > .08
+                if r.start < origin and r.electric_kw is not None
+                and r.electric_kw * SLOT_HOURS > 0.02
                 and 1 <= (day-r.start.astimezone(WARSAW).date()).days <= days]
         if vals:
-            pairs.append((mean(vals), weight))
+            pairs.append((mean(vals) * SLOT_HOURS, weight))
     return sum(v*w for v,w in pairs)/sum(w for _,w in pairs) if pairs else None
-
 
 def issue(rows, origin):
     data = index(rows)
@@ -170,28 +170,28 @@ def issue(rows, origin):
     if origin.tzinfo is None or origin.utcoffset() is None:
         raise ValueError("issuance timezone required")
     origin = origin.astimezone(timezone.utc)
-    if origin.minute or origin.second or origin.microsecond:
-        raise ValueError("issuance hourly boundary required")
+    if origin.minute % 15 or origin.second or origin.microsecond:
+        raise ValueError("issuance quarter-hour boundary required")
     prior = {t:r for t,r in data.items() if t < origin}
     if not prior:
         raise ValueError("no prior history")
     fitted, n = _fit_at(prior, origin)
     context = _context(prior, origin)
     out = []
-    for i in range(HORIZON):
-        t = origin+i*HOUR
+    for i in range(HORIZON_SLOTS):
+        t = origin+i*SLOT
         f = _features(prior, context, origin, t)
         prediction = None
         if f is not None and fitted is not None:
             center, scale, beta, intercept = fitted
-            # Nonnegative predicted hourly mean; no upper extrapolation claim.
-            prediction = max(0.0, float(intercept+(np.asarray(f)-center)/scale@beta))
+            # Nonnegative predicted slot energy; no upper extrapolation claim.
+            prediction = max(0.0, float(intercept+(np.asarray(f)-center)/scale@beta) * SLOT_HOURS)
         out.append({"start_utc":t.isoformat(), "candidate_kwh":prediction,
-                    "core_hourly_proxy_kwh":_core_proxy(prior, origin, t),
-                    "persistence_24h_mean_kwh":context[0] if context is not None else None,
-                    "historic_same_hour_kwh":f[3] if f is not None else None})
+                    "core_proxy_kwh":_core_proxy(prior, origin, t),
+                    "persistence_24h_mean_kwh":context[0] * SLOT_HOURS if context is not None else None,
+                    "historic_same_slot_kwh":f[3] * SLOT_HOURS if f is not None else None})
     return {"schema_version":1,"research_only":True,"actuation":False,
-            "resolution_minutes":60,"issued_at_utc":origin.isoformat(),
+            "resolution_minutes":15,"horizon_hours":48,"issued_at_utc":origin.isoformat(),
             "training_examples":n,"weather_source":"PAST_24H_AND_6H_ONLY",
             "steps":out}
 
@@ -225,10 +225,10 @@ def _cop_research(rows):
     train = [p for r in rows[:cut] if (p:=point(r)) is not None]
     test = [p for r in rows[cut:] if (p:=point(r)) is not None]
     report = {"research_only":True,"conditional_measured_inputs":True,
-              "defrost_not_verified":True,"train_hours":len(train),"eligible_holdout_hours":len(test),
+              "defrost_not_verified":True,"train_slots":len(train),"eligible_holdout_slots":len(test),
               "train_until_utc":rows[cut-1].start.isoformat() if cut else None,
               "status":"UNAVAILABLE"}
-    if len(train)<96 or len(test)<24:
+    if len(train)<384 or len(test)<96:
         return report
     x = np.asarray([v for v,_,_ in train])
     y = np.log([c for _,c,_ in train])
@@ -254,7 +254,7 @@ def _cop_research(rows):
 def backtest(rows):
     data = index(rows)
     # Mutually disjoint elapsed 48h windows, first issued at local midnight. No incomplete
-    # tail or actual/forecast substitution. Report missing common hours.
+    # tail or actual/forecast substitution. Report missing common quarter-hour slots.
     first, last = min(data),max(data)
     origin = (first+MIN_TRAIN_DAYS*DAY).astimezone(WARSAW)
     if origin.hour or origin.minute:
@@ -262,28 +262,29 @@ def backtest(rows):
     origin = origin.astimezone(timezone.utc)
     folds=[]
     paired = {f"{name}_{h}h":[] for name in ("candidate","core_proxy","persistence","same_hour") for h in (24,48)}
-    while origin+47*HOUR <= last:
+    while origin+191*SLOT <= last:
         result = issue(rows,origin)
         common=[]
         for i,s in enumerate(result["steps"]):
-            t=origin+i*HOUR
-            y=data[t].electric_kw if t in data else None
-            a,b=s["candidate_kwh"],s["core_hourly_proxy_kwh"]
-            p,q=s["persistence_24h_mean_kwh"],s["historic_same_hour_kwh"]
+            t=origin+i*SLOT
+            y=data[t].electric_kw*SLOT_HOURS if t in data and data[t].electric_kw is not None else None
+            a,b=s["candidate_kwh"],s["core_proxy_kwh"]
+            p,q=s["persistence_24h_mean_kwh"],s["historic_same_slot_kwh"]
             if None in (a,b,p,q,y):
                 continue
             common.append((i,a,b,y))
             for name,estimate in (("candidate",a),("core_proxy",b),("persistence",p),("same_hour",q)):
                 paired[f"{name}_48h"].append((estimate,y))
-                if i<24:
+                if i<96:
                     paired[f"{name}_24h"].append((estimate,y))
         folds.append({"issued_at_utc":origin.isoformat(),"training_examples":result["training_examples"],
-                      "common_hours":len(common),"candidate":_metrics([(a,y) for _,a,b,y in common]),
+                      "common_slots":len(common),"candidate":_metrics([(a,y) for _,a,b,y in common]),
                       "core_proxy":_metrics([(b,y) for _,a,b,y in common])})
-        origin += 48*HOUR
-    return {"schema_version":1,"research_only":True,"actuation":False,"resolution_minutes":60,
-            "data_origin":"USER_HOURLY_CSV_UNVERIFIED","forecast_scope":"CO_ELECTRIC_ONLY",
-            "source_hours":len(rows),"start_utc":first.isoformat(),"end_exclusive_utc":(last+HOUR).isoformat(),
-            "folds":folds,"requested_hours":48*len(folds),"metrics":{k:_metrics(v) for k,v in paired.items()},
-            "cop":_cop_research(rows),"physical_calibration":"NOT_EVALUATED_HOURLY_DATA",
-            "core_comparison":"HOURLY_PROXY_NOT_ACTUAL_PUBLISHED_CORE_FORECAST"}
+        origin += timedelta(hours=48)
+    return {"schema_version":1,"research_only":True,"actuation":False,"resolution_minutes":15,
+            "data_origin":"USER_QUARTER_HOUR_CSV_UNVERIFIED","forecast_scope":"CO_ELECTRIC_ONLY",
+            "source_slots":len(rows),"start_utc":first.isoformat(),"end_exclusive_utc":(last+SLOT).isoformat(),
+            "folds":folds,"requested_slots":HORIZON_SLOTS*len(folds),"metrics":{k:_metrics(v) for k,v in paired.items()},
+            "cop":_cop_research(rows),"physical_calibration":"NOT_EVALUATED_QUARTER_HOUR_DATA",
+            "core_comparison":"QUARTER_HOUR_PROXY_NOT_ACTUAL_PUBLISHED_CORE_FORECAST"}
+

@@ -1,3 +1,11 @@
+# 0.4.3
+
+- Prognoza badawcza CO ujednolicona z Core do kwadransów UTC: 192 sloty / 48 h.
+- Próg aktywnego slotu porównuje energię >0,02 kWh przed agregacją; braki
+  pozostają nieznane, zmierzone zero nie jest aktywnością.
+- Dodano tabelę forecast_slots do addytywnego schematu v2. Zachowano
+  historyczne dane godzinne; bez sterowania i bez zapisu do Core.
+
 # 0.4.2
 
 - Salon: ostatni poprawny stan HA i rzeczywisty czas raportu są widoczne na panelu także przy powolnym raportowaniu ZHA. Próbki starsze od dotychczasowego progu nie trafiają do uczenia jako świeże dane.

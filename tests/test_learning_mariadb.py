@@ -90,9 +90,11 @@ class MariaDBIntegration(unittest.TestCase):
         self.assertEqual(s.overview(TZ,START)["latest_model"]["status"],"RESEARCH_ACCEPTED")
         s.record_forecast({"status":"INSUFFICIENT_HISTORY","steps":[]},START)
         self.assertEqual(s.forecast_view()["steps"],[])
-        s.record_forecast({"status":"RESEARCH_COMPLETE","steps":[{"start_utc":(START+timedelta(hours=1+i)).isoformat(),
-             "candidate_kwh":1.0,"core_hourly_proxy_kwh":None,"persistence_24h_mean_kwh":.9} for i in range(48)]},START+timedelta(hours=1))
-        self.assertEqual(len(s.forecast_view()["steps"]),48)
+        origin=START+timedelta(hours=1)
+        s.record_forecast({"status":"RESEARCH_COMPLETE","steps":[{"start_utc":(origin+timedelta(minutes=15*i)).isoformat(),
+             "candidate_kwh":0.25,"core_proxy_kwh":None,"persistence_24h_mean_kwh":.225} for i in range(192)]},origin)
+        self.assertEqual(len(s.forecast_view()["steps"]),192)
+        self.assertEqual(s.forecast_view()["resolution_minutes"],15)
         for statement in ("UPDATE ems_gpt_hp_schedule SET sentinel=0",
                           "UPDATE ems_gpt_core_slot_calendar SET slot_id='changed'",
                           "DELETE FROM ems_gpt_hp_samples","CREATE TABLE forbidden (id INT)",

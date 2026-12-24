@@ -1,4 +1,4 @@
--- EMS-GPT HP 0.4.0 - additive schema. Apply manually to the chosen EXISTING
+-- EMS-GPT HP 0.4.3 - additive schema v2. Apply manually to the chosen EXISTING
 -- database (default ems_gpt). Never run as an automatic Core migration.
 -- UTC DATETIME keys. No FK or DDL against EMS-GPT Core tables.
 CREATE TABLE IF NOT EXISTS ems_gpt_hp_schema (
@@ -103,6 +103,7 @@ CREATE TABLE IF NOT EXISTS ems_gpt_hp_forecast_batches (
   INDEX ix_hp_forecast_issued(issued_at_utc)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+-- Retained for history compatibility. New forecasts use quarter-hour slots.
 CREATE TABLE IF NOT EXISTS ems_gpt_hp_forecast_hourly (
   forecast_id CHAR(36) NOT NULL,
   hour_start_utc DATETIME(6) NOT NULL,
@@ -112,6 +113,16 @@ CREATE TABLE IF NOT EXISTS ems_gpt_hp_forecast_hourly (
   INDEX ix_hp_forecast_hour(hour_start_utc)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS ems_gpt_hp_forecast_slots (
+  forecast_id CHAR(36) NOT NULL,
+  slot_start_utc DATETIME(6) NOT NULL,
+  candidate_kwh DOUBLE NULL, core_proxy_kwh DOUBLE NULL,
+  persistence_kwh DOUBLE NULL,
+  PRIMARY KEY(forecast_id,slot_start_utc),
+  INDEX ix_hp_forecast_slot(slot_start_utc)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 -- Marker last: the runtime refuses missing/incompatible schema.
 INSERT IGNORE INTO ems_gpt_hp_schema(id,schema_version,installed_at_utc)
-VALUES(1,1,UTC_TIMESTAMP(6));
+VALUES(1,2,UTC_TIMESTAMP(6));
+UPDATE ems_gpt_hp_schema SET schema_version=2 WHERE id=1 AND schema_version=1;

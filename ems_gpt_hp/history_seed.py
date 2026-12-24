@@ -15,7 +15,6 @@ from .telemetry import prepare, UNITS, LIMITS
 from .physics import bounded
 from .data import scalar
 from .learning_data import hour_at, quarter_at
-from .hourly import Hour
 
 QUARTER_SOURCE="HA_RECORDER_5MIN"
 HOUR_SOURCE="HA_RECORDER_HOUR"
@@ -71,9 +70,8 @@ def build_seed(data,events,q_start,q_end,h_start,h_end,*,now=None):
         t=datetime.fromtimestamp(ts/1000,UTC)
         r={field:hourly[k].get(ts) for k,field in HOUR_FIELDS.items()}
         if not any(v is not None for v in r.values()):continue
-        # Mean kW × one native, closed hour = kWh (not a counter reading).
-        Hour(t,r["co_electric_kwh"],r["outdoor_c"],r["co_thermal_kwh"],
-             outlet_c=r["supply_c"],dhw_kw=r["dhw_electric_kwh"],cool_kw=r["cool_electric_kwh"])
+        # Native Recorder hour rows are archived separately from quarter forecasts.
+        # Channel values were validated above; they are never resampled into quarter slots.
         hours.append(dict(hour_start_utc=t,**r,source=HOUR_SOURCE,imported_at_utc=now))
     return quarters,hours
 

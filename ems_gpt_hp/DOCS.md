@@ -1,4 +1,4 @@
-# EMS-GPT HP 0.4.2 — Home Assistant, tryb uczenia
+# EMS-GPT HP 0.4.3 — Home Assistant, tryb uczenia
 
 **Wyłącznie odczyt i badania.** Panasonic Aquarea K, WH-SDC0309K3E5 +
 WH-UDZ07KE5 (KIT-WC07K3E5). Raspberry Pi 5 (aarch64) oraz amd64.
@@ -52,7 +52,7 @@ Wspólna baza MariaDB `ems_gpt`, niezależne tabele HP:
 | ems_gpt_hp_runs | historia uczenia i walidacji |
 | ems_gpt_hp_models | wersje zaakceptowanego badawczo modelu hybrydowego |
 | ems_gpt_hp_forecast_batches | metadane kolejnych wydań prognoz |
-| ems_gpt_hp_forecast_hourly | prognoza CO do 48 h (warunkowa badawcza) |
+| ems_gpt_hp_forecast_slots | prognoza CO co 15 min do 48 h (192 sloty, badawcza) |
 | ems_gpt_hp_history_15 | opcjonalny import DBA: statystyki HA 5 min + historia flag |
 | ems_gpt_hp_history_hourly | opcjonalny import DBA: natywna średnia godzinna HA |
 
@@ -80,9 +80,10 @@ Temperatura salonu z domyślnie skonfigurowanego `sensor.klimat_salon_temperatur
   przepływ, tryb, energia CO i CWU, pokrycie doby; wykresy godzinowe.
 - Uczenie: wynik ostatniego badania, błąd modeli hybrydowego, referencji i
   empirycznego, liczba punktów, stan modelu budynku.
-- Prognoza: badawcza prognoza godzinowa CO do 48 h na podstawie przeszłych
-  pomiarów, porównana z historycznym proxy Core i persistence (nie z rzeczywistą
-  produkcyjną prognozą Core). Bez przyszłej pogody, taryfy i poleceń.
+- Prognoza: badawcza prognoza CO co 15 min do 48 h (192 sloty), na podstawie
+  przeszłych pomiarów. Historyczne proxy używa tego samego progu kwadransowego
+  >0,02 kWh co Core; nie jest pełną prognozą produkcyjną Core. Bez przyszłej
+  pogody, taryfy i poleceń.
 - Jakość: brakujące/stare/niezgodne kanały, stan SQL i powiązań UTC.
 
 Co minutę jeden odczyt ze stałego szablonu HA, z aktualnym last_reported,
@@ -92,7 +93,7 @@ uczenie co 24 h i prognoza co 6 h. Pierwsza próba kalibracji COP po min.
 7 dniach upływu czasu; dodatkowe bramki rozdziału czasowego 80/20,
 rzeczywistych stabilnych pomiarów, pokrycia i błędu. Zaakceptowany
 model pozostaje audytowalnym wynikiem badawczym, nie sterownikiem. Nieudana
-próba nie usuwa wcześniejszej wersji. Prognoza godzinowa najwcześniej po
+próba nie usuwa wcześniejszej wersji. Prognoza kwadransowa najwcześniej po
 14 dniach danych i odpowiedniej kompletności. Brak irradiancji W/m²:
 model fizyczny budynku nie jest uznawany za skalibrowany, pilot na proxy
 jest wyłącznie eksperymentem. Nie używa automatycznie starszego prywatnego
@@ -129,7 +130,7 @@ DBA importuje seed-private.sql do tej samej bazy; nie przesyłaj danych
 ani pliku do GitHub. Powtórzenie nie nadpisuje istniejących wierszy.
 Nie tworzą się sztuczne minutowe próbki. Gdy pełny pomiar bieżący pokrywa
 ten sam UTC, używany jest cały wiersz bieżący, a nie mieszanka kanałów.
-Starsze statystyki godzinne nie stają się kwadransami. Liczniki historii
+Starsze statystyki godzinne nie są sztucznie dzielone na kwadranse. Liczniki historii
 w WebUI są oddzielone od pokrycia bieżącego kolektora. Restart z
 zaimportowaną historią umożliwia ponowną próbę uczenia i prognozy po
 wcześniejszym braku danych; pełna prognoza wymaga nadal aktualnego,
