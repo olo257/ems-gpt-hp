@@ -20,11 +20,14 @@ WH-UDZ07KE5 (KIT-WC07K3E5). Raspberry Pi 5 (aarch64) oraz amd64.
    Nie używaj konta Core ani administratora w aplikacji.
    Sprawdź `SHOW GRANTS`. Aplikacja nie ma uprawnień DDL/DELETE ani
    zapisu do żadnej istniejącej tabeli Core.
-4. Rozpakuj paczkę tak, aby w HA OS istniał katalog
+4. W Home Assistant otwórz Ustawienia → Aplikacje (dodatki) → Sklep,
+   wybierz menu ⋮ → Repozytoria i dodaj
+   `https://github.com/olo257/ems-gpt-hp`.
+   Po odświeżeniu sklepu wybierz **EMS-GPT HP**, wersja 0.4.0, i zainstaluj.
+   Instalacja bez poświadczeń Git wymaga publicznie dostępnego repozytorium.
+   Alternatywa lokalna: rozpakuj paczkę tak, aby w HA OS istniał katalog
    `/addons/ems_gpt_hp/` z config.yaml, Dockerfile, plikami .py, sql i webui.
-   W sklepie aplikacji Home Assistant odśwież listę lokalnych aplikacji,
-   wybierz EMS-GPT HP i zainstaluj. Repozytorium badawcze jest prywatne:
-   lokalna paczka nie wymaga udostępnienia repozytorium.
+   Odśwież sklep i wybierz dodatek lokalny. Instaluj tylko jedną instancję.
 5. Ustaw `db_password`, zweryfikuj adres SQL i wszystkie 20 encji
    w konfiguracji dodatku. Domyślne mapowanie przygotowano dla tej instalacji;
    zweryfikuj dostępność, jednostki i częstotliwość aktualizacji.
