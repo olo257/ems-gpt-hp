@@ -1,4 +1,4 @@
-# EMS-GPT HP 0.4.0 — Home Assistant, tryb uczenia
+# EMS-GPT HP 0.4.1 — Home Assistant, tryb uczenia
 
 **Wyłącznie odczyt i badania.** Panasonic Aquarea K, WH-SDC0309K3E5 +
 WH-UDZ07KE5 (KIT-WC07K3E5). Raspberry Pi 5 (aarch64) oraz amd64.
@@ -9,7 +9,7 @@ WH-UDZ07KE5 (KIT-WC07K3E5). Raspberry Pi 5 (aarch64) oraz amd64.
    konfiguracji Core (domyślnie `core-mariadb:3306/ems_gpt`).
    Nie zmieniaj konfiguracji Core.
 2. Jako administrator SQL w **istniejącej bazie** sprawdź nazwy nowych tabel
-   i zastosuj `sql/schema.sql`, np. z klienta MariaDB:
+   i zastosuj `sql/schema.sql` oraz opcjonalnie `sql/history.sql`, np. z klienta MariaDB:
    `mariadb -h HOST -u ADMIN -p ems_gpt < schema.sql`.
    DDL jest addytywne i powtarzalne; jeśli tabela o jednej z tych nazw
    istnieje z innym schematem, przerwij przed wykonaniem. Skrypt nie tworzy
@@ -23,7 +23,7 @@ WH-UDZ07KE5 (KIT-WC07K3E5). Raspberry Pi 5 (aarch64) oraz amd64.
 4. W Home Assistant otwórz Ustawienia → Aplikacje (dodatki) → Sklep,
    wybierz menu ⋮ → Repozytoria i dodaj
    `https://github.com/olo257/ems-gpt-hp`.
-   Po odświeżeniu sklepu wybierz **EMS-GPT HP**, wersja 0.4.0, i zainstaluj.
+   Po odświeżeniu sklepu wybierz **EMS-GPT HP**, wersja 0.4.1, i zainstaluj.
    Instalacja bez poświadczeń Git wymaga publicznie dostępnego repozytorium.
    Alternatywa lokalna: rozpakuj paczkę tak, aby w HA OS istniał katalog
    `/addons/ems_gpt_hp/` z config.yaml, Dockerfile, plikami .py, sql i webui.
@@ -53,6 +53,8 @@ Wspólna baza MariaDB `ems_gpt`, niezależne tabele HP:
 | ems_gpt_hp_models | wersje zaakceptowanego badawczo modelu hybrydowego |
 | ems_gpt_hp_forecast_batches | metadane kolejnych wydań prognoz |
 | ems_gpt_hp_forecast_hourly | prognoza CO do 48 h (warunkowa badawcza) |
+| ems_gpt_hp_history_15 | opcjonalny import DBA: statystyki HA 5 min + historia flag |
+| ems_gpt_hp_history_hourly | opcjonalny import DBA: natywna średnia godzinna HA |
 
 Core 0.41.5: opcjonalny SELECT na `ems_gpt_core_slot_calendar`
 po `slot_start_utc`; wynik jako `core_slot_id` przy materializacji kwadransu.
@@ -81,9 +83,9 @@ rzeczywistych zdarzeń między odczytami.
   produkcyjną prognozą Core). Bez przyszłej pogody, taryfy i poleceń.
 - Jakość: brakujące/stare/niezgodne kanały, stan SQL i powiązań UTC.
 
-Co minutę jeden odczyt GET stanów HA, filtrowanie do 14 liczbowych kanałów i
-6 flag. Odczyt stanu nie jest odczytem historii Recorder; dane nie są
-automatycznie importowane wstecz. 40 dni ruchomego okna uczenia (14–90),
+Co minutę jeden odczyt ze stałego szablonu HA, z aktualnym last_reported,
+wyłącznie 14 kanałów liczbowych i 6 flag. Odczyt stanu nie jest historią Recorder.
+Opcjonalny import historyczny DBA opisano poniżej. 40 dni ruchomego okna uczenia (14–90),
 uczenie co 24 h i prognoza co 6 h. Pierwsza próba kalibracji COP po min.
 7 dniach upływu czasu; dodatkowe bramki rozdziału czasowego 80/20,
 rzeczywistych stabilnych pomiarów, pokrycia i błędu. Zaakceptowany
@@ -99,13 +101,46 @@ próbek/minutowych rocznie i 35 040 kwadransów; rozmiar (także quality_json)
 zależy od realnych danych. Monitoruj miejsce na dysku i kopie MariaDB.
 Retencja wymaga odrębnej decyzji; 40 dni oznacza okno obliczeń, nie kasowanie.
 
+## Start z historią (opcjonalny, bez zmian Core)
+
+Dla istniejącej instalacji 0.4.0 nie zmieniaj hasła, konta ani tabel
+żywego kolektora. DBA tworzy tylko dwie dodatkowe tabele z `sql/history.sql`
+i nadaje istniejącemu kontu HP SELECT do nich. Bez nowych uprawnień Core.
+Jeśli tabel nie ma, aplikacja nadal zbiera i uczy się z pomiarów bieżących.
+
+Eksportuj średnie Recorder w natywnych interwałach 5 min i 60 min,
+bez przyszłych/otwartych interwałów, z oryginalnymi jednostkami.
+Plik NDJSON: jeden obiekt z polami kind ("five"/"hour"), k (klucz kanału),
+unit i rows ([[start_ms,end_ms,mean],...]) na kanał i fragment.
+Historia sześciu flag: JSON jak w telemetry.py, bez cofania nieznanego
+stanu przed pierwsze zdarzenie. Sprawdź kompletność paginacji.
+Uruchom lokalnie:
+
+```sh
+python -m ems_gpt_hp.history_seed --stats recorder.ndjson --events flags.json \
+  --quarter-start 2026-01-01T00:00:00Z --quarter-end 2026-01-08T00:00:00Z \
+  --hour-start 2025-11-29T00:00:00Z --hour-end 2026-01-08T00:00:00Z \
+  --output seed-private.sql
+```
+
+DBA importuje seed-private.sql do tej samej bazy; nie przesyłaj danych
+ani pliku do GitHub. Powtórzenie nie nadpisuje istniejących wierszy.
+Nie tworzą się sztuczne minutowe próbki. Gdy pełny pomiar bieżący pokrywa
+ten sam UTC, używany jest cały wiersz bieżący, a nie mieszanka kanałów.
+Starsze statystyki godzinne nie stają się kwadransami. Liczniki historii
+w WebUI są oddzielone od pokrycia bieżącego kolektora. Restart z
+zaimportowaną historią umożliwia ponowną próbę uczenia i prognozy po
+wcześniejszym braku danych; pełna prognoza wymaga nadal aktualnego,
+ciągłego kontekstu 24 h. Nie zastępuj nieznanych wartości zerami.
+
 ## Granice bezpieczeństwa
 
 Brak MQTT, wywołań usług HA, zapisów stanów HA i sygnałów sterujących.
 Chociaż token Supervisor ma szersze uprawnienia, kod realizuje tylko
-GET na stały adres stanów HA, bez przekierowań. WebUI tylko przez
+POST do stałego endpointu odczytu/renderowania /api/template (nie usługa ani zapis stanu), bez przekierowań. WebUI tylko przez
 Ingress Supervisor (brak publikacji portu, weryfikacja adresu proxy,
 tylko GET); API nie ma zapisów ani administracji SQL.
 Aplikacja nie ma ustawienia trybu sterowania; opcja `mode` akceptuje tylko
 `learning`. Brak zmian w PPD, taryfach, baterii i harmonogramie pompy.
 Nie uruchamiać jednocześnie wielu instancji na tych samych tabelach.
+

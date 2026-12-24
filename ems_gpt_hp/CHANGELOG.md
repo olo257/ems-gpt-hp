@@ -1,6 +1,9 @@
-# Nadchodząca wersja
+# 0.4.1
 
-- Nowe logo i ikona aplikacji HASS w spójnej stylistyce EMS-GPT Core.
+- Logo i ikona EMS-GPT HP w konwencji Core.
+- Naprawa odczytu last_reported i zachowanie progów jakości.
+- Opcjonalny jednorazowy import natywnej historii Recorder, oddzielne tabele tylko do odczytu dla aplikacji.
+- Rozdzielenie źródeł i ponowna próba uczenia po imporcie; bez sterowania.
 
 # 0.4.0
 

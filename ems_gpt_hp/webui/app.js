@@ -39,6 +39,7 @@ function renderStatus(s){
   put("dayElectric",fmt(day.known_co_electric_kwh,2,"kWh"));put("dayHeat",fmt(day.known_co_thermal_kwh,2,"kWh"));put("dayDhw",fmt(day.dhw_electric_kwh,2,"kWh"));put("dayCop",fmt(day.cop,2));
   put("dayCoverage",day.expected_slots!==undefined?day.complete_slots+" / "+day.expected_slots:"—");
   $("dayProgress").style.width=(day.expected_slots?Math.min(100,100*day.complete_slots/day.expected_slots):0)+"%";
+  put("seedQuarters",fmt(d.seed_history?.quarters,0));put("seedHours",fmt(d.seed_history?.hours,0));
   put("learningStatus",label(run.status||s.learning));put("lastRun",date(run.finished_at_utc));put("trainingSlots",fmt(run.training_slots,0));put("hybridStatus",label(run.hybrid_status));put("physicalStatus",label(run.physical_status));put("acceptedModel",date(model.created_at_utc));
   put("copCoverage",fmt(typeof metrics.coverage==="number"?metrics.coverage*100:null,1,"%"));put("copPoints",fmt(metrics.common_test_points,0));
   for(const [id,key] of [["copHybrid","hybrid"],["copRef","reference"],["copEmpirical","empirical"]])put(id,fmt(typeof metrics[key]?.mae_kw==="number"?metrics[key].mae_kw*1000:null,1,"W"));
@@ -59,8 +60,8 @@ async function refresh(){
     forecast=f.steps||[];
     put("historyEmpty",history.some(r=>r.co_electric_kwh!==null||r.co_thermal_kwh!==null)?"":"Brak pełnych godzin z pomiarami.");
     put("forecastEmpty",forecast.some(r=>r.candidate_kwh!==null)?"":"Brak wiarygodnej prognozy — aplikacja gromadzi historię.");
-    put("forecastIssued",f.batch?"Wydano: "+date(f.batch.issued_at_utc)+" · "+label(f.batch.status):"—");draw();
-  }catch(e){if(mine!==generation)return;connected=false;renderStatus({version:"0.4.0",database:"READ_UNAVAILABLE"});clearData()}
+    put("forecastIssued",f.batch?"Wydano: "+date(f.batch.issued_at_utc)+" · "+label(f.batch.status)+(f.batch.source==="PAST_MEASUREMENTS_WITH_HA_RECORDER"?" · historia Recorder":""):"—");draw();
+  }catch(e){if(mine!==generation)return;connected=false;renderStatus({version:"0.4.1",database:"READ_UNAVAILABLE"});clearData()}
 }
 for(const button of document.querySelectorAll("[data-tab]"))button.addEventListener("click",()=>{for(const other of document.querySelectorAll("[data-tab]")){const selected=other===button;other.classList.toggle("active",selected);other.setAttribute("aria-selected",String(selected));$(other.dataset.tab).classList.toggle("hidden",!selected)}draw()});
 for(const button of document.querySelectorAll("[data-hours]"))button.addEventListener("click",()=>{hours=Number(button.dataset.hours);for(const b of document.querySelectorAll("[data-hours]"))b.classList.toggle("active",b===button);refresh()});
