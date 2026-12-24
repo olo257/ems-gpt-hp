@@ -13,7 +13,7 @@ from ems_gpt_hp.learning_data import (NUMERIC, FLAGS, HA_STATE_URL, UNITS, decod
     aggregate_slot, summarize, validate_entities, get_states, NoRedirect, day_bounds, as_quarters)
 from ems_gpt_hp.learning_store import DBConfig, Store, FIELDS, PREFIX, _insert
 from ems_gpt_hp.learning_service import evaluate_learning,evaluate_quarterly
-from ems_gpt_hp.learning_app import Options, Status, Worker, make_handler
+from ems_gpt_hp.learning_app import Options, Status, Collector, ResearchWorker, ContinuityMonitor, make_handler
 
 UTC=timezone.utc
 START=datetime(2026,12,24,8,tzinfo=UTC)
@@ -237,21 +237,22 @@ class TestWorker(unittest.TestCase):
         store.latest_run.return_value={"finished_at_utc":START,"status":"INSUFFICIENT_HISTORY"}
         store.latest_forecast_batch.return_value={"issued_at_utc":START,"status":"INSUFFICIENT_HISTORY","model_kind":"QUARTER_HOUR_CO_0.3"}
         reader=Mock(return_value=states(START));status=Status()
-        w=Worker(options(),store,status,threading.Event(),token="test",state_reader=reader,clock=lambda:START)
+        w=Collector(options(),store,status,threading.Event(),token="test",state_reader=reader,clock=lambda:START)
         w.tick();w.tick()
+        ResearchWorker(options(),store,status,threading.Event(),clock=lambda:START).tick()
         reader.assert_called_once_with("test",MAPPING);store.add_sample.assert_called_once()
         self.assertEqual(status.get()["collector"],"COLLECTING")
         store.record_learning.assert_not_called()
     def test_no_insert_when_schema_missing(self):
         store=Mock();store.check_schema.side_effect=RuntimeError()
         reader=Mock();s=Status()
-        w=Worker(options(),store,s,threading.Event(),token="test",state_reader=reader,clock=lambda:START)
+        w=Collector(options(),store,s,threading.Event(),token="test",state_reader=reader,clock=lambda:START)
         w.tick();reader.assert_not_called();store.add_sample.assert_not_called()
         self.assertEqual(s.get()["database"],"SCHEMA_OR_CONNECTION_ERROR")
     def test_no_delayed_or_backdated_sample(self):
         store=Mock();store.materialize.return_value={"caught_up":False,"processed":1}
         reader=Mock();s=Status()
-        w=Worker(options(),store,s,threading.Event(),token="test",state_reader=reader,
+        w=Collector(options(),store,s,threading.Event(),token="test",state_reader=reader,
                  clock=lambda:START+timedelta(seconds=40))
         w.tick();reader.assert_not_called();store.add_sample.assert_not_called()
         self.assertEqual(s.get()["collector"],"MISSED_DEADLINE")

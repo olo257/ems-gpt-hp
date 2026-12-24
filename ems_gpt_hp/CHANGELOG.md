@@ -1,3 +1,10 @@
+# 0.4.4
+
+- Oddzielne wątki: kolektor minutowy, agregacja/uczenie/prognoza, niezależna weryfikacja zapisu SQL.
+- Watermark zakończonych prób zapobiega zbyt wczesnemu zamykaniu kwadransa w trakcie zapisu.
+- Jawne kody pominiętych prób i log alarmu ciągłości; w WebUI ostatnia minuta, luki i brak mocy CO w oknie 60 min.
+- Bez zmiany schematu v2, modelu, progu świeżości, zasad braków/zer ani sterowania Core/HP.
+
 # 0.4.3
 
 - Prognoza badawcza CO ujednolicona z Core do kwadransów UTC: 192 sloty / 48 h.

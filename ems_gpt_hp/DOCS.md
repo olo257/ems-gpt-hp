@@ -1,4 +1,4 @@
-# EMS-GPT HP 0.4.3 — Home Assistant, tryb uczenia
+# EMS-GPT HP 0.4.4 — Home Assistant, tryb uczenia
 
 **Wyłącznie odczyt i badania.** Panasonic Aquarea K, WH-SDC0309K3E5 +
 WH-UDZ07KE5 (KIT-WC07K3E5). Raspberry Pi 5 (aarch64) oraz amd64.
@@ -23,7 +23,7 @@ WH-UDZ07KE5 (KIT-WC07K3E5). Raspberry Pi 5 (aarch64) oraz amd64.
 4. W Home Assistant otwórz Ustawienia → Aplikacje (dodatki) → Sklep,
    wybierz menu ⋮ → Repozytoria i dodaj
    `https://github.com/olo257/ems-gpt-hp`.
-   Po odświeżeniu sklepu wybierz **EMS-GPT HP**, wersja 0.4.2, i zainstaluj.
+   Po odświeżeniu sklepu wybierz **EMS-GPT HP**, wersja 0.4.4, i zainstaluj.
    Instalacja bez poświadczeń Git wymaga publicznie dostępnego repozytorium.
    Alternatywa lokalna: rozpakuj paczkę tak, aby w HA OS istniał katalog
    `/addons/ems_gpt_hp/` z config.yaml, Dockerfile, plikami .py, sql i webui.
@@ -103,6 +103,34 @@ Dane nie są automatycznie kasowane. Przy pracy 24/7 około 525 600
 próbek/minutowych rocznie i 35 040 kwadransów; rozmiar (także quality_json)
 zależy od realnych danych. Monitoruj miejsce na dysku i kopie MariaDB.
 Retencja wymaga odrębnej decyzji; 40 dni oznacza okno obliczeń, nie kasowanie.
+
+## Ciągłość pracy 0.4.4
+
+Trzy osobne wątki korzystają z oddzielnych połączeń SQL: odczyt minutowy,
+agregacja/uczenie/prognoza i kontrola ciągłości. Kolektor publikuje w pamięci
+watermark dopiero po zakończeniu próby zapisu minuty. Agregacja zamyka tylko
+kwadranse, dla których wszystkie minuty zostały zakończone albo pominięte.
+Nie odtwarza brakujących próbek, nie zmienia wcześniejszych pomiarów ani
+kryterium 15/15. Po długim uczeniu prognoza jest oceniana dla aktualnego
+kwadransa po nadrobieniu agregacji.
+
+W zakładce Jakość danych widać licznik pominiętych prób od uruchomienia,
+czas ostatniej kontroli SQL, liczbę zapisanych i brakujących minut oraz
+zapisanych minut bez ważnej mocy elektrycznej CO. Niezależny od WebUI
+monitor co minutę czyta rzeczywiście zatwierdzone wiersze z żywego kolektora.
+Okno 60 min ma jednominutową karencję: pomija minutę bieżącą i bezpośrednio
+poprzednią. Braki z okresu przed restartem są widoczne przez godzinę.
+Importowana historia nie liczy się do tego wskaźnika. Alarm OUTAGE oznacza
+brak zapisanej próbki przez co najmniej 3 min (rozruch ma karencję);
+GAPS oznacza brakujące wiersze lub brak ważnej mocy CO; READ_ERROR oznacza
+brak możliwości weryfikacji, a MONITOR_STALE przeterminowany odczyt.
+Alarmy są w logach dodatku i WebUI, bez wywoływania usług HA.
+
+Logi kolektora mają kontrolowane kody, np. HA_READ_FAILED, SQL_WRITE_FAILED,
+SNAPSHOT_INVALID, LATE_POLL i COLLECTOR_OVERRUN; bez wartości czujników,
+poświadczeń i treści wyjątków. Błąd uczenia nie nadpisuje stanu kolektora.
+Przeciążenie CPU, awaria HA/SQL lub restart mogą nadal skutkować rzeczywistymi
+lukami. Wymagany jest ten sam schemat SQL v2; brak nowych uprawnień.
 
 ## Start z historią (opcjonalny, bez zmian Core)
 

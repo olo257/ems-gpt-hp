@@ -36,7 +36,12 @@ class MariaDBIntegration(unittest.TestCase):
     def test_end_to_end_and_permission_isolation(self):
         s=self.store
         self.assertTrue(s.check_schema())
-        for row in minutes():s.add_sample(row)
+        rows=minutes()
+        for row in rows[:-1]:s.add_sample(row)
+        # A quarter boundary can arrive while the final minute is in flight.
+        self.assertEqual(s.materialize(START+timedelta(minutes=15),TZ,
+            finalized_through=START+timedelta(minutes=14))["processed"],0)
+        s.add_sample(rows[-1])
         s.add_sample({**minutes(n=1)[0],"electric":9.0})
         r=s.materialize(START+timedelta(minutes=30),TZ)
         self.assertEqual(r,{"processed":2,"caught_up":True})
@@ -47,6 +52,11 @@ class MariaDBIntegration(unittest.TestCase):
         self.assertAlmostEqual(data[0]["co_electric_kwh"],.3)
         self.assertEqual(data[1]["quality_status"],"MISSING")
         self.assertIsNone(data[1]["co_electric_kwh"])
+        continuity=s.continuity(START+timedelta(minutes=31))
+        self.assertEqual(continuity["written_minutes"],15)
+        self.assertEqual(continuity["missing_minutes"],45)
+        self.assertEqual(continuity["invalid_co_minutes"],0)
+        self.assertEqual(continuity["latest_minute_utc"],(START+timedelta(minutes=14)).replace(tzinfo=None))
         h=s.hourly(START+timedelta(hours=1),2)[0]
         self.assertEqual(h["expected_slots"],4)
         self.assertIsNone(h["co_electric_kwh"])

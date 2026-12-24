@@ -13,7 +13,11 @@ from ems_gpt_hp.learning_data import aggregate_slot
 class BrowserSmoke(unittest.TestCase):
     def test_desktop_mobile_tabs_and_data(self):
         from playwright.sync_api import sync_playwright
-        s=Status();s.update(database="CONNECTED",collector="COLLECTING",timezone=TZ.key)
+        s=Status();s.update(database="CONNECTED",collector="COLLECTING",timezone=TZ.key,
+            continuity_status="GAPS",continuity_checked_utc=START.isoformat(),missed_minutes=2,
+            continuity=dict(written_minutes=58,expected_minutes=60,missing_minutes=2,
+                            invalid_co_minutes=1,latest_minute_utc=START.isoformat()),
+            research="LEARNING")
         store=Mock();sample=minutes(n=1)[0];sample.update(quality={"issues":{}})
         store.overview.return_value=dict(latest_sample=sample,latest_slot=aggregate_slot(minutes(),START),
           today=dict(known_co_electric_kwh=3.1,known_co_thermal_kwh=9.7,expected_slots=96,complete_slots=20),
@@ -40,6 +44,12 @@ class BrowserSmoke(unittest.TestCase):
                         tab.click()
                         self.assertTrue(page.locator("#"+tab.get_attribute("data-tab")).is_visible())
                         self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+                    self.assertIn("Luki",page.locator("#continuityAlarm").inner_text())
+                    self.assertEqual(page.locator("#continuityWritten").inner_text(),"58 / 60")
+                    self.assertEqual(page.locator("#continuityMissing").inner_text(),"2")
+                    self.assertEqual(page.locator("#continuityInvalid").inner_text(),"1")
+                    self.assertEqual(page.locator("#researchStatus").inner_text(),"Uczenie")
+                    self.assertIn("Luki",page.locator("#notice").inner_text())
                     page.locator("[data-tab]").first.click()
                     page.screenshot(path=f"webui-{viewport['width']}.png",full_page=True)
                     self.assertFalse(errors,errors)
