@@ -1,3 +1,7 @@
+# Nadchodząca wersja
+
+- Nowe logo i ikona aplikacji HASS w spójnej stylistyce EMS-GPT Core.
+
 # 0.4.0
 
 - Osobna aplikacja Home Assistant dla aarch64 i amd64.
