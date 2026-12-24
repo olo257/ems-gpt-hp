@@ -1,4 +1,4 @@
-# EMS-GPT HP 0.1.0
+# EMS-GPT HP 0.2.0 — wersja badawcza
 
 Niezależny moduł badawczy EMS-GPT: model cieplny budynku i pasywna prognoza
 pompy ciepła. Projekt **offline, shadow-only**. Nie instaluje integracji, nie
@@ -18,7 +18,7 @@ komunikuje się z Home Assistant, HeishaMon, MQTT ani z EMS-GPT Core i nie ma
 - brak kalibracji albo brak wiarygodnych danych = odmowa lub wartość null,
   nie zero; częściowy wynik elektryczny nie udaje całkowitego zużycia.
 
-Nie ustaliliśmy jeszcze dokładnego modelu Panasonic. W 0.1.0 nie wykorzystujemy
+Nie ustaliliśmy jeszcze dokładnego modelu Panasonic. Nadal nie wykorzystujemy
 mapy konkretnego urządzenia ani cenników, nie przewidujemy samodzielnie momentu
 defrostu, nie sterujemy CWU, nie dobieramy mocy sprężarki lub temperatury
 zasilania. Dane CWU/DEFROST muszą pochodzić z jawnego scenariusza; gdy nie ma
@@ -73,3 +73,23 @@ nie jest automatycznie uznawany za wiarygodny pomiar rzeczywisty.
 ## Licencja
 
 MIT. Patrz LICENSE i NOTICE.
+
+## Nowość 0.2.0 — prognoza godzinowa CO i backtest
+
+Moduł niezależny od modelu fizycznego 0.1.0. Trenuje na historii
+godzinowej i prognozuje **wyłącznie energię elektryczną CO**, na 48 godzin.
+Nie przewiduje CWU ani chłodzenia, nie rozdziela energii na wymyślone kwadranse,
+nie dobiera temperatur zasilania i nie wpływa na plan Core.
+
+    python -m ems_gpt_hp hourly-backtest --history hourly.csv --output backtest.json
+    python -m ems_gpt_hp hourly-issue --history hourly.csv --origin 2026-12-24T06:00:00Z --output shadow.json
+
+CSV: start (początek godziny z offsetem UTC), electric_kw (średnia moc CO),
+outdoor_c (średnia temperatura), opcjonalnie heat_kw, inlet_c, outlet_c,
+dhw_kw, cool_kw. Puste pole = brak, nie zero. Wartość średnia kW w godzinie
+ma liczbowo tę samą wartość co energia kWh w tej godzinie. Ten format
+nie zastępuje źródłowych kwadransów wymaganych przez kalibrację termiczną.
+
+Szczegóły metody, ograniczeń i wyników: [raport 0.2.0](docs/RESEARCH_0.2.0.md).
+CI sprawdza 3 wersje Pythona oraz wydajność syntetyczną na natywnych x86_64
+i aarch64. Dane rzeczywiste nie są przesyłane do CI.

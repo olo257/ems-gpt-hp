@@ -12,6 +12,7 @@ from .data import read_forecast, read_history, utc_slot
 from .forecast import forecast
 from .physics import ThermalState
 from .demo import run_demo
+from .hourly import read_hourly, backtest, issue
 
 def _json(path):
     with open(path, encoding="utf-8") as f:
@@ -44,6 +45,11 @@ def main(argv=None):
         f.add_argument("--"+name,required=True)
     f = sp.add_parser("demo",help="synthetic validation including 48h forecast")
     f.add_argument("--output",required=True)
+    f = sp.add_parser("hourly-backtest",help="offline hourly CO backtest (research only)")
+    f.add_argument("--history",required=True); f.add_argument("--output",required=True)
+    f = sp.add_parser("hourly-issue",help="offline 48h hourly CO shadow forecast")
+    for name in ("history","origin","output"):
+        f.add_argument("--"+name,required=True)
     args = p.parse_args(argv)
     try:
         if args.action == "fit":
@@ -53,6 +59,10 @@ def main(argv=None):
             state = _json(args.state)
             start = utc_slot(state.pop("start_utc"))
             result = forecast(model, ThermalState(**state), read_forecast(args.inputs), state_at=start)
+        elif args.action == "hourly-backtest":
+            result = backtest(read_hourly(args.history))
+        elif args.action == "hourly-issue":
+            result = issue(read_hourly(args.history),args.origin)
         else:
             result = run_demo()
         _write(args.output,result)
