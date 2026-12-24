@@ -186,6 +186,8 @@ def make_handler(store,status,tz,*,allowed_ip=INGRESS_IP,clock=now):
             url=urlsplit(self.path);path=url.path
             if path=="/live":
                 self._json({"status":"LIVE","actuation":False});return
+            if path=="/icon.png":
+                self._send(Path(__file__).with_name("icon.png").read_bytes(),"image/png");return
             assets={"/":("index.html","text/html; charset=utf-8"),
                     "/index.html":("index.html","text/html; charset=utf-8"),
                     "/style.css":("style.css","text/css; charset=utf-8"),

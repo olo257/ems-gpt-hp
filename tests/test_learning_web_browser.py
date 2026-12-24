@@ -35,6 +35,7 @@ class BrowserSmoke(unittest.TestCase):
                     page.goto(f"http://127.0.0.1:{server.server_port}/")
                     page.wait_for_function("document.getElementById('db').textContent==='Połączona'")
                     page.wait_for_function("document.getElementById('room').textContent.includes('21')")
+                    self.assertTrue(page.locator(".brand img").evaluate("img=>img.complete&&img.naturalWidth>0"))
                     for tab in page.locator("[data-tab]").all():
                         tab.click()
                         self.assertTrue(page.locator("#"+tab.get_attribute("data-tab")).is_visible())
@@ -42,6 +43,21 @@ class BrowserSmoke(unittest.TestCase):
                     page.locator("[data-tab]").first.click()
                     page.screenshot(path=f"webui-{viewport['width']}.png",full_page=True)
                     self.assertFalse(errors,errors)
+                    # A stale-but-valid HA room state remains visible and is
+                    # explicitly distinguished from training input.
+                    store.overview.return_value["latest_sample"]={**sample,"room":None,"numeric_present":13,
+                         "quality":{"issues":{"room":"STALE_OR_FUTURE"},"room_report":{
+                           "entity_id":"sensor.room","value_c":21.5,
+                           "reported_at_utc":(START-timedelta(hours=3)).isoformat(),
+                           "age_seconds":10800,"fresh_for_learning":False}}}
+                    page.reload()
+                    page.wait_for_function("document.getElementById('room').textContent.includes('21,5')")
+                    self.assertIn("Ostatni znany",page.locator("#roomStatus").inner_text())
+                    self.assertIn("180 min temu",page.locator("#roomStatus").inner_text())
+                    self.assertIn("nie do uczenia",page.locator("#roomStatus").inner_text())
+                    self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+                    self.assertFalse(errors,errors)
+                    store.overview.return_value["latest_sample"]=sample
                     page.close()
                 browser.close()
         finally:server.shutdown();server.server_close();t.join()

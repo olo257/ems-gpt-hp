@@ -1,5 +1,5 @@
 name: EMS-GPT HP
-version: "0.4.1"
+version: "0.4.2"
 slug: ems_gpt_hp
 description: Uczenie offline/shadow pompy ciepła bez sterowania
 url: https://github.com/olo257/ems-gpt-hp
@@ -11,7 +11,7 @@ boot: manual
 init: false
 ingress: true
 ingress_port: 8099
-panel_icon: mdi:heat-pump
+panel_icon: mdi:home-thermometer
 panel_title: EMS-GPT HP
 homeassistant_api: true
 hassio_api: false

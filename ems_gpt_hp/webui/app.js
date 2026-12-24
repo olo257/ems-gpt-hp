@@ -34,7 +34,19 @@ function renderStatus(s){
   n.textContent=connected?"Baza połączona · "+label(s.collector)+" · brak sterowania":label(s.database)+" — aplikacja nie zapisuje danych. Sprawdź skonfigurowanie schematu i uprawnienia.";
   put("db",label(s.database));put("collector",label(s.collector));put("errorCode",s.last_error_code||"Brak");put("pollTime",date(s.last_poll_utc));
   const d=s.data||{},sample=d.latest_sample||{},q=d.latest_slot||{},day=d.today||{},cov=d.coverage_40d||{},run=d.latest_run||{},metrics=run.metrics||{},model=d.latest_model||{};
-  for(const k of ["room","outdoor","heat","electric"])put(k,fmt(sample[k],k==="heat"||k==="electric"?2:1));
+  for(const k of ["outdoor","heat","electric"])put(k,fmt(sample[k],k==="heat"||k==="electric"?2:1));
+  // Last-known HA state is display metadata, not a new measurement.
+  const room=sample.quality?.room_report;
+  const validRoom=room&&typeof room.value_c==="number"&&Number.isFinite(room.value_c)&&
+    typeof room.age_seconds==="number"&&Number.isFinite(room.age_seconds)&&room.age_seconds>=0&&
+    typeof room.reported_at_utc==="string"&&Number.isFinite(Date.parse(room.reported_at_utc));
+  const held=Boolean(validRoom&&(!room.fresh_for_learning||sample.room==null));
+  put("room",fmt(validRoom?room.value_c:sample.room,1));
+  const roomStatus=$("roomStatus");
+  roomStatus.classList.toggle("stale",held);
+  put("roomStatus",validRoom?(held?"Ostatni znany · ":"Odczyt · ")+date(room.reported_at_utc)+
+    (held?" · "+Math.floor(room.age_seconds/60)+" min temu · nie do uczenia":""):sample.room==null?"Brak odczytu":"Pomiar");
+
   put("water",fmt(sample.outlet,1)+" / "+fmt(sample.inlet,1)+" °C");put("freq",fmt(sample.freq,0,"Hz"));put("flow",fmt(sample.flow,1,"l/min"));put("mode",label(q.mode));put("lastSample",date(sample.captured_at_utc));
   put("dayElectric",fmt(day.known_co_electric_kwh,2,"kWh"));put("dayHeat",fmt(day.known_co_thermal_kwh,2,"kWh"));put("dayDhw",fmt(day.dhw_electric_kwh,2,"kWh"));put("dayCop",fmt(day.cop,2));
   put("dayCoverage",day.expected_slots!==undefined?day.complete_slots+" / "+day.expected_slots:"—");
@@ -61,7 +73,7 @@ async function refresh(){
     put("historyEmpty",history.some(r=>r.co_electric_kwh!==null||r.co_thermal_kwh!==null)?"":"Brak pełnych godzin z pomiarami.");
     put("forecastEmpty",forecast.some(r=>r.candidate_kwh!==null)?"":"Brak wiarygodnej prognozy — aplikacja gromadzi historię.");
     put("forecastIssued",f.batch?"Wydano: "+date(f.batch.issued_at_utc)+" · "+label(f.batch.status)+(f.batch.source==="PAST_MEASUREMENTS_WITH_HA_RECORDER"?" · historia Recorder":""):"—");draw();
-  }catch(e){if(mine!==generation)return;connected=false;renderStatus({version:"0.4.1",database:"READ_UNAVAILABLE"});clearData()}
+  }catch(e){if(mine!==generation)return;connected=false;renderStatus({version:"0.4.2",database:"READ_UNAVAILABLE"});clearData()}
 }
 for(const button of document.querySelectorAll("[data-tab]"))button.addEventListener("click",()=>{for(const other of document.querySelectorAll("[data-tab]")){const selected=other===button;other.classList.toggle("active",selected);other.setAttribute("aria-selected",String(selected));$(other.dataset.tab).classList.toggle("hidden",!selected)}draw()});
 for(const button of document.querySelectorAll("[data-hours]"))button.addEventListener("click",()=>{hours=Number(button.dataset.hours);for(const b of document.querySelectorAll("[data-hours]"))b.classList.toggle("active",b===button);refresh()});

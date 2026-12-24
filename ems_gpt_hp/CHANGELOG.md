@@ -1,3 +1,9 @@
+# 0.4.2
+
+- Salon: ostatni poprawny stan HA i rzeczywisty czas raportu są widoczne na panelu także przy powolnym raportowaniu ZHA. Próbki starsze od dotychczasowego progu nie trafiają do uczenia jako świeże dane.
+- Ikona paska bocznego HA: mdi:home-thermometer; własna ikona HP w nagłówku i favicon WebUI.
+- Zachowane mapowanie sensor.klimat_salon_temperatura, brak zmian SQL, Core i sterowania.
+
 # 0.4.1
 
 - Logo i ikona EMS-GPT HP w konwencji Core.

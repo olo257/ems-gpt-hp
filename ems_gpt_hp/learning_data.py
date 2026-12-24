@@ -105,6 +105,7 @@ def decode_snapshot(states,mapping,captured):
             selected[s["entity_id"]]=s
     row={"minute_start_utc":minute,"captured_at_utc":captured}
     issues={}
+    room_report=None
     for key in NUMERIC:
         s=selected.get(mapping[key],{})
         reason=None;v=None
@@ -129,6 +130,14 @@ def decode_snapshot(states,mapping,captured):
                         raise ValueError("timestamp without timezone")
                     age=(captured-ts.astimezone(UTC)).total_seconds()
                     max_age=300 if key in HP_CHANNELS else 3600
+                    # A valid HA state can remain unchanged for hours (ZHA).
+                    # Preserve its reported value/time for DISPLAY only. The
+                    # training field below still obeys the unchanged freshness gate.
+                    if key=="room" and age>=-30:
+                        room_report={"entity_id":mapping[key],"value_c":v,
+                                     "reported_at_utc":ts.astimezone(UTC).isoformat(),
+                                     "age_seconds":max(0,age),
+                                     "fresh_for_learning":age<=max_age}
                     if age < -30 or age > max_age:
                         reason="STALE_OR_FUTURE";v=None
                 except (ValueError,TypeError,AttributeError):
@@ -146,7 +155,7 @@ def decode_snapshot(states,mapping,captured):
     row["numeric_present"]=sum(row[k] is not None for k in NUMERIC)
     row["quality_json"]=json.dumps({"source":"HA_TEMPLATE_MINUTE_SNAPSHOT",
                            "flag_evidence":"CURRENT_STATE_AT_POLL_NOT_EVENT_HISTORY",
-                           "issues":issues},allow_nan=False)
+                           "issues":issues,"room_report":room_report},allow_nan=False)
     return row
 
 def aggregate_slot(rows,start,core_slot_id=None):
