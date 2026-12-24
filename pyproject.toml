@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ems-gpt-hp"
-version = "0.4.1"
+version = "0.4.2"
 description = "Read-only thermal modelling and shadow heat pump forecasting"
 requires-python = ">=3.11"
 dependencies = ["numpy>=1.26,<3"]
@@ -21,4 +21,4 @@ include = ["ems_gpt_hp*"]
 app = ["PyMySQL==1.1.2"]
 
 [tool.setuptools.package-data]
-ems_gpt_hp = ["sql/*.sql", "webui/*.html", "webui/*.css", "webui/*.js", "config.yaml", "DOCS.md"]
+ems_gpt_hp = ["sql/*.sql", "webui/*.html", "webui/*.css", "webui/*.js", "config.yaml", "DOCS.md", "icon.png"]

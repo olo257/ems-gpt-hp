@@ -1,9 +1,14 @@
-# EMS-GPT HP 0.4.1 — aplikacja badawcza i tryb uczenia
+# EMS-GPT HP 0.4.2 — aplikacja badawcza i tryb uczenia
 
 Niezależny moduł badawczy EMS-GPT: model cieplny budynku i pasywna prognoza
 pompy ciepła. Projekt **shadow-only**, bez funkcji wykonawczych. Od 0.4.0 może działać
 oddzielnie w Home Assistant i odczytywać stany czujników oraz zapisywać
 własne tabele w bazie EMS-GPT. Nie jest sterownikiem i nie optymalizuje harmonogramu.
+
+## Nowość 0.4.2
+
+- Salon: ostatnia znana temperatura i czas raportu, nawet przy długiej przerwie ZHA; bez zaliczania starych raportów do świeżych pomiarów.
+- Nowa ikona paska bocznego Home Assistant i logo w WebUI.
 
 ## Nowość 0.4.1
 

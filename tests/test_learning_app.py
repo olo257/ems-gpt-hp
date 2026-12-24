@@ -55,6 +55,35 @@ class TestSnapshot(unittest.TestCase):
         for k in ("heat","electric","freq","outlet","room","flow"):self.assertIsNone(r[k])
         self.assertEqual(r["defrosting_state"],"UNKNOWN")
         self.assertNotIn("private secret",json.dumps(r,default=str))
+    def test_room_event_driven_last_known_not_used_in_learning(self):
+        old=START-timedelta(hours=3,minutes=17)
+        data=states(START)
+        next(s for s in data if s["entity_id"]==MAPPING["room"])["last_reported"]=old.isoformat()
+        r=decode_snapshot(data,MAPPING,START)
+        meta=json.loads(r["quality_json"])["room_report"]
+        self.assertEqual(meta["value_c"],VALUES["room"])
+        self.assertEqual(meta["reported_at_utc"],old.isoformat())
+        self.assertEqual(meta["age_seconds"],11820)
+        self.assertFalse(meta["fresh_for_learning"])
+        self.assertIsNone(r["room"])
+        self.assertEqual(r["numeric_present"],13)
+        self.assertEqual(json.loads(r["quality_json"])["issues"]["room"],"STALE_OR_FUTURE")
+        self.assertIsNone(aggregate_slot([decode_snapshot(data,MAPPING,START+timedelta(minutes=i)) for i in range(15)],START)["room"])
+    def test_room_fresh_value_and_invalid_metadata(self):
+        good=decode_snapshot(states(START),MAPPING,START)
+        self.assertTrue(json.loads(good["quality_json"])["room_report"]["fresh_for_learning"])
+        self.assertEqual(good["room"],VALUES["room"])
+        for bad in ("unknown","unavailable","nan","1000"):
+            r=decode_snapshot(states(START,{"room":bad}),MAPPING,START)
+            self.assertIsNone(json.loads(r["quality_json"])["room_report"])
+            self.assertIsNone(r["room"])
+        for field,value in (("last_reported",(START+timedelta(minutes=1)).isoformat()),("last_reported","bad"),
+                            ("attributes",{"unit_of_measurement":"°F"})):
+            data=states(START)
+            next(s for s in data if s["entity_id"]==MAPPING["room"])[field]=value
+            r=decode_snapshot(data,MAPPING,START)
+            self.assertIsNone(json.loads(r["quality_json"])["room_report"])
+            self.assertIsNone(r["room"])
     def test_duplicates_and_mapping_rejected(self):
         with self.assertRaises(ValueError):decode_snapshot(states(START)*2,MAPPING,START)
         for bad in [{**MAPPING,"room":"switch.pump"},{**MAPPING,"room":MAPPING["outlet"]},
@@ -222,6 +251,9 @@ class TestWeb(unittest.TestCase):
         self.assertEqual(code,200);self.assertIn(b"EMS-GPT HP",b)
         self.assertIn("default-src 'self'",h["Content-Security-Policy"])
         self.assertEqual(self.request("/app.js")[0],200)
+        code,img,headers=self.request("/icon.png")
+        self.assertEqual(code,200);self.assertEqual(headers["Content-Type"],"image/png")
+        self.assertTrue(img.startswith(bytes.fromhex("89504e470d0a1a0a")))
         c,b,_=self.request("/api/status")
         self.assertEqual(c,200);self.assertFalse(json.loads(b)["actuation"])
     def test_forbidden_methods_and_peer(self):

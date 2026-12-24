@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark light">
   <title>EMS-GPT HP • Uczenie</title>
+  <link rel="icon" type="image/png" href="./icon.png">
   <link rel="stylesheet" href="./style.css">
   <script src="./app.js" defer></script>
 </head>
@@ -12,7 +13,7 @@
   <main class="shell">
     <header class="top">
       <div>
-        <div class="brand"><span class="mark" aria-hidden="true">HP</span><h1>EMS-GPT HP</h1></div>
+        <div class="brand"><img class="mark" src="./icon.png" alt=""><h1>EMS-GPT HP</h1></div>
         <p>Panasonic Aquarea K · KIT-WC07K3E5</p>
       </div>
       <div class="top-right"><span class="pill learning">Tryb uczenia · bez sterowania</span><span id="version" class="muted">—</span></div>
@@ -27,7 +28,7 @@
 
     <section id="monitor" class="page">
       <div class="metrics">
-        <article class="card kpi"><span>Temperatura salonu</span><strong id="room">—</strong><small>°C</small></article>
+        <article class="card kpi"><span>Temperatura salonu</span><strong id="room">—</strong><small>°C</small><span class="reading-note" id="roomStatus">Brak odczytu</span></article>
         <article class="card kpi"><span>Temperatura zewnętrzna</span><strong id="outdoor">—</strong><small>°C</small></article>
         <article class="card kpi"><span>Moc cieplna CO</span><strong id="heat">—</strong><small>kW</small></article>
         <article class="card kpi"><span>Moc elektryczna CO</span><strong id="electric">—</strong><small>kW</small></article>

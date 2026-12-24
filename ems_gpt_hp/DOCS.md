@@ -1,4 +1,4 @@
-# EMS-GPT HP 0.4.1 — Home Assistant, tryb uczenia
+# EMS-GPT HP 0.4.2 — Home Assistant, tryb uczenia
 
 **Wyłącznie odczyt i badania.** Panasonic Aquarea K, WH-SDC0309K3E5 +
 WH-UDZ07KE5 (KIT-WC07K3E5). Raspberry Pi 5 (aarch64) oraz amd64.
@@ -23,7 +23,7 @@ WH-UDZ07KE5 (KIT-WC07K3E5). Raspberry Pi 5 (aarch64) oraz amd64.
 4. W Home Assistant otwórz Ustawienia → Aplikacje (dodatki) → Sklep,
    wybierz menu ⋮ → Repozytoria i dodaj
    `https://github.com/olo257/ems-gpt-hp`.
-   Po odświeżeniu sklepu wybierz **EMS-GPT HP**, wersja 0.4.1, i zainstaluj.
+   Po odświeżeniu sklepu wybierz **EMS-GPT HP**, wersja 0.4.2, i zainstaluj.
    Instalacja bez poświadczeń Git wymaga publicznie dostępnego repozytorium.
    Alternatywa lokalna: rozpakuj paczkę tak, aby w HA OS istniał katalog
    `/addons/ems_gpt_hp/` z config.yaml, Dockerfile, plikami .py, sql i webui.
@@ -73,6 +73,8 @@ Zliczanie minut defrostu dotyczy wyłącznie flagi przy odczycie, nie czasu
 rzeczywistych zdarzeń między odczytami.
 
 ## WebUI oraz tryb uczenia
+
+Temperatura salonu z domyślnie skonfigurowanego `sensor.klimat_salon_temperatura`: panel pokazuje ostatnią poprawną wartość HA z faktycznym czasem raportu. Po przekroczeniu 60 minut pokazuje ją jednoznacznie jako ostatnią znaną, nie do uczenia. Braki, błędna jednostka, niepoprawne wartości i przyszły timestamp nadal są odrzucane. Nie zmieniono progu świeżości pozostałych kanałów ani schematu SQL.
 
 - Monitor: temperatury, moc cieplna/elektryczna, częstotliwość sprężarki,
   przepływ, tryb, energia CO i CWU, pokrycie doby; wykresy godzinowe.
