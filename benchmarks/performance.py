@@ -10,6 +10,10 @@ import statistics
 from ems_gpt_hp.demo import run_demo
 from ems_gpt_hp.hourly import issue, backtest
 from test_hourly import synthetic_hourly
+from test_hybrid import synthetic_quarters
+from ems_gpt_hp.hybrid import calibrate, Hybrid, scenario
+from ems_gpt_hp.house_pilot import pilot
+from ems_gpt_hp.data import SLOT
 
 def measure(fn, repetitions):
     durations=[]
@@ -32,9 +36,19 @@ def main():
     thermal,t=measure(run_demo,3)
     hourly,i=measure(lambda:issue(rows,rows[-1].start),5)
     validation,v=measure(lambda:backtest(rows),3)
+    quarters=synthetic_quarters()
+    hybrid,h=measure(lambda:calibrate(quarters),5)
+    fitted=Hybrid.from_dict(h["model_parameters"])
+    t0=quarters[-1].start+SLOT
+    external=[{"start":t0+i*SLOT,"mode":"HEAT","ambient_c":2,"supply_c":31.5,"heat_kw":3.5} for i in range(192)]
+    conditional,c=measure(lambda:scenario(fitted,external),5)
+    building,b=measure(lambda:pilot(quarters),5)
     report={"architecture":arch,"platform":platform.platform(),"python":sys.version.split()[0],
             "data_origin":"SYNTHETIC_ONLY","thermal_fit_plus_48h":thermal,
             "hourly_48h":hourly,"hourly_rolling_backtest":validation,
+            "hybrid_fit_672_quarters":hybrid,"hybrid_scenario_192_quarters":conditional,
+            "house_pilot_672_quarters":building,"hybrid_test_quarters":len(quarters),
+            "hybrid_scenario_slots":len(c["steps"]),"hybrid_status":h["status"],
             "hourly_rows":len(rows),"thermal_slots":len(t["forecast"]["steps"]),
             "hourly_slots":len(i["steps"]),"backtest_folds":len(v["folds"]),
             "max_rss_mib":resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1024}
