@@ -122,6 +122,17 @@ class Scheduler(unittest.TestCase):
         self.worker.tick();self.assertEqual(self.r.window.call_count,1)
         self.clock[0]+=Q;self.store.recovery_targets.return_value={}
         self.worker.tick();self.assertEqual(self.r.window.call_count,1)
+    def test_default_24_hour_window_and_configurable_bounds(self):
+        self.worker.tick()
+        start,end=self.store.recovery_targets.call_args.args
+        self.assertEqual(start,NOW-timedelta(hours=24))
+        self.assertEqual(end,NOW-H)
+        self.assertEqual(self.s.get()["recovery_lookback_hours"],24)
+        for hours in (12,48,168):
+            self.make(options(recorder_recovery_hours=hours)).tick()
+            self.assertEqual(self.store.recovery_targets.call_args.args[0],NOW-timedelta(hours=hours))
+        for bad in (11,169,True,"24"):
+            with self.assertRaises(ValueError):options(recorder_recovery_hours=bad)
     def test_waits_until_db_and_watermark(self):
         self.s.update(database="WAITING_SCHEMA")
         self.worker.tick();self.store.recovery_targets.assert_not_called()

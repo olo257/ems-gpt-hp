@@ -38,12 +38,13 @@ class Options:
     forecast_interval_hours:int
     entities:dict
     recorder_recovery_enabled:bool=True
+    recorder_recovery_hours:int=24
     @classmethod
     def load(cls,raw):
         if raw.get("mode")!="learning":
             raise ValueError("only learning mode exists")
         def bounded_int(key,a,b):
-            v=raw[key]
+            v=raw.get(key,24) if key=="recorder_recovery_hours" else raw[key]
             if isinstance(v,bool) or not isinstance(v,int) or not a<=v<=b:
                 raise ValueError("invalid bounded integer option")
             return v
@@ -55,7 +56,7 @@ class Options:
                      raw["db_name"],raw["db_user"],raw["db_password"],cal),
                    ZoneInfo(raw["timezone"]),bounded_int("history_days",14,90),
                    bounded_int("learning_interval_hours",6,168),bounded_int("forecast_interval_hours",1,24),
-                   validate_entities(raw["entities"]),recovery)
+                   validate_entities(raw["entities"]),recovery,bounded_int("recorder_recovery_hours",12,168))
 
 class Status:
     def __init__(self,spool=None):
@@ -67,7 +68,7 @@ class Status:
                    "finalized_minute_utc":None,"last_written_utc":None,"missed_minutes":0,
                    "research":"WAITING","research_error_code":None,
                    "writer":"WAITING","writer_error_code":None,
-                   "recovery":"WAITING","recovery_checked_utc":None,"recovery_error_code":None,
+                   "recovery":"WAITING","recovery_lookback_hours":None,"recovery_checked_utc":None,"recovery_error_code":None,
                    "recovery_imported":{"quarters":0,"hours":0},"recovery_windows_pending":None,"recovery_unrecoverable":None,
                    "continuity_status":"WAITING","continuity":None,"continuity_checked_utc":None,"monitor_started_utc":None}
     def update(self,**kwargs):
@@ -388,7 +389,7 @@ def main():
     except Exception:
         LOG.error("HP outbox initialization failed; persisted data left untouched")
         return 2
-    status=Status(spool);status.update(timezone=opts.timezone.key);stop=threading.Event()
+    status=Status(spool);status.update(timezone=opts.timezone.key,recovery_lookback_hours=opts.recorder_recovery_hours);stop=threading.Event()
     store=Store(opts.database)
     collector=Collector(opts,spool,status,stop,token=os.environ.get("SUPERVISOR_TOKEN",""))
     writer=SQLWriter(opts,Store(opts.database),spool,status,stop)

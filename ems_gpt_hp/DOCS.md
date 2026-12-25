@@ -140,9 +140,10 @@ na podstawie zachowanych próbek, a przy braku obserwacji zachowuje NULL i jawny
 
 ## Automatyczny odzysk Recorder (0.4.5)
 
-Opcja `recorder_recovery_enabled: true` (domyślnie). Po nawiązaniu połączenia i
-rozliczeniu kolejki dla danego okresu, co 15 minut osobny wątek skanuje ostatnie
-7 dni w UTC; odczekuje 15 minut po zamknięciu godziny. Maksymalnie 6 godzin na cykl,
+Opcje `recorder_recovery_enabled: true` oraz `recorder_recovery_hours: 24`
+(domyślnie; zakres 12–168 h, bez zmiany 40-dniowej historii uczenia). Po nawiązaniu
+połączenia i rozliczeniu kolejki dla danego okresu, co 15 minut osobny wątek skanuje
+zamknięte godziny w wybranym oknie UTC; odczekuje 15 minut po zamknięciu godziny. Maksymalnie 6 godzin na cykl,
 rotacyjnie od najstarszej luki. Nie blokuje kolektora, writer ani prognozy.
 Odczytuje tylko skonfigurowane encje, natywne statystyki `mean` 5 min i godzinne
 oraz historię sześciu flag. Brakująca/nieprawidłowa statystyka nie staje się zerem.

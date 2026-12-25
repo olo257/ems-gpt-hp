@@ -51,7 +51,7 @@ function renderStatus(s){
   put("continuityWritten",typeof c.written_minutes==="number"?c.written_minutes+" / "+c.expected_minutes:"—");
   put("continuityMissing",fmt(c.missing_minutes,0));put("continuityInvalid",fmt(c.invalid_co_minutes,0));
   put("continuityLatest",date(c.latest_minute_utc));put("continuityChecked",date(s.continuity_checked_utc));
-  put("recoveryState",s.recovery==="IDLE"?"Brak nowych luk":label(s.recovery));put("recoveryChecked",date(s.recovery_checked_utc));
+  put("recoveryState",s.recovery==="IDLE"?"Brak nowych luk":label(s.recovery));put("recoveryChecked",date(s.recovery_checked_utc));put("recoveryLookback",fmt(s.recovery_lookback_hours,0));
   put("recoveryQuarters",fmt(s.recovery_imported?.quarters,0));put("recoveryHours",fmt(s.recovery_imported?.hours,0));
   put("recoveryPending",fmt(s.recovery_windows_pending,0));put("recoveryMissing",fmt(s.recovery_unrecoverable,0));
   put("recoveryError",s.recovery_error_code||"Brak");

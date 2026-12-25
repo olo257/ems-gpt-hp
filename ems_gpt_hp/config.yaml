@@ -25,6 +25,7 @@ options:
   timezone: Europe/Warsaw
   core_calendar_enabled: true
   recorder_recovery_enabled: true
+  recorder_recovery_hours: 24
   history_days: 40
   learning_interval_hours: 24
   forecast_interval_hours: 6
@@ -59,6 +60,7 @@ schema:
   timezone: str
   core_calendar_enabled: bool
   recorder_recovery_enabled: bool
+  recorder_recovery_hours: int(12,168)
   history_days: int(14,90)
   learning_interval_hours: int(6,168)
   forecast_interval_hours: int(1,24)

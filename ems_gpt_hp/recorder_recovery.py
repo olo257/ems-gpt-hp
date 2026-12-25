@@ -12,7 +12,6 @@ from .data import scalar
 
 BASE="http://supervisor/core/api"
 STATS=BASE+"/services/recorder/get_statistics?return_response"
-DAYS=7
 INTERVAL=timedelta(minutes=15)
 GRACE=timedelta(minutes=15)
 MAX_HOURS=6
@@ -148,6 +147,7 @@ class RecoveryWorker:
         self.totals={"quarters":0,"hours":0}
 
     def tick(self):
+        self.status.update(recovery_lookback_hours=self.opts.recorder_recovery_hours)
         if not self.opts.recorder_recovery_enabled:
             self.status.update(recovery="DISABLED");return
         at=self.clock();s=self.status.get()
@@ -155,7 +155,9 @@ class RecoveryWorker:
         if self.last is not None and at-self.last<INTERVAL:return
         self.last=at
         end=hour_at(min(at-GRACE,aware(s["finalized_minute_utc"])+MINUTE))
-        start=hour_at(at-timedelta(days=DAYS))+HOUR
+        earliest=at-timedelta(hours=self.opts.recorder_recovery_hours)
+        start=hour_at(earliest)
+        if start<earliest:start+=HOUR
         if start>=end:return
         self.status.update(recovery="SCANNING",recovery_checked_utc=at.isoformat(),recovery_error_code=None)
         stage="SQL_HISTORY_READ_FAILED"

@@ -3,7 +3,7 @@
 - MariaDB pozostaje jedyną bazą danych. Trwała kolejka plikowa `/data/hp-outbox-v1` oddziela odczyt od zapisu i przeżywa restart dodatku.
 - Zapis FIFO, ponowienie po blokadzie/awarii, niezmienne klucze UTC, potwierdzenie lokalne dopiero po transakcji SQL. Watermark chroni zamknięte kwadranse.
 - Status kolejki, opóźnienie zapisu oraz błędy synchronizacji w WebUI. Braki HA pozostają brakami; nie generujemy próbek z Recorder.
-- Automatyczny odzysk Recorder: niezależny wątek, okno 7 dni, natywne statystyki 5 min/godzina, deduplikacja UTC i jawne źródło.
+- Automatyczny odzysk Recorder: niezależny wątek, okno 24 h (konfigurowalne 12–168 h), natywne statystyki 5 min/godzina, deduplikacja UTC i jawne źródło.
 - Wymagany jedynie dodatkowy INSERT do dwóch istniejących tabel historycznych, bez UPDATE i DELETE.
 - Bez migracji SQL v2, nowych zależności, SQLite, zmian Core lub sterowania.
 
