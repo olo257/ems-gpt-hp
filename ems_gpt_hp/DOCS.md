@@ -1,4 +1,4 @@
-# EMS-GPT HP 0.4.5 — Home Assistant, tryb uczenia
+# EMS-GPT HP 0.4.6 — Home Assistant, tryb uczenia
 
 **Wyłącznie odczyt i badania.** Panasonic Aquarea K, WH-SDC0309K3E5 +
 WH-UDZ07KE5 (KIT-WC07K3E5). Raspberry Pi 5 (aarch64) oraz amd64.
@@ -23,7 +23,7 @@ WH-UDZ07KE5 (KIT-WC07K3E5). Raspberry Pi 5 (aarch64) oraz amd64.
 4. W Home Assistant otwórz Ustawienia → Aplikacje (dodatki) → Sklep,
    wybierz menu ⋮ → Repozytoria i dodaj
    `https://github.com/olo257/ems-gpt-hp`.
-   Po odświeżeniu sklepu wybierz **EMS-GPT HP**, wersja 0.4.5, i zainstaluj.
+   Po odświeżeniu sklepu wybierz **EMS-GPT HP**, wersja 0.4.6, i zainstaluj.
    Instalacja bez poświadczeń Git wymaga publicznie dostępnego repozytorium.
    Alternatywa lokalna: rozpakuj paczkę tak, aby w HA OS istniał katalog
    `/addons/ems_gpt_hp/` z config.yaml, Dockerfile, plikami .py, sql i webui.
@@ -74,7 +74,7 @@ rzeczywistych zdarzeń między odczytami.
 
 ## WebUI oraz tryb uczenia
 
-Temperatura salonu z domyślnie skonfigurowanego `sensor.klimat_salon_temperatura`: panel pokazuje ostatnią poprawną wartość HA z faktycznym czasem raportu. Po przekroczeniu 60 minut pokazuje ją jednoznacznie jako ostatnią znaną, nie do uczenia. Braki, błędna jednostka, niepoprawne wartości i przyszły timestamp nadal są odrzucane. Nie zmieniono progu świeżości pozostałych kanałów ani schematu SQL.
+Temperatura salonu z domyślnie skonfigurowanego `sensor.klimat_salon_temperatura`: panel pokazuje ostatnią poprawną wartość HA z faktycznym czasem raportu. Przy zdarzeniowym raportowaniu ZHA poprawny stan HA pozostaje dopuszczony do uczenia do 6 godzin od ostatniego raportu (włącznie); panel pokazuje czas faktycznego raportu i stan utrzymany bez nowego raportu Zigbee. W jakości próbki zachowujemy wiek, limit i dowód pochodzenia stanu. Dopiero po przekroczeniu 6 godzin ostatnia znana wartość jest widoczna wyłącznie na panelu, z wykluczeniem z uczenia. Każdy odczyt musi pochodzić z bieżącego zapytania do HA; brak encji lub stan niedostępny nie jest uzupełniany cache'em. Nie przeliczamy ani nie nadpisujemy wcześniejszych próbek. Braki, błędna jednostka, niepoprawne wartości i przyszły timestamp nadal są odrzucane. Nie zmieniono progu świeżości pozostałych kanałów ani schematu SQL.
 
 - Monitor: temperatury, moc cieplna/elektryczna, częstotliwość sprężarki,
   przepływ, tryb, energia CO i CWU, pokrycie doby; wykresy godzinowe.

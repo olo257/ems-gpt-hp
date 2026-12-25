@@ -59,20 +59,60 @@ class TestSnapshot(unittest.TestCase):
         for k in ("heat","electric","freq","outlet","room","flow"):self.assertIsNone(r[k])
         self.assertEqual(r["defrosting_state"],"UNKNOWN")
         self.assertNotIn("private secret",json.dumps(r,default=str))
-    def test_room_event_driven_last_known_not_used_in_learning(self):
-        old=START-timedelta(hours=3,minutes=17)
+    def _room_at_age(self,age,at=START,values=None):
+        data=states(at,values)
+        next(s for s in data if s["entity_id"]==MAPPING["room"])["last_reported"]=(at-timedelta(seconds=age)).isoformat()
+        return decode_snapshot(data,MAPPING,at)
+    def test_room_event_driven_valid_through_six_hours(self):
+        for age in (0,3601,11820,5*3600,21600):
+            with self.subTest(age=age):
+                row=self._room_at_age(age)
+                quality=json.loads(row["quality_json"])
+                meta=quality["room_report"]
+                self.assertEqual(row["room"],VALUES["room"])
+                self.assertEqual(row["numeric_present"],14)
+                self.assertNotIn("room",quality["issues"])
+                self.assertEqual(meta["age_seconds"],age)
+                self.assertEqual(meta["reported_at_utc"],(START-timedelta(seconds=age)).isoformat())
+                self.assertTrue(meta["fresh_for_learning"])
+                self.assertEqual(meta["max_age_seconds"],21600)
+                self.assertEqual(meta["state_evidence"],"HELD_HA_STATE" if age>=60 else "RECENT_HA_REPORT")
+    def test_room_report_over_six_hours_display_only(self):
+        for age in (21601,7*3600,24*3600):
+            row=self._room_at_age(age)
+            quality=json.loads(row["quality_json"]);meta=quality["room_report"]
+            self.assertIsNone(row["room"])
+            self.assertEqual(row["numeric_present"],13)
+            self.assertEqual(quality["issues"]["room"],"STALE_OR_FUTURE")
+            self.assertFalse(meta["fresh_for_learning"])
+            self.assertEqual(meta["value_c"],VALUES["room"])
+            self.assertEqual(meta["age_seconds"],age)
+    def test_room_stable_full_quarter_and_expiration_midquarter(self):
+        # The HP channels remain fresh; room keeps the same original report.
+        for start_age,expected in ((5*3600,21),(21600-14*60,21),(21600-13*60,None)):
+            rows=[self._room_at_age(start_age+60*i,at=START+i*timedelta(minutes=1)) for i in range(15)]
+            quarter=aggregate_slot(rows,START)
+            self.assertEqual(quarter["room"],expected)
+            self.assertEqual(quarter["quality_status"],"COMPLETE_SNAPSHOT" if expected is not None else "PARTIAL")
+            self.assertEqual(quarter["sample_count"],15)
+            self.assertAlmostEqual(quarter["co_electric_kwh"],.3)
+    def test_other_channels_freshness_unchanged(self):
         data=states(START)
-        next(s for s in data if s["entity_id"]==MAPPING["room"])["last_reported"]=old.isoformat()
-        r=decode_snapshot(data,MAPPING,START)
-        meta=json.loads(r["quality_json"])["room_report"]
-        self.assertEqual(meta["value_c"],VALUES["room"])
-        self.assertEqual(meta["reported_at_utc"],old.isoformat())
-        self.assertEqual(meta["age_seconds"],11820)
-        self.assertFalse(meta["fresh_for_learning"])
-        self.assertIsNone(r["room"])
-        self.assertEqual(r["numeric_present"],13)
-        self.assertEqual(json.loads(r["quality_json"])["issues"]["room"],"STALE_OR_FUTURE")
-        self.assertIsNone(aggregate_slot([decode_snapshot(data,MAPPING,START+timedelta(minutes=i)) for i in range(15)],START)["room"])
+        for k,age in (("freq",301),("garden",3601),("rh",3601)):
+            next(s for s in data if s["entity_id"]==MAPPING[k])["last_reported"]=(START-timedelta(seconds=age)).isoformat()
+        row=decode_snapshot(data,MAPPING,START)
+        for k in ("freq","garden","rh"):
+            self.assertIsNone(row[k])
+            self.assertEqual(json.loads(row["quality_json"])["issues"][k],"STALE_OR_FUTURE")
+        self.assertEqual(row["room"],21)
+    def test_room_new_report_resets_age_and_unavailable_never_held(self):
+        self.assertIsNone(self._room_at_age(21601)["room"])
+        self.assertEqual(self._room_at_age(0,values={"room":21.5})["room"],21.5)
+        row=self._room_at_age(120,values={"room":"unavailable"})
+        self.assertIsNone(row["room"])
+        self.assertIsNone(json.loads(row["quality_json"])["room_report"])
+        missing=[s for s in states(START) if s["entity_id"]!=MAPPING["room"]]
+        self.assertIsNone(decode_snapshot(missing,MAPPING,START)["room"])
     def test_room_fresh_value_and_invalid_metadata(self):
         good=decode_snapshot(states(START),MAPPING,START)
         self.assertTrue(json.loads(good["quality_json"])["room_report"]["fresh_for_learning"])
