@@ -1,3 +1,7 @@
+# 0.4.6
+
+- Temperatura salonu: poprawny stan raportowany zdarzeniowo przez ZHA jest ważny do 6 h, włącznie; bez fałszywego alarmu, z zachowaniem faktycznego czasu raportu. Po przekroczeniu 6 h wartość nie wchodzi do uczenia. Pozostałe kanały, SQL, Core i sterowanie bez zmian.
+
 # 0.4.5
 
 - MariaDB pozostaje jedyną bazą danych. Trwała kolejka plikowa `/data/hp-outbox-v1` oddziela odczyt od zapisu i przeżywa restart dodatku.
