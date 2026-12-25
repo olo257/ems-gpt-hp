@@ -87,6 +87,17 @@ class MariaDBIntegration(unittest.TestCase):
                           "UPDATE ems_gpt_hp_history_hourly SET co_electric_kwh=0"):
             with self.assertRaises(self.pymysql.MySQLError):
                 with s.connection() as conn,conn.cursor() as cur:cur.execute(statement)
+        # Actual application account has INSERT only for existing history.
+        from ems_gpt_hp.recorder_recovery import recover_rows
+        qnew,hnew=recover_rows(*fixture(12),START,{"quarters":{START+timedelta(minutes=15)},"hour":True},START+timedelta(hours=2))
+        self.assertEqual(s.insert_recovered_history(qnew,hnew),{"quarters":1,"hours":0})
+        self.assertEqual(s.insert_recovered_history(qnew,hnew),{"quarters":0,"hours":0})
+        self.assertEqual(s.quarters(START+timedelta(minutes=30),1)[1]["source"],QUARTER_SOURCE)
+        self.assertEqual(s.continuity(START+timedelta(minutes=31))["missing_minutes"],45)
+        # Native hourly append in a different isolated test window.
+        later=START+timedelta(hours=1)
+        self.assertEqual(s.insert_recovered_history([], [dict(hnew[0],hour_start_utc=later)]),{"quarters":0,"hours":1})
+        self.assertEqual(s.insert_recovered_history([], [dict(hnew[0],hour_start_utc=later)]),{"quarters":0,"hours":0})
         from ems_gpt_hp.hybrid import MIN_COVERAGE,MIN_TRAIN,MIN_TEST
         model=dict(model="KIT-WC07K3E5",minimums=[-5,25,1],maximums=[5,40,6],
              center=[0,32,3],scale=[2,2,1],coefficients=[0,0,0],intercept=0,
@@ -114,3 +125,56 @@ class MariaDBIntegration(unittest.TestCase):
         with self.admin.cursor() as cur:
             cur.execute("SELECT sentinel FROM ems_gpt_hp_schedule WHERE id=1")
             self.assertEqual(cur.fetchone()[0],123)
+
+    def test_outbox_recovers_from_real_table_lock(self):
+        """Use ONLY the isolated CI DB. A blocked INSERT must not stall HA capture."""
+        import tempfile
+        import threading
+        from dataclasses import replace
+        from ems_gpt_hp.learning_app import Collector, SQLWriter, Status
+        from ems_gpt_hp.learning_spool import FileSpool
+        from test_learning_app import options, states
+
+        start=START+timedelta(minutes=30)
+        opts=replace(options(),database=self.store.config)
+        with tempfile.TemporaryDirectory() as tmp:
+            spool=FileSpool(tmp);status=Status(spool);stop=threading.Event()
+            clock=[start]
+            c=Collector(opts,spool,status,stop,token="test",state_reader=lambda *_:states(clock[0]),clock=lambda:clock[0])
+            writer=SQLWriter(opts,self.store,spool,status,stop,clock=lambda:clock[0])
+            writer.tick() # validate schema before the simulated backup lock
+            c.tick()
+            entered=threading.Event()
+            real_add=self.store.add_sample
+            def locked_add(row):
+                entered.set();return real_add(row)
+            # Session-scoped write lock: this CI MariaDB is isolated and disposable.
+            with self.admin.cursor() as cur:
+                cur.execute("LOCK TABLES ems_gpt_hp_samples WRITE")
+                self.store.add_sample=locked_add
+                thread=threading.Thread(target=writer.tick)
+                thread.start()
+                try:
+                    self.assertTrue(entered.wait(2))
+                    for i in range(1,15):
+                        clock[0]=start+timedelta(minutes=i);c.tick()
+                    self.assertEqual(spool.view()["pending_samples"],15)
+                    self.assertIsNone(status.get()["finalized_minute_utc"])
+                    self.assertEqual(status.get()["missed_minutes"],0)
+                finally:
+                    cur.execute("UNLOCK TABLES");thread.join(25)
+                    self.store.add_sample=real_add
+            self.assertFalse(thread.is_alive())
+            # A transient SQL timeout is also legal; resume from persisted queue.
+            writer.tick()
+            self.assertEqual(spool.view()["pending_samples"],0)
+            self.assertEqual(status.get()["finalized_minute_utc"],clock[0].isoformat())
+            # Materialize only after the actual commit boundary; no fabricated rows.
+            self.store.materialize(start+timedelta(minutes=15),TZ,
+                finalized_through=start+timedelta(minutes=15))
+            with self.store.connection() as conn,conn.cursor() as cur:
+                cur.execute("SELECT COUNT(*) AS n FROM ems_gpt_hp_samples WHERE minute_start_utc >=%s AND minute_start_utc <%s",
+                            (start.replace(tzinfo=None),(start+timedelta(minutes=15)).replace(tzinfo=None)))
+                self.assertEqual(cur.fetchone()['n'],15)
+                cur.execute("SELECT sample_count,co_electric_kwh FROM ems_gpt_hp_slot_15 WHERE slot_start_utc=%s",(start.replace(tzinfo=None),))
+                row=cur.fetchone();self.assertEqual(row['sample_count'],15);self.assertAlmostEqual(row['co_electric_kwh'],.3)

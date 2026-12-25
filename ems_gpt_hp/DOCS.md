@@ -1,4 +1,4 @@
-# EMS-GPT HP 0.4.4 — Home Assistant, tryb uczenia
+# EMS-GPT HP 0.4.5 — Home Assistant, tryb uczenia
 
 **Wyłącznie odczyt i badania.** Panasonic Aquarea K, WH-SDC0309K3E5 +
 WH-UDZ07KE5 (KIT-WC07K3E5). Raspberry Pi 5 (aarch64) oraz amd64.
@@ -23,7 +23,7 @@ WH-UDZ07KE5 (KIT-WC07K3E5). Raspberry Pi 5 (aarch64) oraz amd64.
 4. W Home Assistant otwórz Ustawienia → Aplikacje (dodatki) → Sklep,
    wybierz menu ⋮ → Repozytoria i dodaj
    `https://github.com/olo257/ems-gpt-hp`.
-   Po odświeżeniu sklepu wybierz **EMS-GPT HP**, wersja 0.4.4, i zainstaluj.
+   Po odświeżeniu sklepu wybierz **EMS-GPT HP**, wersja 0.4.5, i zainstaluj.
    Instalacja bez poświadczeń Git wymaga publicznie dostępnego repozytorium.
    Alternatywa lokalna: rozpakuj paczkę tak, aby w HA OS istniał katalog
    `/addons/ems_gpt_hp/` z config.yaml, Dockerfile, plikami .py, sql i webui.
@@ -53,8 +53,8 @@ Wspólna baza MariaDB `ems_gpt`, niezależne tabele HP:
 | ems_gpt_hp_models | wersje zaakceptowanego badawczo modelu hybrydowego |
 | ems_gpt_hp_forecast_batches | metadane kolejnych wydań prognoz |
 | ems_gpt_hp_forecast_slots | prognoza CO co 15 min do 48 h (192 sloty, badawcza) |
-| ems_gpt_hp_history_15 | opcjonalny import DBA: statystyki HA 5 min + historia flag |
-| ems_gpt_hp_history_hourly | opcjonalny import DBA: natywna średnia godzinna HA |
+| ems_gpt_hp_history_15 | odzysk Recorder / import DBA: statystyki HA 5 min + historia flag |
+| ems_gpt_hp_history_hourly | odzysk Recorder / import DBA: natywna średnia godzinna HA |
 
 Core 0.41.5: opcjonalny SELECT na `ems_gpt_core_slot_calendar`
 po `slot_start_utc`; wynik jako `core_slot_id` przy materializacji kwadransu.
@@ -88,7 +88,7 @@ Temperatura salonu z domyślnie skonfigurowanego `sensor.klimat_salon_temperatur
 
 Co minutę jeden odczyt ze stałego szablonu HA, z aktualnym last_reported,
 wyłącznie 14 kanałów liczbowych i 6 flag. Odczyt stanu nie jest historią Recorder.
-Opcjonalny import historyczny DBA opisano poniżej. 40 dni ruchomego okna uczenia (14–90),
+Automatyczny odzysk Recorder i opcjonalny import DBA opisano poniżej. 40 dni ruchomego okna uczenia (14–90),
 uczenie co 24 h i prognoza co 6 h. Pierwsza próba kalibracji COP po min.
 7 dniach upływu czasu; dodatkowe bramki rozdziału czasowego 80/20,
 rzeczywistych stabilnych pomiarów, pokrycia i błędu. Zaakceptowany
@@ -104,39 +104,71 @@ próbek/minutowych rocznie i 35 040 kwadransów; rozmiar (także quality_json)
 zależy od realnych danych. Monitoruj miejsce na dysku i kopie MariaDB.
 Retencja wymaga odrębnej decyzji; 40 dni oznacza okno obliczeń, nie kasowanie.
 
-## Ciągłość pracy 0.4.4
+## Ciągłość pracy 0.4.5
 
-Trzy osobne wątki korzystają z oddzielnych połączeń SQL: odczyt minutowy,
-agregacja/uczenie/prognoza i kontrola ciągłości. Kolektor publikuje w pamięci
-watermark dopiero po zakończeniu próby zapisu minuty. Agregacja zamyka tylko
-kwadranse, dla których wszystkie minuty zostały zakończone albo pominięte.
-Nie odtwarza brakujących próbek, nie zmienia wcześniejszych pomiarów ani
-kryterium 15/15. Po długim uczeniu prognoza jest oceniana dla aktualnego
-kwadransa po nadrobieniu agregacji.
+MariaDB pozostaje jedyną bazą danych. Kolektor odczytuje HA co minutę, niezależnie od SQL,
+i zapisuje ograniczony, zweryfikowany pomiar jako osobny plik w `/data/hp-outbox-v1`.
+Pliki publikowane są atomowo (fsync + rename); zawierają tylko wiersz HP, nie surowe stany HA,
+poświadczenia ani token. Kolejka nie jest drugą bazą danych i nie wymaga SQLite.
+Cztery wątki: odczyt, niezależny zapis SQL FIFO, prace badawcze i kontrola ciągłości SQL.
+Writer ponawia błędy co 15 s, w zdrowym stanie sprawdza kolejkę co 2 s i przetwarza do 120 minut na cykl.
+Po zatwierdzeniu transakcji niezmienny klucz UTC pozwala bezpiecznie powtórzyć zapis po utracie odpowiedzi.
+Writer dopiero wtedy utrwala lokalne potwierdzenie i usuwa plik; restart wznawia kolejkę w tej samej kolejności.
+Brak odczytu HA lub opóźniona próba daje znacznik braku (bez fałszywych danych).
+Watermark przesuwa się dopiero po rozliczeniu starszych wpisów; zamykanie kwadransów czeka na writer.
+Nie powielamy pomiaru, nie zmieniamy progu świeżości, zasad 15/15 ani źródeł historii.
 
-W zakładce Jakość danych widać licznik pominiętych prób od uruchomienia,
-czas ostatniej kontroli SQL, liczbę zapisanych i brakujących minut oraz
-zapisanych minut bez ważnej mocy elektrycznej CO. Niezależny od WebUI
-monitor co minutę czyta rzeczywiście zatwierdzone wiersze z żywego kolektora.
-Okno 60 min ma jednominutową karencję: pomija minutę bieżącą i bezpośrednio
-poprzednią. Braki z okresu przed restartem są widoczne przez godzinę.
-Importowana historia nie liczy się do tego wskaźnika. Alarm OUTAGE oznacza
-brak zapisanej próbki przez co najmniej 3 min (rozruch ma karencję);
-GAPS oznacza brakujące wiersze lub brak ważnej mocy CO; READ_ERROR oznacza
-brak możliwości weryfikacji, a MONITOR_STALE przeterminowany odczyt.
-Alarmy są w logach dodatku i WebUI, bez wywoływania usług HA.
+Kolejka ma limit 20 160 minut (14 dni). Nie wyrzuca niezapisanych obserwacji; przy pełnym lub uszkodzonym
+buforze zgłasza błąd i nie obiecuje dalszej ciągłości. Monitoruj miejsce w `/data` i nie usuwaj kolejki ręcznie.
+Po zwykłym restarcie dodatku oczekujące próbki pozostają; utrata nośnika, powrót do starszej kopii,
+postój HA/kolektora lub brak rzeczywistego odczytu mogą pozostawić braki. Odzysk Recorder jest
+odrębnym, oznaczonym procesem opisanym niżej (nie generuje pozornych próbek minutowych).
 
-Logi kolektora mają kontrolowane kody, np. HA_READ_FAILED, SQL_WRITE_FAILED,
-SNAPSHOT_INVALID, LATE_POLL i COLLECTOR_OVERRUN; bez wartości czujników,
-poświadczeń i treści wyjątków. Błąd uczenia nie nadpisuje stanu kolektora.
-Przeciążenie CPU, awaria HA/SQL lub restart mogą nadal skutkować rzeczywistymi
-lukami. Wymagany jest ten sam schemat SQL v2; brak nowych uprawnień.
+W zakładce Jakość danych widać stan kolejki, liczbę oczekujących próbek, najstarszą minutę,
+czas ostatniego pobrania i zapisu SQL, błąd writer oraz licznik pominiętych prób od uruchomienia.
+Niezależny monitor co minutę czyta rzeczywiście zatwierdzone wiersze z żywego kolektora.
+Okno 60 min pomija minutę bieżącą i bezpośrednio poprzednią; podczas nadganiania SQL może chwilowo
+pokazywać GAPS/OUTAGE, a kolejka wskazuje opóźnienie zapisu. Braki sprzed restartu pozostają widoczne
+w oknie; importowana historia nie liczy się do wskaźnika. READ_ERROR oznacza brak możliwości
+weryfikacji, MONITOR_STALE przeterminowany odczyt. Logi zachowują kontrolowane kody bez wartości
+czujników, poświadczeń i treści wyjątków. Schemat SQL v2 bez zmian.
+
+Core ma niezależny logiczny backup `--single-transaction --skip-lock-tables` i odbudowę materializacji.
+HP zachowuje analogiczne rozdzielenie kopii od normalnej pracy; backup Supervisora może jednak blokować
+MariaDB. Nie zmieniamy konfiguracji żadnego backupu ani Core. Po powrocie SQL HP nadrabia materializacje
+na podstawie zachowanych próbek, a przy braku obserwacji zachowuje NULL i jawny status jakości.
+
+## Automatyczny odzysk Recorder (0.4.5)
+
+Opcje `recorder_recovery_enabled: true` oraz `recorder_recovery_hours: 24`
+(domyślnie; zakres 12–168 h, bez zmiany 40-dniowej historii uczenia). Po nawiązaniu
+połączenia i rozliczeniu kolejki dla danego okresu, co 15 minut osobny wątek skanuje
+zamknięte godziny w wybranym oknie UTC; odczekuje 15 minut po zamknięciu godziny. Maksymalnie 6 godzin na cykl,
+rotacyjnie od najstarszej luki. Nie blokuje kolektora, writer ani prognozy.
+Odczytuje tylko skonfigurowane encje, natywne statystyki `mean` 5 min i godzinne
+oraz historię sześciu flag. Brakująca/nieprawidłowa statystyka nie staje się zerem.
+Kwadrans wymaga trzech natywnych średnich dla dziewięciu kanałów HP i znanych flag;
+pozostałe kanały opcjonalne. Godzina wymaga niezależnej natywnej średniej godzinnej
+i dwunastu średnich 5-min dla każdego zapisywanego kanału, w tym CO elektryczne
+i temperatura zewnętrzna. Średnie mocy kW są energią kWh dla pełnej godziny.
+Natywne średnie nie dowodzą ciągłości odczytów wewnątrz pięciu minut.
+
+Zapis tylko do istniejących `ems_gpt_hp_history_15` i `ems_gpt_hp_history_hourly`
+z oznaczeniem `HA_RECORDER_5MIN` / `HA_RECORDER_HOUR`. Wymagane SELECT + INSERT.
+Klucz UTC, powtórzenie błędu 1062 nie nadpisuje rekordu; inne błędy są zgłaszane.
+Istniejący rekord historyczny (także częściowy import DBA) nigdy nie zostaje
+zmieniony; pełny pomiar bieżący ma priorytet w widokach i uczeniu. Nie zmienia
+próbek, agregatów dobowych, wskaźnika ciągłości ani Core. Po restarcie ponowny
+skan jest bezpieczny, a po odzysku kwadransów wcześniejszy niewystarczający model
+może być ponownie przeliczony. Jeśli Recorder nie ma danych lub baza jest
+niedostępna, luka pozostaje widoczna; kolejne cykle ponawiają próbę.
+WebUI Jakość danych pokazuje stan, ostatni cykl, liczniki od uruchomienia i błąd.
 
 ## Start z historią (opcjonalny, bez zmian Core)
 
 Dla istniejącej instalacji 0.4.0 nie zmieniaj hasła, konta ani tabel
 żywego kolektora. DBA tworzy tylko dwie dodatkowe tabele z `sql/history.sql`
-i nadaje istniejącemu kontu HP SELECT do nich. Bez nowych uprawnień Core.
+i nadaje istniejącemu kontu HP SELECT oraz INSERT do nich (dla wszystkich istniejących hostów konta). Bez UPDATE, DELETE i nowych uprawnień Core.
 Jeśli tabel nie ma, aplikacja nadal zbiera i uczy się z pomiarów bieżących.
 
 Eksportuj średnie Recorder w natywnych interwałach 5 min i 60 min,
@@ -166,9 +198,10 @@ ciągłego kontekstu 24 h. Nie zastępuj nieznanych wartości zerami.
 
 ## Granice bezpieczeństwa
 
-Brak MQTT, wywołań usług HA, zapisów stanów HA i sygnałów sterujących.
+Brak MQTT, wywołań usług sterujących, zapisów stanów HA i sygnałów sterujących.
 Chociaż token Supervisor ma szersze uprawnienia, kod realizuje tylko
-POST do stałego endpointu odczytu/renderowania /api/template (nie usługa ani zapis stanu), bez przekierowań. WebUI tylko przez
+POST do stałego endpointu odczytu/renderowania /api/template, odczytową usługę
+POST /api/services/recorder/get_statistics?return_response oraz GET historii /api/history/period; bez przekierowań. WebUI tylko przez
 Ingress Supervisor (brak publikacji portu, weryfikacja adresu proxy,
 tylko GET); API nie ma zapisów ani administracji SQL.
 Aplikacja nie ma ustawienia trybu sterowania; opcja `mode` akceptuje tylko

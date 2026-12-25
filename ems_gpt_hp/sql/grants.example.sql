@@ -16,6 +16,6 @@ GRANT SELECT, INSERT ON ems_gpt.ems_gpt_hp_forecast_slots TO 'ems_gpt_hp_app'@'R
 -- Optional Core UTC calendar integration (read-only):
 GRANT SELECT ON ems_gpt.ems_gpt_core_slot_calendar TO 'ems_gpt_hp_app'@'REPLACE_APP_HOST';
 
--- Optional after DBA applies history.sql (read-only historical seed):
-GRANT SELECT ON ems_gpt.ems_gpt_hp_history_15 TO 'ems_gpt_hp_app'@'REPLACE_APP_HOST';
-GRANT SELECT ON ems_gpt.ems_gpt_hp_history_hourly TO 'ems_gpt_hp_app'@'REPLACE_APP_HOST';
+-- Optional after DBA applies history.sql (append-only historical recovery):
+GRANT SELECT, INSERT ON ems_gpt.ems_gpt_hp_history_15 TO 'ems_gpt_hp_app'@'REPLACE_APP_HOST';
+GRANT SELECT, INSERT ON ems_gpt.ems_gpt_hp_history_hourly TO 'ems_gpt_hp_app'@'REPLACE_APP_HOST';

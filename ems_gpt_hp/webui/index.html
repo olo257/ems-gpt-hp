@@ -130,6 +130,34 @@
         </dl>
         <p class="footnote">Okno 60 min pomija bieżącą i ostatnią zakończoną minutę (czas na zapis). Braki sprzed restartu pozostają widoczne. Dane importowane nie są liczone jako próbki bieżące.</p>
       </article>
+      <article class="card">
+        <h2>Kolejka zapisu MariaDB</h2>
+        <dl class="stats">
+          <div><dt>Stan kolejki plikowej</dt><dd id="outboxState">—</dd></div>
+          <div><dt>Oczekujące próbki</dt><dd id="outboxPending">—</dd></div>
+          <div><dt>Najstarsza oczekująca minuta</dt><dd id="outboxOldest">—</dd></div>
+          <div><dt>Pojemność kolejki (minuty)</dt><dd id="outboxCapacity">—</dd></div>
+          <div><dt>Ostatni pobrany pomiar</dt><dd id="captureTime">—</dd></div>
+          <div><dt>Ostatni zapis MariaDB</dt><dd id="writeTime">—</dd></div>
+          <div><dt>Stan wątku zapisu</dt><dd id="writerState">—</dd></div>
+          <div><dt>Błąd zapisu</dt><dd id="writerError">—</dd></div>
+        </dl>
+        <p class="footnote">Próbki czekające na zapis nie są jeszcze lukami trwałymi. Kolejka zachowuje oryginalny czas pomiaru i jest opróżniana po zatwierdzeniu transakcji MariaDB.</p>
+      </article>
+      <article class="card">
+        <h2>Odzyskiwanie historii z Recorder</h2>
+        <dl class="stats">
+          <div><dt>Stan odzysku</dt><dd id="recoveryState">—</dd></div>
+          <div><dt>Zakres sprawdzania (godziny)</dt><dd id="recoveryLookback">—</dd></div>
+          <div><dt>Ostatnie sprawdzenie</dt><dd id="recoveryChecked">—</dd></div>
+          <div><dt>Odzyskane kwadranse od uruchomienia</dt><dd id="recoveryQuarters">—</dd></div>
+          <div><dt>Odzyskane godziny od uruchomienia</dt><dd id="recoveryHours">—</dd></div>
+          <div><dt>Okna do sprawdzenia po ostatnim cyklu</dt><dd id="recoveryPending">—</dd></div>
+          <div><dt>Brak danych w ostatnim cyklu (rekordy)</dt><dd id="recoveryMissing">—</dd></div>
+          <div><dt>Błąd odzysku</dt><dd id="recoveryError">—</dd></div>
+        </dl>
+        <p class="footnote">Statystyki HA są zapisem historycznym, nie odczytami minutowymi. Nie zmieniają wskaźnika ciągłości.</p>
+      </article>
       <div class="layout">
         <article class="card">
           <h2>Baza danych i synchronizacja</h2>

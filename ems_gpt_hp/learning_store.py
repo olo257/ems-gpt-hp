@@ -13,7 +13,9 @@ import uuid
 from .learning_data import (aware, sqltime, minute_at, quarter_at, hour_at, day_bounds,
                             aggregate_slot, summarize, NUMERIC, FLAGS, ENERGY_KEYS, HOUR, MINUTE, UTC)
 from .data import SLOT
-from .history_seed import QUARTER_SOURCE,HOUR_SOURCE,LIVE_SOURCE
+from .history_seed import QUARTER_SOURCE,HOUR_SOURCE,LIVE_SOURCE,HOUR_FIELDS
+from .telemetry import UNITS, MODES
+from .learning_data import HP_CHANNELS
 
 PREFIX="ems_gpt_hp_"
 FIELDS={
@@ -81,19 +83,21 @@ def _report_json(value):
     try:return json.loads(value)
     except (ValueError,TypeError):return {}
 
+def reliable_live(row,key):
+    if key=="slot_start_utc":
+        return (row.get("sample_count")==15 and row.get("mode") not in (None,"UNKNOWN")
+                and all(row.get(k) is not None for k in HP_CHANNELS))
+    if key=="hour_start_utc":
+        return all(row.get(k) is not None for k in ("co_electric_kwh","outdoor_c"))
+    raise ValueError("invalid boundary")
+
 def merge_history(live,seed,key):
     """Deduplicate by UTC boundary, never mix channels or count seed as live."""
     if key not in {"slot_start_utc","hour_start_utc"}:raise ValueError("invalid boundary")
-    def reliable(r):
-        if key=="slot_start_utc":
-            # Room and environmental channels are not required for COP/HP mode.
-            return (r.get("sample_count")==15 and r.get("mode") not in (None,"UNKNOWN")
-                    and all(r.get(k) is not None for k in ("outdoor","inlet","outlet","flow","freq","heat","electric","dhw","cool")))
-        return all(r.get(k) is not None for k in ("co_electric_kwh","outdoor_c"))
     out={aware(r[key]):dict(r) for r in seed}
     for r in live:
         t=aware(r[key])
-        if t not in out or reliable(r):
+        if t not in out or reliable_live(r,key):
             out[t]=dict(r,source=LIVE_SOURCE)
     return [out[t] for t in sorted(out)]
 
@@ -225,6 +229,54 @@ class Store:
         except Exception as exc:
             if not exc.args or exc.args[0] not in (1142,1146,1044):raise
             return 0 if count else []
+
+    def recovery_targets(self,start,end):
+        """Strict SQL read, bounded by UTC hours. Existing seeds are immutable."""
+        if start!=hour_at(start) or end!=hour_at(end) or not timedelta(0)<end-start<=timedelta(days=7):
+            raise ValueError("recovery range")
+        result={}
+        with self.connection() as conn,conn.cursor() as cur:
+            for live,history,key,step in (
+                ("slot_15","history_15","slot_start_utc",SLOT),
+                ("hourly","history_hourly","hour_start_utc",HOUR)):
+                args=(sqltime(start),sqltime(end))
+                cur.execute("SELECT * FROM "+PREFIX+live+" WHERE "+key+" >=%s AND "+key+" <%s",args)
+                covered={aware(r[key]) for r in cur.fetchall() if reliable_live(r,key)}
+                cur.execute("SELECT "+key+" FROM "+PREFIX+history+" WHERE "+key+" >=%s AND "+key+" <%s",args)
+                covered.update(aware(r[key]) for r in cur.fetchall())
+                t=start
+                while t<end:
+                    if t not in covered:
+                        result.setdefault(hour_at(t),{"quarters":set(),"hour":False})
+                        if step==SLOT:result[hour_at(t)]["quarters"].add(t)
+                        else:result[t]["hour"]=True
+                    t+=step
+        return result
+
+    def insert_recovered_history(self,quarters,hours):
+        """Append only; duplicate PRIMARY KEY is success without UPDATE privilege."""
+        import pymysql
+        qcols=("slot_start_utc",*UNITS,"signed_water_proxy_kw","mode","source","imported_at_utc")
+        hcols=("hour_start_utc",*HOUR_FIELDS.values(),"source","imported_at_utc")
+        if len(quarters)>4 or len(hours)>1:raise ValueError("one hour per transaction")
+        counts=[0,0]
+        with self.connection() as conn,conn.cursor() as cur:
+            for i,(table,cols,rows,source,align) in enumerate((
+                ("history_15",qcols,quarters,QUARTER_SOURCE,quarter_at),
+                ("history_hourly",hcols,hours,HOUR_SOURCE,hour_at))):
+                for row in rows:
+                    if set(row)!=set(cols) or row["source"]!=source or row[cols[0]]!=align(row[cols[0]]):
+                        raise ValueError("invalid recovered row")
+                    if i==0 and (row["mode"] not in MODES-{"UNKNOWN"} or any(row[k] is None for k in HP_CHANNELS)):
+                        raise ValueError("incomplete quarter")
+                    if i==1 and not reliable_live(row,"hour_start_utc"):raise ValueError("incomplete hour")
+                    sql="INSERT INTO "+PREFIX+table+" ("+",".join("`"+k+"`" for k in cols)+") VALUES ("+",".join(["%s"]*len(cols))+")"
+                    try:
+                        cur.execute(sql,tuple(_value(row[k]) for k in cols))
+                    except pymysql.err.IntegrityError as exc:
+                        if not exc.args or exc.args[0]!=1062:raise
+                    else:counts[i]+=cur.rowcount
+        return {"quarters":counts[0],"hours":counts[1]}
 
     def quarters(self,end,days):
         if not 1<=days<=90:raise ValueError("history range")

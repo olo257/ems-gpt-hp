@@ -16,7 +16,9 @@ from . import __version__
 from .learning_data import (get_states, decode_snapshot, validate_entities, aware,
                             minute_at, quarter_at, hour_at, UTC, MINUTE)
 from .learning_store import DBConfig, Store
+from .learning_spool import FileSpool, SpoolFull
 from .learning_service import evaluate_learning,evaluate_quarterly
+from .recorder_recovery import RecoveryWorker,RecorderReader
 
 EQUIPMENT="KIT-WC07K3E5"
 INGRESS_IP="172.30.32.2"
@@ -35,31 +37,39 @@ class Options:
     learning_interval_hours:int
     forecast_interval_hours:int
     entities:dict
+    recorder_recovery_enabled:bool=True
+    recorder_recovery_hours:int=24
     @classmethod
     def load(cls,raw):
         if raw.get("mode")!="learning":
             raise ValueError("only learning mode exists")
         def bounded_int(key,a,b):
-            v=raw[key]
+            v=raw.get(key,24) if key=="recorder_recovery_hours" else raw[key]
             if isinstance(v,bool) or not isinstance(v,int) or not a<=v<=b:
                 raise ValueError("invalid bounded integer option")
             return v
         cal=raw.get("core_calendar_enabled")
         if type(cal) is not bool:raise ValueError("calendar flag must be boolean")
+        recovery=raw.get("recorder_recovery_enabled",True)
+        if type(recovery) is not bool:raise ValueError("recovery flag must be boolean")
         return cls(DBConfig(raw["db_host"],bounded_int("db_port",1,65535),
                      raw["db_name"],raw["db_user"],raw["db_password"],cal),
                    ZoneInfo(raw["timezone"]),bounded_int("history_days",14,90),
                    bounded_int("learning_interval_hours",6,168),bounded_int("forecast_interval_hours",1,24),
-                   validate_entities(raw["entities"]))
+                   validate_entities(raw["entities"]),recovery,bounded_int("recorder_recovery_hours",12,168))
 
 class Status:
-    def __init__(self):
+    def __init__(self,spool=None):
+        self.spool=spool
         self.lock=threading.Lock()
         self.data={"version":__version__,"mode":"LEARNING","equipment":EQUIPMENT,"actuation":False,
                    "database":"WAITING_SCHEMA","collector":"WAITING","learning":"WAITING","forecast":"WAITING",
                    "last_poll_utc":None,"last_success_utc":None,"last_error_code":None,"catchup":None,
                    "finalized_minute_utc":None,"last_written_utc":None,"missed_minutes":0,
                    "research":"WAITING","research_error_code":None,
+                   "writer":"WAITING","writer_error_code":None,
+                   "recovery":"WAITING","recovery_lookback_hours":None,"recovery_checked_utc":None,"recovery_error_code":None,
+                   "recovery_imported":{"quarters":0,"hours":0},"recovery_windows_pending":None,"recovery_unrecoverable":None,
                    "continuity_status":"WAITING","continuity":None,"continuity_checked_utc":None,"monitor_started_utc":None}
     def update(self,**kwargs):
         with self.lock:self.data.update(kwargs)
@@ -67,6 +77,7 @@ class Status:
         with self.lock:return dict(self.data)
     def view(self,at):
         s=self.get()
+        s["outbox"]=self.spool.view() if self.spool is not None else None
         checked=s["continuity_checked_utc"] or s["monitor_started_utc"]
         if checked is not None and (aware(at)-aware(checked)).total_seconds()>180:
             s.update(continuity_status="MONITOR_STALE",continuity=None)
@@ -84,80 +95,116 @@ class MinuteLoop:
             self.stop.wait(max(.2,(minute_at(t)+MINUTE-t).total_seconds()+.15))
 
 class Collector(MinuteLoop):
-    """Only HA polling and immutable minute inserts. Never trains or rolls up."""
-    def __init__(self,opts,store,status,stop,*,token,state_reader=get_states,clock=now):
-        self.options=opts;self.store=store;self.status=status;self.stop=stop
+    """Read HA on time; persist locally even if MariaDB is locked or offline."""
+    def __init__(self,opts,spool,status,stop,*,token,state_reader=get_states,clock=now):
+        self.options=opts;self.spool=spool;self.status=status;self.stop=stop
         self.token=token;self.state_reader=state_reader;self.clock=clock
-        self.schema_ready=False;self.last_minute=None;self.missed=0
+        self.last_minute=spool.last_attempted();self.missed=0
 
     def _miss(self,minute,code,state,*,count=1):
         self.missed+=count
         self.status.update(collector=state,last_error_code=code,missed_minutes=self.missed)
-        # Fixed codes and UTC only: never disclose state payload, credentials or exception text.
         LOG.warning("HP collector gap reason=%s minute_utc=%s missing_attempts=%d",code,minute.isoformat(),count)
 
     def tick(self):
-        at=self.clock()
-        minute=minute_at(at)
+        at=self.clock();minute=minute_at(at)
         if self.last_minute is not None:
             if minute<=self.last_minute:return
             skipped=int((minute-self.last_minute)/MINUTE)-1
-            if skipped:
-                self._miss(self.last_minute+MINUTE,"COLLECTOR_OVERRUN","MISSED_DEADLINE",count=skipped)
+            if skipped:self._miss(self.last_minute+MINUTE,"COLLECTOR_OVERRUN","MISSED_DEADLINE",count=skipped)
         self.last_minute=minute
+        sample=None;captured=None
         try:
-            if not self.options.database.password:
-                self.status.update(database="WAITING_DB_PASSWORD")
-                self._miss(minute,"CONFIG","PAUSED");return
-            if not self.schema_ready:
-                try:
-                    self.store.check_schema()
-                    self.schema_ready=True
-                    self.status.update(database="CONNECTED")
-                except Exception:
-                    self.status.update(database="SCHEMA_OR_CONNECTION_ERROR")
-                    self._miss(minute,"SCHEMA","PAUSED");return
-            at=self.clock()
-            if minute_at(at)!=minute or (at-minute).total_seconds()>35:
+            if (at-minute).total_seconds()>35:
                 self._miss(minute,"LATE_POLL","MISSED_DEADLINE");return
             self.status.update(last_poll_utc=at.isoformat())
-            try:
-                states=self.state_reader(self.token,self.options.entities)
+            try:states=self.state_reader(self.token,self.options.entities)
             except Exception:
                 self._miss(minute,"HA_READ_FAILED","READ_ERROR");return
             captured=self.clock()
             if minute_at(captured)!=minute or (captured-minute).total_seconds()>50:
                 self._miss(minute,"LATE_POLL","MISSED_DEADLINE");return
-            try:
-                sample=decode_snapshot(states,self.options.entities,captured)
+            try:sample=decode_snapshot(states,self.options.entities,captured)
             except Exception:
                 self._miss(minute,"SNAPSHOT_INVALID","READ_ERROR");return
-            try:
-                self.store.add_sample(sample)
-            except Exception:
-                self.schema_ready=False
-                self.status.update(database="WRITE_ERROR")
-                self._miss(minute,"SQL_WRITE_FAILED","WRITE_ERROR");return
-            state="COLLECTING" if sample["numeric_present"] else "NO_VALID_NUMERIC"
-            self.status.update(database="CONNECTED",collector=state,last_success_utc=captured.isoformat(),
-                               last_written_utc=self.clock().isoformat(),last_error_code=None)
-            if not sample["numeric_present"]:
-                LOG.warning("HP collector quality=NO_VALID_NUMERIC minute_utc=%s",minute.isoformat())
         except Exception:
-            self.schema_ready=False
-            self.status.update(database="ERROR")
             self._miss(minute,"COLLECTOR_ERROR","ERROR")
         finally:
-            # Publication AFTER the immutable insert transaction has completed (or
-            # failed). No work may write this or any earlier minute after publication.
-            # Rollups use the watermark, not the collector's start time.
-            self.status.update(finalized_minute_utc=minute.isoformat())
+            # A missing-attempt marker carries no fabricated measurements. The
+            # writer can advance its watermark only after processing this entry.
+            try:self.spool.append(minute,sample)
+            except Exception as exc:
+                code="SPOOL_FULL" if isinstance(exc,SpoolFull) else "SPOOL_WRITE_FAILED"
+                if sample is not None:self._miss(minute,code,"SPOOL_ERROR")
+                else:
+                    self.status.update(collector="SPOOL_ERROR",last_error_code=code)
+                    LOG.warning("HP outbox capture error reason=%s minute_utc=%s",code,minute.isoformat())
+            else:
+                if sample is not None:
+                    state="COLLECTING" if sample["numeric_present"] else "NO_VALID_NUMERIC"
+                    self.status.update(collector=state,last_success_utc=captured.isoformat(),last_error_code=None)
+                    if not sample["numeric_present"]:
+                        LOG.warning("HP collector quality=NO_VALID_NUMERIC minute_utc=%s",minute.isoformat())
+
+
+class SQLWriter:
+    """Single FIFO writer; a slow SQL operation never holds the outbox lock."""
+    def __init__(self,opts,store,spool,status,stop,*,clock=now):
+        self.options=opts;self.store=store;self.spool=spool;self.status=status;self.stop=stop
+        self.clock=clock;self.schema_ready=False
+
+    def _error(self,code,db=None):
+        old=self.status.get().get("writer_error_code")
+        fields={"writer":"RETRYING","writer_error_code":code}
+        if db is not None:fields["database"]=db
+        self.status.update(**fields)
+        if old!=code:LOG.warning("HP SQL writer retry reason=%s; pending retained",code)
+
+    def tick(self,limit=120):
+        if not self.options.database.password:
+            self._error("DB_PASSWORD","WAITING_DB_PASSWORD");return
+        if not self.schema_ready:
+            try:self.store.check_schema()
+            except Exception:
+                self._error("SCHEMA_OR_CONNECTION_ERROR","SCHEMA_OR_CONNECTION_ERROR");return
+            self.schema_ready=True
+            settled=self.spool.view()["settled_minute_utc"]
+            self.status.update(database="CONNECTED",finalized_minute_utc=settled.isoformat() if settled else None)
+        for _ in range(limit):
+            if self.stop.is_set():return
+            try:entry=self.spool.peek()
+            except Exception:
+                self._error("SPOOL_READ_FAILED");return
+            if entry is None:
+                if self.status.get()["writer_error_code"] is not None:LOG.info("HP SQL writer recovered; outbox empty")
+                self.status.update(database="CONNECTED",writer="IDLE",writer_error_code=None);return
+            minute,sample=entry
+            self.status.update(writer="FLUSHING")
+            if sample is not None:
+                try:self.store.add_sample(sample)
+                except Exception:
+                    self.schema_ready=False
+                    self._error("SQL_WRITE_FAILED","WRITE_ERROR");return
+            try:self.spool.acknowledge(minute)
+            except Exception:
+                self._error("SPOOL_ACK_FAILED");return
+            # The checkpoint is durable and SQL committed (or no sample existed).
+            if self.status.get()["writer_error_code"] is not None:
+                LOG.info("HP SQL writer recovered; resuming FIFO replay")
+            changes={"database":"CONNECTED","writer_error_code":None,"finalized_minute_utc":minute.isoformat()}
+            if sample is not None:changes["last_written_utc"]=self.clock().isoformat()
+            self.status.update(**changes)
+
+    def loop(self):
+        while not self.stop.is_set():
+            self.tick()
+            self.stop.wait(15 if self.status.get()["writer_error_code"] else 2)
 
 class ResearchWorker(MinuteLoop):
     """Single writer of rollups, learning runs and forecasts. Independent of polling."""
     def __init__(self,opts,store,status,stop,*,clock=now):
         self.options=opts;self.store=store;self.status=status;self.stop=stop
-        self.clock=clock;self.seed_learning_checked=False;self.seed_forecast_checked=False
+        self.clock=clock;self.seed_learning_checked=False;self.seed_forecast_checked=False;self.recovery_quarters=0
 
     def tick(self):
         s=self.status.get()
@@ -173,6 +220,10 @@ class ResearchWorker(MinuteLoop):
             if not catch["caught_up"] or quarter_at(cutoff)<quarter_at(at):
                 self.status.update(research="WAITING_ROLLUP");return
             end=quarter_at(at)
+            received=s.get("recovery_imported",{}).get("quarters",0)
+            if received>self.recovery_quarters:
+                self.seed_learning_checked=False;self.seed_forecast_checked=False
+                self.recovery_quarters=received
             last=self.store.latest_run()
             seed=self.store.seed_counts(at,self.options.history_days) if not (self.seed_learning_checked and self.seed_forecast_checked) else {}
             retry_learning=bool(not self.seed_learning_checked and seed.get("quarters") and last and last["status"].startswith("INSUFFICIENT"))
@@ -334,13 +385,19 @@ def main():
     except Exception:
         LOG.error("Invalid or missing app options; check explicit entity mapping and SQL settings.")
         return 2
-    status=Status();status.update(timezone=opts.timezone.key);stop=threading.Event()
+    try:spool=FileSpool()
+    except Exception:
+        LOG.error("HP outbox initialization failed; persisted data left untouched")
+        return 2
+    status=Status(spool);status.update(timezone=opts.timezone.key,recovery_lookback_hours=opts.recorder_recovery_hours);stop=threading.Event()
     store=Store(opts.database)
-    collector=Collector(opts,Store(opts.database),status,stop,token=os.environ.get("SUPERVISOR_TOKEN",""))
+    collector=Collector(opts,spool,status,stop,token=os.environ.get("SUPERVISOR_TOKEN",""))
+    writer=SQLWriter(opts,Store(opts.database),spool,status,stop)
     research=ResearchWorker(opts,store,status,stop)
     monitor=ContinuityMonitor(opts,Store(opts.database),status,stop)
+    recovery=RecoveryWorker(opts,Store(opts.database),status,stop,reader=RecorderReader(os.environ.get("SUPERVISOR_TOKEN",""),opts.entities),clock=now)
     threads=[threading.Thread(target=w.loop,daemon=True,name=name) for w,name in
-             ((collector,"hp-collector"),(research,"hp-research"),(monitor,"hp-continuity"))]
+             ((collector,"hp-collector"),(writer,"hp-sql-writer"),(research,"hp-research"),(monitor,"hp-continuity"),(recovery,"hp-recorder-recovery"))]
     server=ThreadingHTTPServer(("0.0.0.0",8099),make_handler(store,status,opts.timezone))
     def shutdown(*_):
         stop.set()
