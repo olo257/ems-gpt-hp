@@ -1,4 +1,4 @@
--- Optional additive read-only-at-runtime historical seed. DBA applies manually.
+-- Optional additive append-only historical seed and Recorder recovery. DBA applies manually.
 -- UTC keys. No insertion into live sample, rollup or Core tables.
 CREATE TABLE IF NOT EXISTS ems_gpt_hp_history_15 (
  slot_start_utc DATETIME(6) PRIMARY KEY,

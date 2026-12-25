@@ -275,12 +275,12 @@ class FitForecastTests(unittest.TestCase):
                 elif isinstance(node,ast.ImportFrom) and node.level==0:
                     imports.add((node.module or "").split(".")[0])
             denied={"requests","httpx","aiohttp","mqtt","paho","homeassistant","socket","subprocess"}
-            if f.name not in {"learning_data.py","learning_app.py"}:denied.add("urllib")
+            if f.name not in {"learning_data.py","learning_app.py","recorder_recovery.py"}:denied.add("urllib")
             if f.name!="learning_store.py":denied.add("pymysql")
             self.assertFalse(imports & denied, f.name)
 
     def test_cli_writes_demo_and_version(self):
-        self.assertEqual(__version__,"0.4.4")
+        self.assertEqual(__version__,"0.4.5")
         with TemporaryDirectory() as d:
             path=Path(d)/"result.json"
             self.assertEqual(main(["demo","--output",str(path)]),0)

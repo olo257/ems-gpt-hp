@@ -7,14 +7,19 @@ from threading import Thread
 from http.server import ThreadingHTTPServer
 from test_learning_app import START,TZ,minutes
 from ems_gpt_hp.learning_app import Status,make_handler
+from ems_gpt_hp.learning_spool import FileSpool
+import tempfile
 from ems_gpt_hp.learning_data import aggregate_slot
 
 @unittest.skipUnless(os.environ.get("HP_BROWSER_TEST")=="1","CI Chromium required")
 class BrowserSmoke(unittest.TestCase):
     def test_desktop_mobile_tabs_and_data(self):
         from playwright.sync_api import sync_playwright
-        s=Status();s.update(database="CONNECTED",collector="COLLECTING",timezone=TZ.key,
+        tmp=tempfile.TemporaryDirectory();self.addCleanup(tmp.cleanup);spool=FileSpool(tmp.name)
+        spool.append(START,minutes(n=1)[0])
+        s=Status(spool);s.update(database="CONNECTED",collector="COLLECTING",timezone=TZ.key,
             continuity_status="GAPS",continuity_checked_utc=START.isoformat(),missed_minutes=2,
+            recovery="GAPS_REMAIN",recovery_imported={"quarters":4,"hours":1},recovery_unrecoverable=1,
             continuity=dict(written_minutes=58,expected_minutes=60,missing_minutes=2,
                             invalid_co_minutes=1,latest_minute_utc=START.isoformat()),
             research="LEARNING")
@@ -48,6 +53,10 @@ class BrowserSmoke(unittest.TestCase):
                     self.assertEqual(page.locator("#continuityWritten").inner_text(),"58 / 60")
                     self.assertEqual(page.locator("#continuityMissing").inner_text(),"2")
                     self.assertEqual(page.locator("#continuityInvalid").inner_text(),"1")
+                    self.assertEqual(page.locator("#recoveryQuarters").inner_text(),"4")
+                    self.assertEqual(page.locator("#recoveryHours").inner_text(),"1")
+                    self.assertEqual(page.locator("#outboxPending").inner_text(),"1")
+                    self.assertIn("kolejce do MariaDB: 1",page.locator("#notice").inner_text())
                     self.assertEqual(page.locator("#researchStatus").inner_text(),"Uczenie")
                     self.assertIn("Luki",page.locator("#notice").inner_text())
                     page.locator("[data-tab]").first.click()
@@ -68,6 +77,15 @@ class BrowserSmoke(unittest.TestCase):
                     self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
                     self.assertFalse(errors,errors)
                     store.overview.return_value["latest_sample"]=sample
+                    s.update(database="WRITE_ERROR",writer="RETRYING",writer_error_code="SQL_WRITE_FAILED")
+                    page.reload()
+                    page.wait_for_function("document.getElementById('db').textContent==='Błąd zapisu SQL'")
+                    self.assertIn("kolejce do MariaDB: 1",page.locator("#notice").inner_text())
+                    self.assertIn("SQL_WRITE_FAILED",page.locator("#notice").inner_text())
+                    page.locator("[data-tab='data']").click()
+                    self.assertEqual(page.locator("#outboxPending").inner_text(),"1")
+                    self.assertFalse(errors,errors)
+                    s.update(database="CONNECTED",writer="IDLE",writer_error_code=None)
                     page.close()
                 browser.close()
         finally:server.shutdown();server.server_close();t.join()

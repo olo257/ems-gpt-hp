@@ -1,5 +1,6 @@
 import json
 import threading
+import tempfile
 from contextlib import nullcontext
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -13,7 +14,9 @@ from ems_gpt_hp.learning_data import (NUMERIC, FLAGS, HA_STATE_URL, UNITS, decod
     aggregate_slot, summarize, validate_entities, get_states, NoRedirect, day_bounds, as_quarters)
 from ems_gpt_hp.learning_store import DBConfig, Store, FIELDS, PREFIX, _insert
 from ems_gpt_hp.learning_service import evaluate_learning,evaluate_quarterly
-from ems_gpt_hp.learning_app import Options, Status, Collector, ResearchWorker, ContinuityMonitor, make_handler
+from ems_gpt_hp.learning_app import Options, Status, Collector, SQLWriter, ResearchWorker, ContinuityMonitor, make_handler
+
+from ems_gpt_hp.learning_spool import FileSpool
 
 UTC=timezone.utc
 START=datetime(2026,12,24,8,tzinfo=UTC)
@@ -232,34 +235,38 @@ class TestStore(unittest.TestCase):
         self.assertEqual(calls[-1][1][1],(origin+timedelta(minutes=15*191)).replace(tzinfo=None))
 
 class TestWorker(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory();self.addCleanup(tmp.cleanup);self.spool=FileSpool(tmp.name)
     def test_tick_deduplicates_poll_and_gates_learning(self):
         store=Mock();store.seed_counts.return_value={};store.materialize.return_value={"caught_up":True,"processed":0}
         store.latest_run.return_value={"finished_at_utc":START,"status":"INSUFFICIENT_HISTORY"}
         store.latest_forecast_batch.return_value={"issued_at_utc":START,"status":"INSUFFICIENT_HISTORY","model_kind":"QUARTER_HOUR_CO_0.3"}
         reader=Mock(return_value=states(START));status=Status()
-        w=Collector(options(),store,status,threading.Event(),token="test",state_reader=reader,clock=lambda:START)
-        w.tick();w.tick()
+        w=Collector(options(),self.spool,status,threading.Event(),token="test",state_reader=reader,clock=lambda:START)
+        w.tick();w.tick();SQLWriter(options(),store,self.spool,status,threading.Event(),clock=lambda:START).tick()
         ResearchWorker(options(),store,status,threading.Event(),clock=lambda:START).tick()
         reader.assert_called_once_with("test",MAPPING);store.add_sample.assert_called_once()
         self.assertEqual(status.get()["collector"],"COLLECTING")
         store.record_learning.assert_not_called()
     def test_no_insert_when_schema_missing(self):
         store=Mock();store.check_schema.side_effect=RuntimeError()
-        reader=Mock();s=Status()
-        w=Collector(options(),store,s,threading.Event(),token="test",state_reader=reader,clock=lambda:START)
-        w.tick();reader.assert_not_called();store.add_sample.assert_not_called()
+        reader=Mock(return_value=states(START));s=Status(self.spool)
+        w=Collector(options(),self.spool,s,threading.Event(),token="test",state_reader=reader,clock=lambda:START)
+        w.tick();SQLWriter(options(),store,self.spool,s,threading.Event(),clock=lambda:START).tick()
+        reader.assert_called_once();store.add_sample.assert_not_called()
+        self.assertEqual(self.spool.view()["pending_samples"],1)
         self.assertEqual(s.get()["database"],"SCHEMA_OR_CONNECTION_ERROR")
     def test_no_delayed_or_backdated_sample(self):
         store=Mock();store.materialize.return_value={"caught_up":False,"processed":1}
         reader=Mock();s=Status()
-        w=Collector(options(),store,s,threading.Event(),token="test",state_reader=reader,
+        w=Collector(options(),self.spool,s,threading.Event(),token="test",state_reader=reader,
                  clock=lambda:START+timedelta(seconds=40))
         w.tick();reader.assert_not_called();store.add_sample.assert_not_called()
         self.assertEqual(s.get()["collector"],"MISSED_DEADLINE")
 
 class TestWeb(unittest.TestCase):
-    def request(self,path,method="GET",allowed="127.0.0.1",db=True):
-        s=Status();store=Mock();store.overview.return_value={};store.hourly.return_value=[]
+    def request(self,path,method="GET",allowed="127.0.0.1",db=True,spool=None):
+        s=Status(spool);store=Mock();store.overview.return_value={};store.hourly.return_value=[]
         store.forecast_view.return_value={"batch":None,"steps":[],"resolution_minutes":15}
         if db:s.update(database="CONNECTED")
         server=ThreadingHTTPServer(("127.0.0.1",0),make_handler(store,s,TZ,allowed_ip=allowed,clock=lambda:START))
@@ -270,6 +277,19 @@ class TestWeb(unittest.TestCase):
             except HTTPError as e:r=e
             with r:return r.code,r.read(),dict(r.headers)
         finally:server.shutdown();server.server_close();thread.join()
+    def test_status_outbox_visible_even_without_sql(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            spool=FileSpool(tmp);spool.append(START,minutes(n=1)[0])
+            code,body,_=self.request("/api/status",db=False,spool=spool)
+            self.assertEqual(code,200)
+            status=json.loads(body)
+            self.assertEqual(status["outbox"]["pending_samples"],1)
+            self.assertEqual(status["outbox"]["oldest_pending_utc"],START.isoformat())
+            self.assertEqual(status["outbox"]["status"],"PENDING")
+            self.assertIsNone(status["data"])
+            self.assertNotIn("sample",status["outbox"])
+            self.assertFalse(status["actuation"])
+
     def test_web_assets_and_status(self):
         code,b,h=self.request("/")
         self.assertEqual(code,200);self.assertIn(b"EMS-GPT HP",b)

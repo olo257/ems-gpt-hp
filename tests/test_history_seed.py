@@ -8,7 +8,8 @@ from ems_gpt_hp.history_seed import build_seed,write_sql,load_exports,QUARTER_SO
 from ems_gpt_hp.learning_store import merge_history,Store,DBConfig,_insert
 from ems_gpt_hp.learning_service import evaluate_learning,evaluate_quarterly
 from ems_gpt_hp.learning_data import aggregate_slot,NUMERIC,UNITS,FLAGS,get_states
-from ems_gpt_hp.learning_app import Collector,ResearchWorker,Status
+from ems_gpt_hp.learning_app import Collector,SQLWriter,ResearchWorker,Status
+from ems_gpt_hp.learning_spool import FileSpool
 from test_learning_app import START,VALUES,FVALUES,MAPPING,minutes,options,states
 import threading
 
@@ -93,10 +94,11 @@ class TestSeed(unittest.TestCase):
         s.latest_run.return_value={"finished_at_utc":START,"status":"INSUFFICIENT_HISTORY"}
         s.latest_forecast_batch.return_value={"issued_at_utc":START,"status":"INSUFFICIENT_HISTORY","model_kind":"QUARTER_HOUR_CO_0.3"}
         s.quarters.return_value=[];s.hourly.return_value=[]
-        status=Status();stop=threading.Event()
-        collector=Collector(options(),s,status,stop,token="test",state_reader=lambda *_:states(START),clock=lambda:START)
+        tmp=tempfile.TemporaryDirectory();self.addCleanup(tmp.cleanup);spool=FileSpool(tmp.name)
+        status=Status(spool);stop=threading.Event()
+        collector=Collector(options(),spool,status,stop,token="test",state_reader=lambda *_:states(START),clock=lambda:START)
         w=ResearchWorker(options(),s,status,stop,clock=lambda:START)
-        collector.tick();w.tick();w.tick()
+        collector.tick();SQLWriter(options(),s,spool,status,stop,clock=lambda:START).tick();w.tick();w.tick()
         s.record_learning.assert_called_once();s.record_forecast.assert_called_once()
     def test_template_injection_prevented_before_network(self):
         with patch("ems_gpt_hp.learning_data.urllib.request.build_opener") as op:
