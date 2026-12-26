@@ -1,4 +1,4 @@
-# EMS-GPT HP 0.4.9 — Home Assistant, tryb uczenia
+# EMS-GPT HP 0.4.10 — Home Assistant, tryb uczenia
 
 **Wyłącznie odczyt i badania.** Panasonic Aquarea K, WH-SDC0309K3E5 +
 WH-UDZ07KE5 (KIT-WC07K3E5). Raspberry Pi 5 (aarch64) oraz amd64.
@@ -9,7 +9,7 @@ WH-UDZ07KE5 (KIT-WC07K3E5). Raspberry Pi 5 (aarch64) oraz amd64.
    konfiguracji Core (domyślnie `core-mariadb:3306/ems_gpt`).
    Nie zmieniaj konfiguracji Core.
 2. Jako administrator SQL w **istniejącej bazie** sprawdź nazwy nowych tabel
-   i zastosuj `sql/schema.sql` oraz opcjonalnie `sql/history.sql`, np. z klienta MariaDB:
+   i zastosuj `sql/schema.sql`, opcjonalnie `sql/history.sql`, a przy odzysku częściowych rekordów także `sql/history_recovery.sql`, np. z klienta MariaDB:
    `mariadb -h HOST -u ADMIN -p ems_gpt < schema.sql`.
    DDL jest addytywne i powtarzalne; jeśli tabela o jednej z tych nazw
    istnieje z innym schematem, przerwij przed wykonaniem. Skrypt nie tworzy
@@ -23,7 +23,7 @@ WH-UDZ07KE5 (KIT-WC07K3E5). Raspberry Pi 5 (aarch64) oraz amd64.
 4. W Home Assistant otwórz Ustawienia → Aplikacje (dodatki) → Sklep,
    wybierz menu ⋮ → Repozytoria i dodaj
    `https://github.com/olo257/ems-gpt-hp`.
-   Po odświeżeniu sklepu wybierz **EMS-GPT HP**, wersja 0.4.9, i zainstaluj.
+   Po odświeżeniu sklepu wybierz **EMS-GPT HP**, wersja 0.4.10, i zainstaluj.
    Instalacja bez poświadczeń Git wymaga publicznie dostępnego repozytorium.
    Alternatywa lokalna: rozpakuj paczkę tak, aby w HA OS istniał katalog
    `/addons/ems_gpt_hp/` z config.yaml, Dockerfile, plikami .py, sql i webui.
