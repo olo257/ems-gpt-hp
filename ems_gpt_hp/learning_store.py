@@ -148,6 +148,10 @@ def augment_room_history(rows,live,seed,backfill,key):
         result.append(r)
     return result
 
+class RecoverySchemaMissing(RuntimeError):
+    """The append-only Recorder recovery tables are not installed."""
+
+
 class Store:
     def __init__(self,config,room_entity=None):
         self.config=config
@@ -303,7 +307,12 @@ class Store:
                 # A partial seed does not cover a window: immutable base rows stay untouched.
                 cur.execute("SELECT * FROM "+PREFIX+history+" WHERE "+key+" >=%s AND "+key+" <%s",args)
                 covered.update(aware(r[key]) for r in cur.fetchall() if reliable_history(r,key))
-                cur.execute("SELECT * FROM "+PREFIX+recovery+" WHERE "+key+" >=%s AND "+key+" <%s",args)
+                try:
+                    cur.execute("SELECT * FROM "+PREFIX+recovery+" WHERE "+key+" >=%s AND "+key+" <%s",args)
+                except Exception as exc:
+                    if exc.args and exc.args[0]==1146:
+                        raise RecoverySchemaMissing("Recorder recovery tables are not installed") from exc
+                    raise
                 covered.update(aware(r[key]) for r in cur.fetchall() if reliable_history(r,key))
                 t=start
                 while t<end:
