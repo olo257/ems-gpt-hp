@@ -19,6 +19,8 @@ GRANT SELECT ON ems_gpt.ems_gpt_core_slot_calendar TO 'ems_gpt_hp_app'@'REPLACE_
 -- Optional after DBA applies history.sql (append-only historical recovery):
 GRANT SELECT, INSERT ON ems_gpt.ems_gpt_hp_history_15 TO 'ems_gpt_hp_app'@'REPLACE_APP_HOST';
 GRANT SELECT, INSERT ON ems_gpt.ems_gpt_hp_history_hourly TO 'ems_gpt_hp_app'@'REPLACE_APP_HOST';
+GRANT SELECT, INSERT ON ems_gpt.ems_gpt_hp_history_15_recovery TO 'ems_gpt_hp_app'@'REPLACE_APP_HOST';
+GRANT SELECT, INSERT ON ems_gpt.ems_gpt_hp_history_hourly_recovery TO 'ems_gpt_hp_app'@'REPLACE_APP_HOST';
 
 -- Optional 0.4.8 room-only history (after DBA applies room_history.sql).
 GRANT SELECT, INSERT ON ems_gpt.ems_gpt_hp_room_history TO 'ems_gpt_hp_app'@'REPLACE_APP_HOST';

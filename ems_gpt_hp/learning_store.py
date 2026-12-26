@@ -100,10 +100,22 @@ def reliable_live(row,key):
         return all(row.get(k) is not None for k in ("co_electric_kwh","outdoor_c"))
     raise ValueError("invalid boundary")
 
-def merge_history(live,seed,key):
-    """Deduplicate by UTC boundary, never mix channels or count seed as live."""
+def reliable_history(row,key):
+    """Only complete imported/recovered Recorder rows cover a boundary."""
+    if key=="slot_start_utc":
+        return row.get("mode") not in (None,"UNKNOWN") and all(row.get(k) is not None for k in HP_CHANNELS)
+    if key=="hour_start_utc":
+        return all(row.get(k) is not None for k in ("co_electric_kwh","outdoor_c"))
+    raise ValueError("invalid boundary")
+
+def merge_history(live,seed,key,recovered=()):
+    """Prefer complete recovery over partial seed, then reliable live; never mix rows."""
     if key not in {"slot_start_utc","hour_start_utc"}:raise ValueError("invalid boundary")
     out={aware(r[key]):dict(r) for r in seed}
+    for r in recovered:
+        t=aware(r[key])
+        if t not in out or not reliable_history(out[t],key):
+            out[t]=dict(r)
     for r in live:
         t=aware(r[key])
         if t not in out or reliable_live(r,key):
@@ -261,6 +273,10 @@ class Store:
             ("history_15","slot_start_utc",FLAG_BRIDGED_SOURCE),
             ("history_15","slot_start_utc",QUARTER_SOURCES),
             ("history_hourly","hour_start_utc",HOUR_SOURCE),
+            ("history_15_recovery","slot_start_utc",QUARTER_SOURCE),
+            ("history_15_recovery","slot_start_utc",FLAG_BRIDGED_SOURCE),
+            ("history_15_recovery","slot_start_utc",QUARTER_SOURCES),
+            ("history_hourly_recovery","hour_start_utc",HOUR_SOURCE),
         }:raise ValueError("invalid history SQL target")
         sources=source if isinstance(source,tuple) else (source,)
         try:
@@ -278,14 +294,17 @@ class Store:
             raise ValueError("recovery range")
         result={}
         with self.connection() as conn,conn.cursor() as cur:
-            for live,history,key,step in (
-                ("slot_15","history_15","slot_start_utc",SLOT),
-                ("hourly","history_hourly","hour_start_utc",HOUR)):
+            for live,history,recovery,key,step in (
+                ("slot_15","history_15","history_15_recovery","slot_start_utc",SLOT),
+                ("hourly","history_hourly","history_hourly_recovery","hour_start_utc",HOUR)):
                 args=(sqltime(start),sqltime(end))
                 cur.execute("SELECT * FROM "+PREFIX+live+" WHERE "+key+" >=%s AND "+key+" <%s",args)
                 covered={aware(r[key]) for r in cur.fetchall() if reliable_live(r,key)}
-                cur.execute("SELECT "+key+" FROM "+PREFIX+history+" WHERE "+key+" >=%s AND "+key+" <%s",args)
-                covered.update(aware(r[key]) for r in cur.fetchall())
+                # A partial seed does not cover a window: immutable base rows stay untouched.
+                cur.execute("SELECT * FROM "+PREFIX+history+" WHERE "+key+" >=%s AND "+key+" <%s",args)
+                covered.update(aware(r[key]) for r in cur.fetchall() if reliable_history(r,key))
+                cur.execute("SELECT * FROM "+PREFIX+recovery+" WHERE "+key+" >=%s AND "+key+" <%s",args)
+                covered.update(aware(r[key]) for r in cur.fetchall() if reliable_history(r,key))
                 t=start
                 while t<end:
                     if t not in covered:
@@ -304,8 +323,8 @@ class Store:
         counts=[0,0]
         with self.connection() as conn,conn.cursor() as cur:
             for i,(table,cols,rows,source,align) in enumerate((
-                ("history_15",qcols,quarters,QUARTER_SOURCES,quarter_at),
-                ("history_hourly",hcols,hours,(HOUR_SOURCE,),hour_at))):
+                ("history_15_recovery",qcols,quarters,QUARTER_SOURCES,quarter_at),
+                ("history_hourly_recovery",hcols,hours,(HOUR_SOURCE,),hour_at))):
                 for row in rows:
                     if set(row)!=set(cols) or row["source"] not in source or row[cols[0]]!=align(row[cols[0]]):
                         raise ValueError("invalid recovered row")
@@ -412,7 +431,8 @@ class Store:
                         (sqltime(start),sqltime(end)))
             live=list(cur.fetchall())
             seed=self._history(cur,"history_15","slot_start_utc",start,end,QUARTER_SOURCES)
-            merged=merge_history(live,seed,"slot_start_utc")
+            recovered=self._history(cur,"history_15_recovery","slot_start_utc",start,end,QUARTER_SOURCES)
+            merged=merge_history(live,seed,"slot_start_utc",recovered)
             if self.room_entity is None:return merged
             backfill=self._room_history(cur,start,end,15) or []
             return augment_room_history(merged,live,seed,backfill,"slot_start_utc")
@@ -425,16 +445,23 @@ class Store:
                         (sqltime(start),sqltime(end)))
             live=list(cur.fetchall())
             seed=self._history(cur,"history_hourly","hour_start_utc",start,end,HOUR_SOURCE)
-            merged=merge_history(live,seed,"hour_start_utc")
+            recovered=self._history(cur,"history_hourly_recovery","hour_start_utc",start,end,HOUR_SOURCE)
+            merged=merge_history(live,seed,"hour_start_utc",recovered)
             if self.room_entity is None:return merged
             backfill=self._room_history(cur,start,end,60) or []
             return augment_room_history(merged,live,seed,backfill,"hour_start_utc")
 
     def seed_counts(self,end,days):
+        """Count distinct Recorder history boundaries across seed and recovery stores."""
         start=aware(end)-timedelta(days=days)
         with self.connection() as conn,conn.cursor() as cur:
-            return dict(quarters=self._history(cur,"history_15","slot_start_utc",start,quarter_at(end),QUARTER_SOURCES,count=True),
-                        hours=self._history(cur,"history_hourly","hour_start_utc",start,hour_at(end),HOUR_SOURCE,count=True))
+            qkey="slot_start_utc";hkey="hour_start_utc"
+            quarters=self._history(cur,"history_15",qkey,start,quarter_at(end),QUARTER_SOURCES)
+            quarters+=self._history(cur,"history_15_recovery",qkey,start,quarter_at(end),QUARTER_SOURCES)
+            hours=self._history(cur,"history_hourly",hkey,start,hour_at(end),HOUR_SOURCE)
+            hours+=self._history(cur,"history_hourly_recovery",hkey,start,hour_at(end),HOUR_SOURCE)
+            return dict(quarters=len({aware(r[qkey]) for r in quarters}),
+                        hours=len({aware(r[hkey]) for r in hours}))
 
     def latest_run(self):
         with self.connection() as conn,conn.cursor() as cur:
@@ -525,9 +552,16 @@ class Store:
                 run["history_counts"]=r.get("history_counts",{})
                 run["room_history_counts"]=r.get("room_history_counts",{})
                 run["data_origin"]=r.get("data_origin")
-            seed=dict(quarters=self._history(cur,"history_15","slot_start_utc",aware(now)-timedelta(days=40),quarter_at(now),QUARTER_SOURCES,count=True),
-                      hours=self._history(cur,"history_hourly","hour_start_utc",aware(now)-timedelta(days=40),hour_at(now),HOUR_SOURCE,count=True))
-            bridged=self._history(cur,"history_15","slot_start_utc",aware(now)-timedelta(days=40),quarter_at(now),FLAG_BRIDGED_SOURCE,count=True)
+            history_start=aware(now)-timedelta(days=40)
+            quarter_rows=self._history(cur,"history_15","slot_start_utc",history_start,quarter_at(now),QUARTER_SOURCES)
+            quarter_rows+=self._history(cur,"history_15_recovery","slot_start_utc",history_start,quarter_at(now),QUARTER_SOURCES)
+            hour_rows=self._history(cur,"history_hourly","hour_start_utc",history_start,hour_at(now),HOUR_SOURCE)
+            hour_rows+=self._history(cur,"history_hourly_recovery","hour_start_utc",history_start,hour_at(now),HOUR_SOURCE)
+            seed=dict(quarters=len({aware(r["slot_start_utc"]) for r in quarter_rows}),
+                      hours=len({aware(r["hour_start_utc"]) for r in hour_rows}))
+            bridged_rows=self._history(cur,"history_15","slot_start_utc",history_start,quarter_at(now),FLAG_BRIDGED_SOURCE)
+            bridged_rows+=self._history(cur,"history_15_recovery","slot_start_utc",history_start,quarter_at(now),FLAG_BRIDGED_SOURCE)
+            bridged=len({aware(r["slot_start_utc"]) for r in bridged_rows})
             return {"seed_history":seed,"flag_bridged_quarters_40d":bridged,"latest_sample":sample,"latest_slot":slot,"today":day,"coverage_40d":coverage,
                     "latest_model":model,"latest_run":run,"core_calendar":self.core_status,
                     "room_coverage":self._room_coverage(cur,now)}

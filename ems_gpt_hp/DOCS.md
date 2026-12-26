@@ -1,4 +1,4 @@
-# EMS-GPT HP 0.4.9 — Home Assistant, tryb uczenia
+# EMS-GPT HP 0.4.10 — Home Assistant, tryb uczenia
 
 **Wyłącznie odczyt i badania.** Panasonic Aquarea K, WH-SDC0309K3E5 +
 WH-UDZ07KE5 (KIT-WC07K3E5). Raspberry Pi 5 (aarch64) oraz amd64.
@@ -9,7 +9,7 @@ WH-UDZ07KE5 (KIT-WC07K3E5). Raspberry Pi 5 (aarch64) oraz amd64.
    konfiguracji Core (domyślnie `core-mariadb:3306/ems_gpt`).
    Nie zmieniaj konfiguracji Core.
 2. Jako administrator SQL w **istniejącej bazie** sprawdź nazwy nowych tabel
-   i zastosuj `sql/schema.sql` oraz opcjonalnie `sql/history.sql`, np. z klienta MariaDB:
+   i zastosuj `sql/schema.sql`, opcjonalnie `sql/history.sql`, a przy odzysku częściowych rekordów także `sql/history_recovery.sql`, np. z klienta MariaDB:
    `mariadb -h HOST -u ADMIN -p ems_gpt < schema.sql`.
    DDL jest addytywne i powtarzalne; jeśli tabela o jednej z tych nazw
    istnieje z innym schematem, przerwij przed wykonaniem. Skrypt nie tworzy
@@ -23,7 +23,7 @@ WH-UDZ07KE5 (KIT-WC07K3E5). Raspberry Pi 5 (aarch64) oraz amd64.
 4. W Home Assistant otwórz Ustawienia → Aplikacje (dodatki) → Sklep,
    wybierz menu ⋮ → Repozytoria i dodaj
    `https://github.com/olo257/ems-gpt-hp`.
-   Po odświeżeniu sklepu wybierz **EMS-GPT HP**, wersja 0.4.9, i zainstaluj.
+   Po odświeżeniu sklepu wybierz **EMS-GPT HP**, wersja 0.4.10, i zainstaluj.
    Instalacja bez poświadczeń Git wymaga publicznie dostępnego repozytorium.
    Alternatywa lokalna: rozpakuj paczkę tak, aby w HA OS istniał katalog
    `/addons/ems_gpt_hp/` z config.yaml, Dockerfile, plikami .py, sql i webui.
@@ -153,16 +153,18 @@ i dwunastu średnich 5-min dla każdego zapisywanego kanału, w tym CO elektrycz
 i temperatura zewnętrzna. Średnie mocy kW są energią kWh dla pełnej godziny.
 Natywne średnie nie dowodzą ciągłości odczytów wewnątrz pięciu minut.
 
-Zapis tylko do istniejących `ems_gpt_hp_history_15` i `ems_gpt_hp_history_hourly`
-z oznaczeniem `HA_RECORDER_5MIN` / `HA_RECORDER_HOUR` lub `HA_RECORDER_5MIN_FLAG_BRIDGED` dla opisanego wyjątku. Wymagane SELECT + INSERT.
-Klucz UTC, powtórzenie błędu 1062 nie nadpisuje rekordu; inne błędy są zgłaszane.
-Istniejący rekord historyczny (także częściowy import DBA) nigdy nie zostaje
-zmieniony; pełny pomiar bieżący ma priorytet w widokach i uczeniu. Nie zmienia
-próbek, agregatów dobowych, wskaźnika ciągłości ani Core. Po restarcie ponowny
-skan jest bezpieczny, a po odzysku kwadransów wcześniejszy niewystarczający model
-może być ponownie przeliczony. Jeśli Recorder nie ma danych lub baza jest
-niedostępna, luka pozostaje widoczna; kolejne cykle ponawiają próbę.
-WebUI Jakość danych pokazuje stan, ostatni cykl, liczniki od uruchomienia i błąd.
+Poprawka odzysku zapisuje kompletne rekordy do osobnych tabel
+`ems_gpt_hp_history_15_recovery` i `ems_gpt_hp_history_hourly_recovery`
+(z `sql/history_recovery.sql`). Tabele bazowe pozostają niezmienione.
+Niekompletny import nie zasłania już celu Recorder; pełny pomiar bieżący ma
+pierwszeństwo. Widoki i uczenie wybierają cały kompletny wiersz odzyskany nad
+częściowym seedem, bez łączenia wartości z różnych źródeł. Wymagane są SELECT
+i INSERT do obu tabel uzupełnień oraz istniejących tabel historycznych.
+Błąd 1062 oznacza ponowienie tego samego klucza bez nadpisania; inne błędy są
+raportowane. Nie zmienia próbek minutowych, agregatów dobowych, wskaźnika
+ciągłości ani Core. Bez nowych tabel odzysk Recorder zgłosi błąd SQL do czasu,
+aż DBA zastosuje DDL i granty.
+
 
 ## Krótkie przerwy komunikacyjne flag (0.4.9)
 
@@ -187,8 +189,7 @@ ale starsza wersja nie interpretuje nowego oznaczenia źródła.
 ## Start z historią (opcjonalny, bez zmian Core)
 
 Dla istniejącej instalacji 0.4.0 nie zmieniaj hasła, konta ani tabel
-żywego kolektora. DBA tworzy tylko dwie dodatkowe tabele z `sql/history.sql`
-i nadaje istniejącemu kontu HP SELECT oraz INSERT do nich (dla wszystkich istniejących hostów konta). Bez UPDATE, DELETE i nowych uprawnień Core.
+żywego kolektora. DBA tworzy dwie tabele z `sql/history.sql`; dla odzysku częściowych rekordów dodatkowo stosuje `sql/history_recovery.sql`. Nadaje istniejącemu kontu HP SELECT oraz INSERT do tabel bazowych i uzupełnień (dla wszystkich istniejących hostów konta). Bez UPDATE, DELETE i nowych uprawnień Core. Zapytania diagnostyczne wyłącznie SELECT są w `sql/diagnose_partial_history.sql`.
 Jeśli tabel nie ma, aplikacja nadal zbiera i uczy się z pomiarów bieżących.
 
 Eksportuj średnie Recorder w natywnych interwałach 5 min i 60 min,
