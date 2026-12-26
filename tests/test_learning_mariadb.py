@@ -21,7 +21,8 @@ class MariaDBIntegration(unittest.TestCase):
             c.execute("CREATE TABLE ems_gpt_core_slot_calendar (slot_id VARCHAR(32) PRIMARY KEY, slot_start_utc DATETIME(6) UNIQUE)")
             c.execute("INSERT INTO ems_gpt_core_slot_calendar VALUES (%s,%s)",("core-quarter-test",START.replace(tzinfo=None)))
             for _ in range(2):
-                for statement in ((root/"schema.sql").read_text()+"\n"+(root/"history.sql").read_text()+"\n"+(root/"room_history.sql").read_text()).split(";"):
+                for statement in ((root/"schema.sql").read_text()+"\n"+(root/"history.sql").read_text()+"\n"+
+                                   (root/"history_recovery.sql").read_text()+"\n"+(root/"room_history.sql").read_text()).split(";"):
                     if statement.strip():c.execute(statement)
             spec=(root/"grants.example.sql").read_text().replace("REPLACE_APP_HOST","%").replace(
                "REPLACE_STRONG_PASSWORD","test-hp-only").replace("ON ems_gpt.","ON ems_gpt_hp_ci.")
@@ -87,12 +88,20 @@ class MariaDBIntegration(unittest.TestCase):
                           "UPDATE ems_gpt_hp_history_hourly SET co_electric_kwh=0"):
             with self.assertRaises(self.pymysql.MySQLError):
                 with s.connection() as conn,conn.cursor() as cur:cur.execute(statement)
-        # Actual application account has INSERT only for existing history.
+        # A partial immutable seed must remain recoverable into the sidecar table.
         from ems_gpt_hp.recorder_recovery import recover_rows
-        qnew,hnew=recover_rows(*fixture(12),START,{"quarters":{START+timedelta(minutes=15)},"hour":True},START+timedelta(hours=2))
+        target=START+timedelta(minutes=15)
+        with self.admin.cursor() as c:
+            c.execute("INSERT INTO ems_gpt_hp_history_15 (slot_start_utc,mode,source,imported_at_utc) VALUES (%s,%s,%s,%s)",
+                      (target.replace(tzinfo=None),"UNKNOWN",QUARTER_SOURCE,(target+timedelta(hours=1)).replace(tzinfo=None)))
+        self.assertIn(target,s.recovery_targets(START,START+timedelta(hours=1))[START]["quarters"])
+        qnew,hnew=recover_rows(*fixture(12),START,{"quarters":{target},"hour":True},START+timedelta(hours=2))
         self.assertEqual(s.insert_recovered_history(qnew,hnew),{"quarters":1,"hours":0})
         self.assertEqual(s.insert_recovered_history(qnew,hnew),{"quarters":0,"hours":0})
-        self.assertEqual(s.quarters(START+timedelta(minutes=30),1)[1]["source"],QUARTER_SOURCE)
+        recovered=s.quarters(START+timedelta(minutes=30),1)[1]
+        self.assertEqual(recovered["source"],QUARTER_SOURCE)
+        self.assertIsNotNone(recovered["electric"])
+        self.assertEqual(s.continuity(START+timedelta(minutes=31))["missing_minutes"],45)
         self.assertEqual(s.continuity(START+timedelta(minutes=31))["missing_minutes"],45)
         # Native hourly append in a different isolated test window.
         later=START+timedelta(hours=1)
