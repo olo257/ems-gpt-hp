@@ -1,3 +1,7 @@
+# 0.4.7
+
+- Wydłużenie ważności bieżącego poprawnego stanu temperatury salonu z 6 do 12 godzin od ostatniego raportu Zigbee, włącznie. Powyżej limitu wartość wyłącznie do wyświetlenia. Pozostałe kanały, SQL, Core i sterowanie bez zmian.
+
 # 0.4.6
 
 - Temperatura salonu: poprawny stan raportowany zdarzeniowo przez ZHA jest ważny do 6 h, włącznie; bez fałszywego alarmu, z zachowaniem faktycznego czasu raportu. Po przekroczeniu 6 h wartość nie wchodzi do uczenia. Pozostałe kanały, SQL, Core i sterowanie bez zmian.
