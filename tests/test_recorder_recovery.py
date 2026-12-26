@@ -98,12 +98,18 @@ class RecoveryRows(unittest.TestCase):
         d,e=RecorderReader("test",MAPPING,request=read_reply,state_reader=lambda *_:ss).window(START)
         self.assertNotIn("electric",d["five"])
         self.assertEqual(recover_rows(d,e,START,TARGET,NOW),([],[]))
-    def test_seed_does_not_replace_reliable_live(self):
+    def test_recovered_row_replaces_partial_seed_but_not_reliable_live(self):
         q,h=recover_rows(*fixture(12),START,TARGET,NOW)
+        partial=dict(q[0],electric=None,mode="UNKNOWN")
+        merged=merge_history([], [partial], "slot_start_utc", q)
+        self.assertEqual(merged[0]["source"],QUARTER_SOURCE)
+        self.assertEqual(merged[0]["electric"],q[0]["electric"])
         live=aggregate_slot(minutes(),START)
-        self.assertEqual(merge_history([live],q,"slot_start_utc")[0]["source"],"HA_MINUTE_SNAPSHOT")
+        merged=merge_history([live], [partial], "slot_start_utc", q)
+        self.assertEqual(merged[0]["source"],"HA_MINUTE_SNAPSHOT")
         live["electric"]=None
-        self.assertEqual(merge_history([live],q,"slot_start_utc")[0]["source"],QUARTER_SOURCE)
+        merged=merge_history([live], [partial], "slot_start_utc", q)
+        self.assertEqual(merged[0]["source"],QUARTER_SOURCE)
 
 class Scheduler(unittest.TestCase):
     def setUp(self):
@@ -181,17 +187,25 @@ class SQL(unittest.TestCase):
             self.assertEqual(self.store.insert_recovered_history(self.q,self.h),{"quarters":4,"hours":1})
             for call in self.cur.execute.call_args_list:
                 sql=call.args[0]
-                self.assertTrue(sql.startswith(("INSERT INTO ems_gpt_hp_history_15","INSERT INTO ems_gpt_hp_history_hourly")))
+                self.assertTrue(sql.startswith(("INSERT INTO ems_gpt_hp_history_15_recovery","INSERT INTO ems_gpt_hp_history_hourly_recovery")))
                 self.assertNotIn("UPDATE",sql);self.assertNotIn("IGNORE",sql)
             self.cur.execute.side_effect=self.integrity(1062,"duplicate")
             self.assertEqual(self.store.insert_recovered_history(self.q,self.h),{"quarters":0,"hours":0})
             self.cur.execute.side_effect=self.integrity(1048,"null")
             with self.assertRaises(self.integrity):self.store.insert_recovered_history(self.q,self.h)
-    def test_targets_exclude_existing_seed_and_reliable_live(self):
-        self.cur.fetchall.side_effect=[[aggregate_slot(minutes(),START)], [{"slot_start_utc":START+Q}],
-                                      [],[{"hour_start_utc":START}]]
+    def test_targets_recover_partial_seed_and_skip_complete_seed_or_live(self):
+        complete_quarter=dict(self.q[0],slot_start_utc=START+Q)
+        complete_hour={"hour_start_utc":START,"co_electric_kwh":1.0,"outdoor_c":4.0}
+        self.cur.fetchall.side_effect=[
+            [aggregate_slot(minutes(),START)],
+            [{"slot_start_utc":START},complete_quarter],
+            [],
+            [],
+            [complete_hour],
+            [],
+        ]
         targets=self.store.recovery_targets(START,START+H)
-        self.assertEqual(targets,{START:{"quarters":{START+2*Q,START+3*Q},"hour":False}})
+        self.assertEqual(targets,{START:{"quarters":{START,START+2*Q,START+3*Q},"hour":False}})
     def test_permission_failure_not_swallowed(self):
         self.cur.execute.side_effect=Exception(1142,"denied")
         with self.assertRaises(Exception):self.store.recovery_targets(START,START+H)
