@@ -1,3 +1,9 @@
+# 0.4.10
+
+- Częściowy rekord historyczny nie blokuje już odzysku Recorder. Kompletne rekordy trafiają do osobnych tabel append-only; istniejące rekordy i tabele pozostają niezmienione.
+- Uczenie, prognozy i liczniki pokrycia uwzględniają odzyskane klucze UTC; pełny pomiar live pozostaje nadrzędny.
+- DBA: zastosuj `sql/history_recovery.sql` i SELECT/INSERT grants do dwóch tabel uzupełnień.
+
 # 0.4.9
 
 - Automatyczny odzysk kwadransów ze stanami `unknown` do 5 s, tylko przy pełnych natywnych statystykach wszystkich kanałów HP, identycznym stanie przed/po i stabilności wszystkich sześciu flag. Limit 5 s sumy przedziałów bez podwójnego liczenia równoczesnych przerw.
