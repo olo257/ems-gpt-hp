@@ -103,7 +103,6 @@ class MariaDBIntegration(unittest.TestCase):
         self.assertEqual(recovered["source"],QUARTER_SOURCE)
         self.assertIsNotNone(recovered["electric"])
         self.assertEqual(s.continuity(START+timedelta(minutes=31))["missing_minutes"],45)
-        self.assertEqual(s.continuity(START+timedelta(minutes=31))["missing_minutes"],45)
         # Native hourly append in a different isolated test window.
         later=START+timedelta(hours=1)
         self.assertEqual(s.insert_recovered_history([], [dict(hnew[0],hour_start_utc=later)]),{"quarters":0,"hours":1})
