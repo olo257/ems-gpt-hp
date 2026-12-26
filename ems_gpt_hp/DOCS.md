@@ -189,7 +189,7 @@ ale starsza wersja nie interpretuje nowego oznaczenia źródła.
 ## Start z historią (opcjonalny, bez zmian Core)
 
 Dla istniejącej instalacji 0.4.0 nie zmieniaj hasła, konta ani tabel
-żywego kolektora. DBA tworzy dwie tabele z `sql/history.sql`; dla odzysku częściowych rekordów dodatkowo stosuje `sql/history_recovery.sql`. Nadaje istniejącemu kontu HP SELECT oraz INSERT do tabel bazowych i uzupełnień (dla wszystkich istniejących hostów konta). Bez UPDATE, DELETE i nowych uprawnień Core.
+żywego kolektora. DBA tworzy dwie tabele z `sql/history.sql`; dla odzysku częściowych rekordów dodatkowo stosuje `sql/history_recovery.sql`. Nadaje istniejącemu kontu HP SELECT oraz INSERT do tabel bazowych i uzupełnień (dla wszystkich istniejących hostów konta). Bez UPDATE, DELETE i nowych uprawnień Core. Zapytania diagnostyczne wyłącznie SELECT są w `sql/diagnose_partial_history.sql`.
 Jeśli tabel nie ma, aplikacja nadal zbiera i uczy się z pomiarów bieżących.
 
 Eksportuj średnie Recorder w natywnych interwałach 5 min i 60 min,
