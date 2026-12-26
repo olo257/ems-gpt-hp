@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock,patch
 from ems_gpt_hp.recorder_recovery import RecorderReader, RecoveryWorker, recover_rows, STATS, MAX_HOURS, request_json
 from ems_gpt_hp.learning_app import Status
-from ems_gpt_hp.learning_store import Store,DBConfig,merge_history
+from ems_gpt_hp.learning_store import Store,DBConfig,RecoverySchemaMissing,merge_history
 from ems_gpt_hp.learning_data import aggregate_slot
 from ems_gpt_hp.history_seed import QUARTER_SOURCE,HOUR_SOURCE
 from test_history_seed import fixture
@@ -156,6 +156,13 @@ class Scheduler(unittest.TestCase):
         self.assertEqual(self.s.get()["database"],"CONNECTED")
         self.clock[0]+=Q;self.r.window.side_effect=None
         self.worker.tick();self.assertEqual(self.s.get()["recovery"],"IDLE")
+    def test_missing_recovery_schema_has_actionable_status(self):
+        self.store.recovery_targets.side_effect=RecoverySchemaMissing("missing recovery tables")
+        self.worker.tick()
+        self.assertEqual(self.s.get()["recovery"],"ERROR")
+        self.assertEqual(self.s.get()["recovery_error_code"],"RECOVERY_SCHEMA_REQUIRED")
+        self.r.window.assert_not_called()
+        self.store.insert_recovered_history.assert_not_called()
     def test_sql_failure_no_false_counts(self):
         self.store.insert_recovered_history.side_effect=RuntimeError("lock")
         self.worker.tick()
@@ -209,6 +216,12 @@ class SQL(unittest.TestCase):
         ]
         targets=self.store.recovery_targets(START,START+H)
         self.assertEqual(targets,{START:{"quarters":{START+Q,START+3*Q},"hour":False}})
+    def test_missing_recovery_table_is_classified(self):
+        def missing_sidecar(sql,*args):
+            if "history_15_recovery" in sql:
+                raise Exception(1146,"missing table")
+        self.cur.execute.side_effect=missing_sidecar
+        with self.assertRaises(RecoverySchemaMissing):self.store.recovery_targets(START,START+H)
     def test_permission_failure_not_swallowed(self):
         self.cur.execute.side_effect=Exception(1142,"denied")
         with self.assertRaises(Exception):self.store.recovery_targets(START,START+H)
