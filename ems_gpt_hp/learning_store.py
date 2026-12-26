@@ -552,9 +552,16 @@ class Store:
                 run["history_counts"]=r.get("history_counts",{})
                 run["room_history_counts"]=r.get("room_history_counts",{})
                 run["data_origin"]=r.get("data_origin")
-            seed=dict(quarters=self._history(cur,"history_15","slot_start_utc",aware(now)-timedelta(days=40),quarter_at(now),QUARTER_SOURCES,count=True),
-                      hours=self._history(cur,"history_hourly","hour_start_utc",aware(now)-timedelta(days=40),hour_at(now),HOUR_SOURCE,count=True))
-            bridged=self._history(cur,"history_15","slot_start_utc",aware(now)-timedelta(days=40),quarter_at(now),FLAG_BRIDGED_SOURCE,count=True)
+            history_start=aware(now)-timedelta(days=40)
+            quarter_rows=self._history(cur,"history_15","slot_start_utc",history_start,quarter_at(now),QUARTER_SOURCES)
+            quarter_rows+=self._history(cur,"history_15_recovery","slot_start_utc",history_start,quarter_at(now),QUARTER_SOURCES)
+            hour_rows=self._history(cur,"history_hourly","hour_start_utc",history_start,hour_at(now),HOUR_SOURCE)
+            hour_rows+=self._history(cur,"history_hourly_recovery","hour_start_utc",history_start,hour_at(now),HOUR_SOURCE)
+            seed=dict(quarters=len({aware(r["slot_start_utc"]) for r in quarter_rows}),
+                      hours=len({aware(r["hour_start_utc"]) for r in hour_rows}))
+            bridged_rows=self._history(cur,"history_15","slot_start_utc",history_start,quarter_at(now),FLAG_BRIDGED_SOURCE)
+            bridged_rows+=self._history(cur,"history_15_recovery","slot_start_utc",history_start,quarter_at(now),FLAG_BRIDGED_SOURCE)
+            bridged=len({aware(r["slot_start_utc"]) for r in bridged_rows})
             return {"seed_history":seed,"flag_bridged_quarters_40d":bridged,"latest_sample":sample,"latest_slot":slot,"today":day,"coverage_40d":coverage,
                     "latest_model":model,"latest_run":run,"core_calendar":self.core_status,
                     "room_coverage":self._room_coverage(cur,now)}
