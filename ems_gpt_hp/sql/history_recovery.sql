@@ -1,6 +1,6 @@
 -- DBA only. Immutable Recorder recovery rows for UTC keys already occupied by
 -- incomplete imports in history.sql. Runtime uses SELECT and INSERT only.
--- Apply after history.sql; never alters or deletes existing historical rows.
+-- Apply after history.sql. Existing historical rows remain unchanged.
 CREATE TABLE IF NOT EXISTS ems_gpt_hp_history_15_recovery (
  slot_start_utc DATETIME(6) PRIMARY KEY,
  outdoor DOUBLE NULL, inlet DOUBLE NULL, outlet DOUBLE NULL,
