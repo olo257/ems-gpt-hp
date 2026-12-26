@@ -194,18 +194,21 @@ class SQL(unittest.TestCase):
             self.cur.execute.side_effect=self.integrity(1048,"null")
             with self.assertRaises(self.integrity):self.store.insert_recovered_history(self.q,self.h)
     def test_targets_recover_partial_seed_and_skip_complete_seed_or_live(self):
-        complete_quarter=dict(self.q[0],slot_start_utc=START+Q)
+        from ems_gpt_hp.learning_data import HP_CHANNELS
+        partial_quarter={"slot_start_utc":START+Q}
+        complete_quarter={"slot_start_utc":START+2*Q,"mode":"HEAT",
+                          **{k:1.0 for k in HP_CHANNELS}}
         complete_hour={"hour_start_utc":START,"co_electric_kwh":1.0,"outdoor_c":4.0}
         self.cur.fetchall.side_effect=[
             [aggregate_slot(minutes(),START)],
-            [{"slot_start_utc":START},complete_quarter],
+            [partial_quarter,complete_quarter],
             [],
             [],
             [complete_hour],
             [],
         ]
         targets=self.store.recovery_targets(START,START+H)
-        self.assertEqual(targets,{START:{"quarters":{START,START+2*Q,START+3*Q},"hour":False}})
+        self.assertEqual(targets,{START:{"quarters":{START+Q,START+3*Q},"hour":False}})
     def test_permission_failure_not_swallowed(self):
         self.cur.execute.side_effect=Exception(1142,"denied")
         with self.assertRaises(Exception):self.store.recovery_targets(START,START+H)
