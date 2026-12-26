@@ -153,16 +153,18 @@ i dwunastu średnich 5-min dla każdego zapisywanego kanału, w tym CO elektrycz
 i temperatura zewnętrzna. Średnie mocy kW są energią kWh dla pełnej godziny.
 Natywne średnie nie dowodzą ciągłości odczytów wewnątrz pięciu minut.
 
-Zapis tylko do istniejących `ems_gpt_hp_history_15` i `ems_gpt_hp_history_hourly`
-z oznaczeniem `HA_RECORDER_5MIN` / `HA_RECORDER_HOUR` lub `HA_RECORDER_5MIN_FLAG_BRIDGED` dla opisanego wyjątku. Wymagane SELECT + INSERT.
-Klucz UTC, powtórzenie błędu 1062 nie nadpisuje rekordu; inne błędy są zgłaszane.
-Istniejący rekord historyczny (także częściowy import DBA) nigdy nie zostaje
-zmieniony; pełny pomiar bieżący ma priorytet w widokach i uczeniu. Nie zmienia
-próbek, agregatów dobowych, wskaźnika ciągłości ani Core. Po restarcie ponowny
-skan jest bezpieczny, a po odzysku kwadransów wcześniejszy niewystarczający model
-może być ponownie przeliczony. Jeśli Recorder nie ma danych lub baza jest
-niedostępna, luka pozostaje widoczna; kolejne cykle ponawiają próbę.
-WebUI Jakość danych pokazuje stan, ostatni cykl, liczniki od uruchomienia i błąd.
+Poprawka odzysku zapisuje kompletne rekordy do osobnych tabel
+`ems_gpt_hp_history_15_recovery` i `ems_gpt_hp_history_hourly_recovery`
+(z `sql/history_recovery.sql`). Tabele bazowe pozostają niezmienione.
+Niekompletny import nie zasłania już celu Recorder; pełny pomiar bieżący ma
+pierwszeństwo. Widoki i uczenie wybierają cały kompletny wiersz odzyskany nad
+częściowym seedem, bez łączenia wartości z różnych źródeł. Wymagane są SELECT
+i INSERT do obu tabel uzupełnień oraz istniejących tabel historycznych.
+Błąd 1062 oznacza ponowienie tego samego klucza bez nadpisania; inne błędy są
+raportowane. Nie zmienia próbek minutowych, agregatów dobowych, wskaźnika
+ciągłości ani Core. Bez nowych tabel odzysk Recorder zgłosi błąd SQL do czasu,
+aż DBA zastosuje DDL i granty.
+
 
 ## Krótkie przerwy komunikacyjne flag (0.4.9)
 
@@ -187,8 +189,7 @@ ale starsza wersja nie interpretuje nowego oznaczenia źródła.
 ## Start z historią (opcjonalny, bez zmian Core)
 
 Dla istniejącej instalacji 0.4.0 nie zmieniaj hasła, konta ani tabel
-żywego kolektora. DBA tworzy tylko dwie dodatkowe tabele z `sql/history.sql`
-i nadaje istniejącemu kontu HP SELECT oraz INSERT do nich (dla wszystkich istniejących hostów konta). Bez UPDATE, DELETE i nowych uprawnień Core.
+żywego kolektora. DBA tworzy dwie tabele z `sql/history.sql`; dla odzysku częściowych rekordów dodatkowo stosuje `sql/history_recovery.sql`. Nadaje istniejącemu kontu HP SELECT oraz INSERT do tabel bazowych i uzupełnień (dla wszystkich istniejących hostów konta). Bez UPDATE, DELETE i nowych uprawnień Core.
 Jeśli tabel nie ma, aplikacja nadal zbiera i uczy się z pomiarów bieżących.
 
 Eksportuj średnie Recorder w natywnych interwałach 5 min i 60 min,
