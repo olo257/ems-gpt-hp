@@ -452,10 +452,16 @@ class Store:
             return augment_room_history(merged,live,seed,backfill,"hour_start_utc")
 
     def seed_counts(self,end,days):
+        """Count distinct Recorder history boundaries across seed and recovery stores."""
         start=aware(end)-timedelta(days=days)
         with self.connection() as conn,conn.cursor() as cur:
-            return dict(quarters=self._history(cur,"history_15","slot_start_utc",start,quarter_at(end),QUARTER_SOURCES,count=True),
-                        hours=self._history(cur,"history_hourly","hour_start_utc",start,hour_at(end),HOUR_SOURCE,count=True))
+            qkey="slot_start_utc";hkey="hour_start_utc"
+            quarters=self._history(cur,"history_15",qkey,start,quarter_at(end),QUARTER_SOURCES)
+            quarters+=self._history(cur,"history_15_recovery",qkey,start,quarter_at(end),QUARTER_SOURCES)
+            hours=self._history(cur,"history_hourly",hkey,start,hour_at(end),HOUR_SOURCE)
+            hours+=self._history(cur,"history_hourly_recovery",hkey,start,hour_at(end),HOUR_SOURCE)
+            return dict(quarters=len({aware(r[qkey]) for r in quarters}),
+                        hours=len({aware(r[hkey]) for r in hours}))
 
     def latest_run(self):
         with self.connection() as conn,conn.cursor() as cur:
