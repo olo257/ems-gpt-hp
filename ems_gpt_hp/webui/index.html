@@ -145,6 +145,25 @@
         <p class="footnote">Próbki czekające na zapis nie są jeszcze lukami trwałymi. Kolejka zachowuje oryginalny czas pomiaru i jest opróżniana po zatwierdzeniu transakcji MariaDB.</p>
       </article>
       <article class="card">
+        <h2>Historia temperatury salonu</h2>
+        <p id="roomCoverageAlarm" class="notice" role="status">Oczekiwanie na kontrolę historii.</p>
+        <dl class="stats">
+          <div><dt>Kwadranse z temperaturą (24 h)</dt><dd id="roomCoverage">—</dd></div>
+          <div><dt>Oryginalne pomiary</dt><dd id="roomCoverageLive">—</dd></div>
+          <div><dt>Uzupełnienia Recorder</dt><dd id="roomCoverageRecorder">—</dd></div>
+          <div><dt>Brakujące kwadranse</dt><dd id="roomCoverageMissing">—</dd></div>
+          <div><dt>Okno (czas lokalny)</dt><dd id="roomCoverageWindow">—</dd></div>
+          <div><dt>Stan niezależnego odzysku</dt><dd id="roomRecoveryState">—</dd></div>
+          <div><dt>Odzyskane kwadranse od uruchomienia</dt><dd id="roomRecoveryQuarters">—</dd></div>
+          <div><dt>Odzyskane godziny od uruchomienia</dt><dd id="roomRecoveryHours">—</dd></div>
+          <div><dt>Ostatnie sprawdzenie</dt><dd id="roomRecoveryChecked">—</dd></div>
+          <div><dt>Nieodzyskane rekordy ostatniego cyklu</dt><dd id="roomRecoveryMissing">—</dd></div>
+          <div><dt>Okna do sprawdzenia</dt><dd id="roomRecoveryPending">—</dd></div>
+          <div><dt>Błąd odzysku salonu</dt><dd id="roomRecoveryError">—</dd></div>
+        </dl>
+        <p class="footnote">24 zamknięte godziny z buforem Recordera: poprawna temperatura nie oznacza kompletności CO. Uzupełnienia nie są próbkami minutowymi i nie zmieniają oryginalnych danych.</p>
+      </article>
+      <article class="card">
         <h2>Odzyskiwanie historii z Recorder</h2>
         <dl class="stats">
           <div><dt>Stan odzysku</dt><dd id="recoveryState">—</dd></div>

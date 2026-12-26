@@ -59,6 +59,17 @@ function renderStatus(s){
   put("researchError",s.research_error_code||"Brak");
   put("db",label(s.database));put("collector",label(s.collector));put("errorCode",s.last_error_code||"Brak");put("pollTime",date(s.last_poll_utc));
   const d=s.data||{},sample=d.latest_sample||{},q=d.latest_slot||{},day=d.today||{},cov=d.coverage_40d||{},run=d.latest_run||{},metrics=run.metrics||{},model=d.latest_model||{};
+  const rc=d.room_coverage||{},rcAlarm=$("roomCoverageAlarm");
+  const covered=typeof rc.available_quarters==="number"&&typeof rc.expected_quarters==="number";
+  rcAlarm.className="notice "+(!covered?"":rc.missing_quarters===0&&rc.schema_available?"ok":"warn");
+  rcAlarm.textContent=!covered?"Brak kontroli historii":!rc.schema_available?"Brak tabeli lub uprawnień odzysku salonu":rc.missing_quarters===0?"Historia temperatury kompletna":"Pozostały luki temperatury salonu";
+  put("roomCoverage",covered?rc.available_quarters+" / "+rc.expected_quarters:"—");
+  put("roomCoverageLive",fmt(rc.live_quarters,0));put("roomCoverageRecorder",fmt(rc.recorder_quarters,0));
+  put("roomCoverageMissing",fmt(rc.missing_quarters,0));put("roomCoverageWindow",rc.start_utc&&rc.end_utc?date(rc.start_utc)+" – "+date(rc.end_utc):"—");
+  put("roomRecoveryState",s.room_recovery==="IDLE"?"Brak nowych luk":label(s.room_recovery));
+  put("roomRecoveryQuarters",fmt(s.room_recovery_imported?.quarters,0));put("roomRecoveryHours",fmt(s.room_recovery_imported?.hours,0));
+  put("roomRecoveryChecked",date(s.room_recovery_checked_utc));put("roomRecoveryError",s.room_recovery_error_code||"Brak");
+  put("roomRecoveryMissing",fmt(s.room_recovery_unrecoverable,0));put("roomRecoveryPending",fmt(s.room_recovery_pending,0));
   for(const k of ["outdoor","heat","electric"])put(k,fmt(sample[k],k==="heat"||k==="electric"?2:1));
   // A held valid HA room state can be learning input without a new Zigbee report.
   const room=sample.quality?.room_report;
@@ -100,7 +111,7 @@ async function refresh(){
     put("historyEmpty",history.some(r=>r.co_electric_kwh!==null||r.co_thermal_kwh!==null)?"":"Brak pełnych godzin z pomiarami.");
     put("forecastEmpty",forecast.some(r=>r.candidate_kwh!==null)?"":"Brak wiarygodnej prognozy — aplikacja gromadzi historię.");
     put("forecastIssued",f.batch?"Wydano: "+date(f.batch.issued_at_utc)+" · "+label(f.batch.status)+(f.batch.source==="PAST_MEASUREMENTS_WITH_HA_RECORDER"?" · historia Recorder":""):"—");draw();
-  }catch(e){if(mine!==generation)return;connected=false;renderStatus({version:"0.4.7",database:"READ_UNAVAILABLE",continuity_status:"READ_ERROR"});clearData()}
+  }catch(e){if(mine!==generation)return;connected=false;renderStatus({version:"0.4.8",database:"READ_UNAVAILABLE",continuity_status:"READ_ERROR"});clearData()}
 }
 for(const button of document.querySelectorAll("[data-tab]"))button.addEventListener("click",()=>{for(const other of document.querySelectorAll("[data-tab]")){const selected=other===button;other.classList.toggle("active",selected);other.setAttribute("aria-selected",String(selected));$(other.dataset.tab).classList.toggle("hidden",!selected)}draw()});
 for(const button of document.querySelectorAll("[data-hours]"))button.addEventListener("click",()=>{hours=Number(button.dataset.hours);for(const b of document.querySelectorAll("[data-hours]"))b.classList.toggle("active",b===button);refresh()});

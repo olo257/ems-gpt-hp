@@ -12,12 +12,21 @@ import re
 import uuid
 from .learning_data import (aware, sqltime, minute_at, quarter_at, hour_at, day_bounds,
                             aggregate_slot, summarize, NUMERIC, FLAGS, ENERGY_KEYS, HOUR, MINUTE, UTC)
-from .data import SLOT
+from .data import SLOT, scalar
 from .history_seed import QUARTER_SOURCE,HOUR_SOURCE,LIVE_SOURCE,HOUR_FIELDS
-from .telemetry import UNITS, MODES
-from .learning_data import HP_CHANNELS
+from .telemetry import UNITS, MODES, LIMITS
+from .learning_data import HP_CHANNELS, ENTITY_PATTERN
 
 PREFIX="ems_gpt_hp_"
+ROOM_SOURCES={15:"HA_ROOM_RECORDER_5MIN",60:"HA_ROOM_RECORDER_HOUR"}
+ROOM_COLS=("entity_id","period_minutes","period_start_utc","room_c","source","imported_at_utc")
+ROOM_SCHEMA_ERRORS=(1142,1146,1044)
+
+def room_value(value):
+    try:v=scalar(value)
+    except (ValueError,TypeError,OverflowError):return None
+    return v if v is not None and LIMITS["room"][0]<=v<=LIMITS["room"][1] else None
+
 FIELDS={
  "schema":("id","schema_version","installed_at_utc"),
  "samples":("minute_start_utc","captured_at_utc",*NUMERIC,*FLAGS,"numeric_present","quality_json"),
@@ -101,9 +110,38 @@ def merge_history(live,seed,key):
             out[t]=dict(r,source=LIVE_SOURCE)
     return [out[t] for t in sorted(out)]
 
+def augment_room_history(rows,live,seed,backfill,key):
+    """Fill only absent room values in returned copies, with per-channel provenance.
+    Never change the authoritative row source, CO/CWU values or sample counts.
+    Never manufacture a training row from temperature alone.
+    """
+    field="room" if key=="slot_start_utc" else "room_c"
+    live_by={aware(r[key]):r for r in live}
+    seed_by={aware(r[key]):r for r in seed}
+    recovered={aware(r["period_start_utc"]):r for r in backfill}
+    result=[]
+    for row in rows:
+        t=aware(row[key]);r=dict(row)
+        if room_value(r.get(field)) is not None:
+            r["room_source"]=r.get("source",LIVE_SOURCE)
+        else:
+            for candidate,source,f in ((live_by.get(t,{}),LIVE_SOURCE,field),
+                    (seed_by.get(t,{}),QUARTER_SOURCE if field=="room" else HOUR_SOURCE,field),
+                    (recovered.get(t,{}),recovered.get(t,{}).get("source"),"room_c")):
+                v=room_value(candidate.get(f))
+                if v is not None:
+                    r[field]=v;r["room_source"]=source;break
+            else:
+                r[field]=None;r["room_source"]=None
+        result.append(r)
+    return result
+
 class Store:
-    def __init__(self,config):
+    def __init__(self,config,room_entity=None):
         self.config=config
+        if room_entity is not None and (not ENTITY_PATTERN.fullmatch(room_entity) or not room_entity.startswith("sensor.")):
+            raise ValueError("invalid room entity")
+        self.room_entity=room_entity
         self.core_status="NOT_CHECKED" if config.calendar else "DISABLED"
     @contextmanager
     def connection(self):
@@ -278,6 +316,90 @@ class Store:
                     else:counts[i]+=cur.rowcount
         return {"quarters":counts[0],"hours":counts[1]}
 
+    def _room_history(self,cur,start,end,period,*,strict=False):
+        if period not in ROOM_SOURCES:raise ValueError("invalid room period")
+        if self.room_entity is None:
+            if strict:raise ValueError("missing room entity")
+            return None
+        try:
+            cur.execute("SELECT period_start_utc,room_c,source FROM "+PREFIX+
+                        "room_history WHERE entity_id=%s AND period_minutes=%s AND period_start_utc >=%s AND period_start_utc <%s AND source=%s ORDER BY period_start_utc",
+                        (self.room_entity,period,sqltime(start),sqltime(end),ROOM_SOURCES[period]))
+            return list(cur.fetchall())
+        except Exception as exc:
+            if strict or not exc.args or exc.args[0] not in ROOM_SCHEMA_ERRORS:raise
+            return None
+
+    def _room_originals(self,cur,start,end,period):
+        if period==15:
+            live,seed,key,field,source="slot_15","history_15","slot_start_utc","room",QUARTER_SOURCE
+        elif period==60:
+            live,seed,key,field,source="hourly","history_hourly","hour_start_utc","room_c",HOUR_SOURCE
+        else:raise ValueError("invalid room period")
+        args=(sqltime(start),sqltime(end))
+        cur.execute("SELECT "+key+","+field+" FROM "+PREFIX+live+" WHERE "+key+" >=%s AND "+key+" <%s",args)
+        a={aware(r[key]) for r in cur.fetchall() if room_value(r[field]) is not None}
+        try:
+            cur.execute("SELECT "+key+","+field+" FROM "+PREFIX+seed+" WHERE "+key+" >=%s AND "+key+" <%s AND source=%s",(*args,source))
+            b={aware(r[key]) for r in cur.fetchall() if room_value(r[field]) is not None}
+        except Exception as exc:
+            if not exc.args or exc.args[0] not in ROOM_SCHEMA_ERRORS:raise
+            b=set()
+        return a,b
+
+    def room_recovery_targets(self,start,end):
+        """Independent room-only gaps; complete HP rows do not hide missing room."""
+        if start!=hour_at(start) or end!=hour_at(end) or not timedelta(0)<end-start<=timedelta(days=7):
+            raise ValueError("room recovery range")
+        result={}
+        with self.connection() as conn,conn.cursor() as cur:
+            for period in (15,60):
+                backfill=self._room_history(cur,start,end,period,strict=True)
+                live,seed=self._room_originals(cur,start,end,period)
+                covered=live|seed|{aware(r["period_start_utc"]) for r in backfill if room_value(r["room_c"]) is not None}
+                t=start
+                while t<end:
+                    if t not in covered:
+                        target=result.setdefault(hour_at(t),{"quarters":set(),"hour":False})
+                        if period==15:target["quarters"].add(t)
+                        else:target["hour"]=True
+                    t+=timedelta(minutes=period)
+        return result
+
+    def insert_room_history(self,rows):
+        """Append only, scoped to configured room entity; duplicates are immutable."""
+        import pymysql
+        if len(rows)>5 or self.room_entity is None:raise ValueError("room recovery batch")
+        counts={"quarters":0,"hours":0}
+        with self.connection() as conn,conn.cursor() as cur:
+            for row in rows:
+                period=row.get("period_minutes")
+                if (set(row)!=set(ROOM_COLS) or row["entity_id"]!=self.room_entity or
+                    type(period) is not int or period not in ROOM_SOURCES or row["source"]!=ROOM_SOURCES[period] or
+                    room_value(row["room_c"]) is None):raise ValueError("invalid room recovery row")
+                t=aware(row["period_start_utc"])
+                if t!=(quarter_at(t) if period==15 else hour_at(t)) or t+timedelta(minutes=period)>aware(row["imported_at_utc"]):
+                    raise ValueError("room recovery interval")
+                try:
+                    cur.execute("INSERT INTO "+PREFIX+"room_history ("+",".join(ROOM_COLS)+") VALUES ("+
+                                ",".join(["%s"]*len(ROOM_COLS))+")",tuple(_value(row[k]) for k in ROOM_COLS))
+                except pymysql.err.IntegrityError as exc:
+                    if not exc.args or exc.args[0]!=1062:raise
+                else:counts["quarters" if period==15 else "hours"]+=cur.rowcount
+        return counts
+
+    def _room_coverage(self,cur,now):
+        """24 closed hours (15-minute Recorder grace); originals and history distinct."""
+        if self.room_entity is None:return None
+        end=hour_at(aware(now)-SLOT);start=end-timedelta(hours=24)
+        live,seed=self._room_originals(cur,start,end,15)
+        history=self._room_history(cur,start,end,15)
+        recovered={aware(r["period_start_utc"]) for r in history or [] if room_value(r["room_c"]) is not None}
+        recorder=(seed|recovered)-live
+        return dict(start_utc=start,end_utc=end,expected_quarters=96,live_quarters=len(live),
+                    recorder_quarters=len(recorder),available_quarters=len(live|recorder),
+                    missing_quarters=96-len(live|recorder),schema_available=history is not None)
+
     def quarters(self,end,days):
         if not 1<=days<=90:raise ValueError("history range")
         start=aware(end)-timedelta(days=days)
@@ -286,7 +408,10 @@ class Store:
                         (sqltime(start),sqltime(end)))
             live=list(cur.fetchall())
             seed=self._history(cur,"history_15","slot_start_utc",start,end,QUARTER_SOURCE)
-            return merge_history(live,seed,"slot_start_utc")
+            merged=merge_history(live,seed,"slot_start_utc")
+            if self.room_entity is None:return merged
+            backfill=self._room_history(cur,start,end,15) or []
+            return augment_room_history(merged,live,seed,backfill,"slot_start_utc")
 
     def hourly(self,end,hours):
         if not 1<=hours<=2160:raise ValueError("history range")
@@ -296,7 +421,10 @@ class Store:
                         (sqltime(start),sqltime(end)))
             live=list(cur.fetchall())
             seed=self._history(cur,"history_hourly","hour_start_utc",start,end,HOUR_SOURCE)
-            return merge_history(live,seed,"hour_start_utc")
+            merged=merge_history(live,seed,"hour_start_utc")
+            if self.room_entity is None:return merged
+            backfill=self._room_history(cur,start,end,60) or []
+            return augment_room_history(merged,live,seed,backfill,"hour_start_utc")
 
     def seed_counts(self,end,days):
         start=aware(end)-timedelta(days=days)
@@ -391,8 +519,10 @@ class Store:
                 run["house_pilot"]=r.get("house_pilot",{})
                 run["quality"]=r.get("quality",{})
                 run["history_counts"]=r.get("history_counts",{})
+                run["room_history_counts"]=r.get("room_history_counts",{})
                 run["data_origin"]=r.get("data_origin")
             seed=dict(quarters=self._history(cur,"history_15","slot_start_utc",aware(now)-timedelta(days=40),quarter_at(now),QUARTER_SOURCE,count=True),
                       hours=self._history(cur,"history_hourly","hour_start_utc",aware(now)-timedelta(days=40),hour_at(now),HOUR_SOURCE,count=True))
             return {"seed_history":seed,"latest_sample":sample,"latest_slot":slot,"today":day,"coverage_40d":coverage,
-                    "latest_model":model,"latest_run":run,"core_calendar":self.core_status}
+                    "latest_model":model,"latest_run":run,"core_calendar":self.core_status,
+                    "room_coverage":self._room_coverage(cur,now)}

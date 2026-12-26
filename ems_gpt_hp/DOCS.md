@@ -1,4 +1,4 @@
-# EMS-GPT HP 0.4.7 — Home Assistant, tryb uczenia
+# EMS-GPT HP 0.4.8 — Home Assistant, tryb uczenia
 
 **Wyłącznie odczyt i badania.** Panasonic Aquarea K, WH-SDC0309K3E5 +
 WH-UDZ07KE5 (KIT-WC07K3E5). Raspberry Pi 5 (aarch64) oraz amd64.
@@ -23,7 +23,7 @@ WH-UDZ07KE5 (KIT-WC07K3E5). Raspberry Pi 5 (aarch64) oraz amd64.
 4. W Home Assistant otwórz Ustawienia → Aplikacje (dodatki) → Sklep,
    wybierz menu ⋮ → Repozytoria i dodaj
    `https://github.com/olo257/ems-gpt-hp`.
-   Po odświeżeniu sklepu wybierz **EMS-GPT HP**, wersja 0.4.7, i zainstaluj.
+   Po odświeżeniu sklepu wybierz **EMS-GPT HP**, wersja 0.4.8, i zainstaluj.
    Instalacja bez poświadczeń Git wymaga publicznie dostępnego repozytorium.
    Alternatywa lokalna: rozpakuj paczkę tak, aby w HA OS istniał katalog
    `/addons/ems_gpt_hp/` z config.yaml, Dockerfile, plikami .py, sql i webui.
@@ -208,3 +208,33 @@ Aplikacja nie ma ustawienia trybu sterowania; opcja `mode` akceptuje tylko
 `learning`. Brak zmian w PPD, taryfach, baterii i harmonogramie pompy.
 Nie uruchamiać jednocześnie wielu instancji na tych samych tabelach.
 
+
+
+## 0.4.8 — odzysk wyłącznie temperatury salonu
+
+Administrator bazy stosuje `sql/room_history.sql` w bazie EMS i nadaje istniejącemu
+kontu HP **tylko SELECT, INSERT** na nowej tabeli. Brak tabeli pozostawia poprzedni
+kolektor i uczenie działające (status odzysku ROOM_SCHEMA_OR_PERMISSION).
+Klucz obejmuje dokładną encję, rozdzielczość i początek UTC; ponowny import nigdy
+nie aktualizuje historycznego wiersza. Dane są przechowywane oddzielnie od próbek
+minutowych i źródeł historii CO. Nie ma zmiany istniejącej bazy Core ani uprawnień
+nadrzędnych.
+
+Odzysk niezależny od odzysku CO, co 15 min, maksymalnie sześć pełnych godzin na
+cykl; to samo ustawienie zakresu (domyślnie 24 pełne zamknięte godziny z buforem
+15 min dla Recordera) i przełącznik odzysku. Każdy kwadrans wymaga trzech
+natywnych 5-minutowych średnich HA, a godzina dodatkowo natywnej średniej
+godzinowej i dwunastu średnich 5-min. W całym przedziale musi istnieć udokumentowany
+poprawny stan salonu bez przerw unavailable/unknown i wieku przekraczającego
+12 h względem rzeczywistego zdarzenia Recorder. Syntetyczny stan początkowy
+API historii nie odświeża wieku. Jeśli Recorder nie przechował potwierdzenia
+nowego raportu bez zmiany wartości, odzysk jest konserwatywnie odrzucany.
+
+Oryginalny poprawny pokój ma pierwszeństwo, uzupełniamy tylko brak w kopii
+zwróconej do uczenia/wyświetlania. Źródło kanału `room_source` jest oddzielne od
+źródła wiersza `source`. Nie tworzymy wiersza pomiarów HP z samej temperatury.
+Dane CO/CWU, licznik próbek, jakość oryginalnego wiersza i wskaźnik ciągłości SQL
+pozostają bez zmian. Model badawczy ponawia uczenie po odzyskaniu kwadransów.
+Pokrycie salonu w panelu to liczba kwadransów z poprawną temperaturą w 24
+zamkniętych godzinach, osobno live i Recorder; nie oznacza kompletności CO
+ani gotowości do kalibracji. Historia 40 dni i limit 12 h odczytu bieżącego bez zmian.
