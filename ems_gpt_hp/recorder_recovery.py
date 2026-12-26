@@ -2,13 +2,15 @@
 from datetime import datetime, timedelta
 import json
 import logging
+from statistics import mean
 import urllib.request
 from urllib.parse import urlencode, quote, urlsplit, parse_qs
 from .learning_data import (UTC, MINUTE, HOUR, hour_at, aware, validate_entities,
-                            get_states, NoRedirect, MAX_RESPONSE, HP_CHANNELS)
+                            get_states, NoRedirect, MAX_RESPONSE, HP_CHANNELS, ROOM_MAX_REPORT_AGE_SECONDS)
 from .history_seed import build_seed, HOUR_FIELDS
 from .telemetry import UNITS, LIMITS, EVENT_KEYS, event_index, event_states, numeric_index
 from .data import scalar
+from .learning_store import ROOM_SOURCES, room_value
 
 BASE="http://supervisor/core/api"
 STATS=BASE+"/services/recorder/get_statistics?return_response"
@@ -113,6 +115,37 @@ class RecorderReader:
             result[ids[eid]]=seq
         return result
 
+    def room_window(self,start,*,hour=True):
+        """Read only room statistics and real Recorder state transitions.
+        Exclude the synthesized initial history boundary; a stale held value
+        must not become a fresh report simply by querying a new window.
+        """
+        if start!=hour_at(start):raise ValueError("unaligned room window")
+        end=start+HOUR
+        valid=self._units()
+        if "room" not in valid:return {},{},[]
+        five=self._statistics(start,end,"5minute",valid,("room",))
+        hourly=self._statistics(start,end,"hour",valid,("room",)) if hour else {}
+        lo=start-timedelta(seconds=ROOM_MAX_REPORT_AGE_SECONDS)-HOUR
+        eid=self.mapping["room"]
+        url=BASE+"/history/period/"+quote(lo.isoformat(),safe="")+"?"+urlencode({
+            "filter_entity_id":eid,"end_time":end.isoformat()})
+        raw=self.request(self.token,url)
+        if not isinstance(raw,list) or len(raw)>1:raise ValueError("invalid room history")
+        seq=[];lower,upper=stamp(lo.isoformat()),stamp(end.isoformat())
+        for records in raw:
+            for r in records:
+                if r.get("entity_id")!=eid:raise ValueError("unexpected room history entity")
+                t=stamp(r["last_updated"])
+                if t<=lower or t>=upper:continue
+                attrs=r.get("attributes") or {}
+                v=room_value(r.get("state")) if attrs.get("unit_of_measurement")==UNITS["room"] else None
+                if seq and t<=seq[-1][0]:
+                    if t==seq[-1][0] and v==seq[-1][1]:continue
+                    raise ValueError("room history order")
+                seq.append((t,v))
+        return five,hourly,seq
+
     def window(self,start,*,hour=True,quarters=True):
         end=start+HOUR
         if start!=hour_at(start):raise ValueError("unaligned Recorder window")
@@ -193,3 +226,93 @@ class RecoveryWorker:
         while not self.stop.is_set():
             self.tick()
             self.stop.wait(60)
+
+
+def room_window_valid(events,a,b):
+    """Continuous valid HA Recorder state, with a real report <=12 h old.
+    Numeric transitions and invalid/unavailable events are checked throughout.
+    A record exactly at the end belongs to the next interval.
+    """
+    age_limit=ROOM_MAX_REPORT_AGE_SECONDS*1000
+    before=[(t,v) for t,v in events if t<=a]
+    if not before or before[-1][1] is None or a-before[-1][0]>age_limit:return False
+    prev=before[-1]
+    for t,v in events:
+        if t<=a:continue
+        if t>=b:break
+        if v is None or t-prev[0]>age_limit:return False
+        prev=(t,v)
+    return b-prev[0]<=age_limit
+
+def recover_room_rows(five,hourly,events,start,targets,now,entity_id):
+    """All native 5-min means plus continuous non-stale state evidence.
+    Hour mean must also be native, never upsampled/interpolated.
+    """
+    if start!=hour_at(start) or start+HOUR>now:raise ValueError("invalid closed room window")
+    ni=numeric_index(five)["room"]
+    hour_rows=hourly.get("room",{"unit":UNITS["room"],"rows":[]})
+    if hour_rows["unit"]!=UNITS["room"]:raise ValueError("invalid hourly room unit")
+    a=stamp(start.isoformat())
+    if any(b<=a for (a,_),(b,_) in zip(events,events[1:])):raise ValueError("room history order")
+    known={};rows=[]
+    def add(t,period,val):
+        if room_value(val) is not None:
+            rows.append(dict(entity_id=entity_id,period_minutes=period,period_start_utc=t,
+                             room_c=val,source=ROOM_SOURCES[period],imported_at_utc=now))
+    for i in range(4):
+        t=start+i*timedelta(minutes=15);lo=a+i*900000
+        vals=[ni.get(lo+j*300000) for j in range(3)]
+        if all(v is not None for v in vals) and room_window_valid(events,lo,lo+900000):
+            known[t]=mean(vals)
+            if t in targets["quarters"]:add(t,15,known[t])
+    seen=set()
+    for lo,hi,v in hour_rows["rows"]:
+        if lo!=a or hi-lo!=3600000 or lo in seen:raise ValueError("misaligned/duplicate room hour")
+        seen.add(lo)
+        if targets["hour"] and len(known)==4:add(start,60,v)
+    return rows
+
+class RoomRecoveryWorker:
+    """Independent, bounded temperature-only backfill; failure never blocks HP."""
+    def __init__(self,opts,store,status,stop,*,reader,clock):
+        self.opts=opts;self.store=store;self.status=status;self.stop=stop
+        self.reader=reader;self.clock=clock;self.last=None;self.cursor=None
+        self.totals={"quarters":0,"hours":0}
+
+    def tick(self):
+        if not self.opts.recorder_recovery_enabled:
+            self.status.update(room_recovery="DISABLED");return
+        at=self.clock();s=self.status.get()
+        if s["database"]!="CONNECTED" or not s["finalized_minute_utc"]:return
+        if self.last is not None and at-self.last<INTERVAL:return
+        self.last=at
+        end=hour_at(min(at-GRACE,aware(s["finalized_minute_utc"])+MINUTE))
+        start=end-timedelta(hours=self.opts.recorder_recovery_hours)
+        self.status.update(room_recovery="SCANNING",room_recovery_checked_utc=at.isoformat(),room_recovery_error_code=None)
+        stage="ROOM_HISTORY_READ_FAILED"
+        try:
+            targets=self.store.room_recovery_targets(start,end)
+            order=sorted(targets)
+            if self.cursor is not None:order=[t for t in order if t>self.cursor]+[t for t in order if t<=self.cursor]
+            missing=0;processed=0
+            for t in order[:MAX_HOURS]:
+                if self.stop.is_set():return
+                self.cursor=t;target=targets[t];stage="ROOM_RECORDER_READ_FAILED"
+                five,hourly,events=self.reader.room_window(t,hour=target["hour"])
+                rows=recover_room_rows(five,hourly,events,t,target,at,self.opts.entities["room"])
+                missing+=len(target["quarters"])+int(target["hour"])-len(rows)
+                if self.stop.is_set():return
+                stage="ROOM_HISTORY_WRITE_FAILED"
+                counts=self.store.insert_room_history(rows) if rows else {"quarters":0,"hours":0}
+                for k,v in counts.items():self.totals[k]+=v
+                self.status.update(room_recovery_imported=dict(self.totals));processed+=1
+            self.status.update(room_recovery="GAPS_REMAIN" if missing or len(order)>processed else "IDLE",
+                               room_recovery_pending=max(0,len(order)-processed),room_recovery_unrecoverable=missing)
+        except Exception as exc:
+            code="ROOM_SCHEMA_OR_PERMISSION" if stage=="ROOM_HISTORY_READ_FAILED" and exc.args and exc.args[0] in (1142,1146,1044) else stage
+            self.status.update(room_recovery="ERROR",room_recovery_error_code=code)
+            LOG.warning("HP room Recorder recovery failed reason=%s; collector independent",code)
+
+    def loop(self):
+        while not self.stop.is_set():
+            self.tick();self.stop.wait(60)

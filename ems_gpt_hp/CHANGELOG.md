@@ -1,3 +1,9 @@
+# 0.4.8
+
+- Oddzielna historia temperatury salonu: odzysk także wtedy, gdy pozostałe kanały HP są poprawne. Zapis wyłącznie INSERT w opcjonalnej tabeli ems_gpt_hp_room_history i per-sensor provenance.
+- Odczyt z Recordera wymaga kompletu statystyk 5-min oraz poprawnego udokumentowanego stanu w limicie 12 h; dla godziny dodatkowo natywna średnia godzinna. Brak podmiany oryginalnych wartości lub danych CO/CWU.
+- Wskaźnik pokrycia temperatury i stan niezależnego odzysku w WebUI. Bez zmiany Core/HASS, bez sterowania.
+
 # 0.4.7
 
 - Wydłużenie ważności bieżącego poprawnego stanu temperatury salonu z 6 do 12 godzin od ostatniego raportu Zigbee, włącznie. Powyżej limitu wartość wyłącznie do wyświetlenia. Pozostałe kanały, SQL, Core i sterowanie bez zmian.

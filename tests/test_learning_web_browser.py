@@ -22,11 +22,15 @@ class BrowserSmoke(unittest.TestCase):
             recovery="GAPS_REMAIN",recovery_imported={"quarters":4,"hours":1},recovery_unrecoverable=1,
             continuity=dict(written_minutes=58,expected_minutes=60,missing_minutes=2,
                             invalid_co_minutes=1,latest_minute_utc=START.isoformat()),
+            room_recovery="GAPS_REMAIN",room_recovery_imported={"quarters":8,"hours":3},
+            room_recovery_unrecoverable=1,room_recovery_pending=0,
             research="LEARNING")
         store=Mock();sample=minutes(n=1)[0];sample.update(quality={"issues":{}})
         store.overview.return_value=dict(latest_sample=sample,latest_slot=aggregate_slot(minutes(),START),
           today=dict(known_co_electric_kwh=3.1,known_co_thermal_kwh=9.7,expected_slots=96,complete_slots=20),
-          coverage_40d=dict(n=20,full_slots=20,linked_slots=20),core_calendar="LINKED")
+          coverage_40d=dict(n=20,full_slots=20,linked_slots=20),core_calendar="LINKED",
+          room_coverage=dict(start_utc=START-timedelta(days=1),end_utc=START,available_quarters=95,
+            expected_quarters=96,live_quarters=87,recorder_quarters=8,missing_quarters=1,schema_available=True))
         store.hourly.return_value=[dict(hour_start_utc=START+timedelta(hours=i),co_electric_kwh=1.2+i*.03,
           co_thermal_kwh=4.2+i*.06,room_c=21,supply_c=32,outdoor_c=-3) for i in range(24)]
         store.forecast_view.return_value=dict(batch=None,steps=[])
@@ -55,6 +59,11 @@ class BrowserSmoke(unittest.TestCase):
                     self.assertEqual(page.locator("#continuityInvalid").inner_text(),"1")
                     self.assertEqual(page.locator("#recoveryQuarters").inner_text(),"4")
                     self.assertEqual(page.locator("#recoveryHours").inner_text(),"1")
+                    self.assertEqual(page.locator("#roomCoverage").inner_text(),"95 / 96")
+                    self.assertEqual(page.locator("#roomCoverageRecorder").inner_text(),"8")
+                    self.assertEqual(page.locator("#roomRecoveryQuarters").inner_text(),"8")
+                    self.assertEqual(page.locator("#roomRecoveryMissing").inner_text(),"1")
+                    self.assertIn("luki",page.locator("#roomCoverageAlarm").inner_text())
                     self.assertEqual(page.locator("#outboxPending").inner_text(),"1")
                     self.assertIn("kolejce do MariaDB: 1",page.locator("#notice").inner_text())
                     self.assertEqual(page.locator("#researchStatus").inner_text(),"Uczenie")

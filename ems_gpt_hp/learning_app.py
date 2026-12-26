@@ -18,7 +18,7 @@ from .learning_data import (get_states, decode_snapshot, validate_entities, awar
 from .learning_store import DBConfig, Store
 from .learning_spool import FileSpool, SpoolFull
 from .learning_service import evaluate_learning,evaluate_quarterly
-from .recorder_recovery import RecoveryWorker,RecorderReader
+from .recorder_recovery import RecoveryWorker,RoomRecoveryWorker,RecorderReader
 
 EQUIPMENT="KIT-WC07K3E5"
 INGRESS_IP="172.30.32.2"
@@ -70,6 +70,8 @@ class Status:
                    "writer":"WAITING","writer_error_code":None,
                    "recovery":"WAITING","recovery_lookback_hours":None,"recovery_checked_utc":None,"recovery_error_code":None,
                    "recovery_imported":{"quarters":0,"hours":0},"recovery_windows_pending":None,"recovery_unrecoverable":None,
+                   "room_recovery":"WAITING","room_recovery_checked_utc":None,"room_recovery_error_code":None,
+                   "room_recovery_imported":{"quarters":0,"hours":0},"room_recovery_pending":None,"room_recovery_unrecoverable":None,
                    "continuity_status":"WAITING","continuity":None,"continuity_checked_utc":None,"monitor_started_utc":None}
     def update(self,**kwargs):
         with self.lock:self.data.update(kwargs)
@@ -204,7 +206,7 @@ class ResearchWorker(MinuteLoop):
     """Single writer of rollups, learning runs and forecasts. Independent of polling."""
     def __init__(self,opts,store,status,stop,*,clock=now):
         self.options=opts;self.store=store;self.status=status;self.stop=stop
-        self.clock=clock;self.seed_learning_checked=False;self.seed_forecast_checked=False;self.recovery_quarters=0
+        self.clock=clock;self.seed_learning_checked=False;self.seed_forecast_checked=False;self.recovery_quarters=0;self.room_recovery_quarters=0
 
     def tick(self):
         s=self.status.get()
@@ -227,7 +229,8 @@ class ResearchWorker(MinuteLoop):
             last=self.store.latest_run()
             seed=self.store.seed_counts(at,self.options.history_days) if not (self.seed_learning_checked and self.seed_forecast_checked) else {}
             retry_learning=bool(not self.seed_learning_checked and seed.get("quarters") and last and last["status"].startswith("INSUFFICIENT"))
-            if retry_learning or due(last,"finished_at_utc",at,self.options.learning_interval_hours):
+            room_received=s.get("room_recovery_imported",{}).get("quarters",0)
+            if room_received>self.room_recovery_quarters or retry_learning or due(last,"finished_at_utc",at,self.options.learning_interval_hours):
                 begun=self.clock()
                 self.status.update(research="LEARNING")
                 report,rows=evaluate_learning(self.store.quarters(end,self.options.history_days),end,self.options.history_days)
@@ -235,6 +238,7 @@ class ResearchWorker(MinuteLoop):
                 self.store.record_learning(report,begun,self.clock(),
                      rows[0].start if rows else None,end if rows else None)
                 self.status.update(learning=report["status"])
+                self.room_recovery_quarters=room_received
             elif last:
                 self.status.update(learning=last["status"])
             self.seed_learning_checked=True
@@ -390,14 +394,16 @@ def main():
         LOG.error("HP outbox initialization failed; persisted data left untouched")
         return 2
     status=Status(spool);status.update(timezone=opts.timezone.key,recovery_lookback_hours=opts.recorder_recovery_hours);stop=threading.Event()
-    store=Store(opts.database)
+    store=Store(opts.database,opts.entities["room"])
     collector=Collector(opts,spool,status,stop,token=os.environ.get("SUPERVISOR_TOKEN",""))
     writer=SQLWriter(opts,Store(opts.database),spool,status,stop)
     research=ResearchWorker(opts,store,status,stop)
     monitor=ContinuityMonitor(opts,Store(opts.database),status,stop)
     recovery=RecoveryWorker(opts,Store(opts.database),status,stop,reader=RecorderReader(os.environ.get("SUPERVISOR_TOKEN",""),opts.entities),clock=now)
+    room_recovery=RoomRecoveryWorker(opts,Store(opts.database,opts.entities["room"]),status,stop,
+        reader=RecorderReader(os.environ.get("SUPERVISOR_TOKEN",""),opts.entities),clock=now)
     threads=[threading.Thread(target=w.loop,daemon=True,name=name) for w,name in
-             ((collector,"hp-collector"),(writer,"hp-sql-writer"),(research,"hp-research"),(monitor,"hp-continuity"),(recovery,"hp-recorder-recovery"))]
+             ((collector,"hp-collector"),(writer,"hp-sql-writer"),(research,"hp-research"),(monitor,"hp-continuity"),(recovery,"hp-recorder-recovery"),(room_recovery,"hp-room-recovery"))]
     server=ThreadingHTTPServer(("0.0.0.0",8099),make_handler(store,status,opts.timezone))
     def shutdown(*_):
         stop.set()

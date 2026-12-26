@@ -21,7 +21,7 @@ class MariaDBIntegration(unittest.TestCase):
             c.execute("CREATE TABLE ems_gpt_core_slot_calendar (slot_id VARCHAR(32) PRIMARY KEY, slot_start_utc DATETIME(6) UNIQUE)")
             c.execute("INSERT INTO ems_gpt_core_slot_calendar VALUES (%s,%s)",("core-quarter-test",START.replace(tzinfo=None)))
             for _ in range(2):
-                for statement in ((root/"schema.sql").read_text()+"\n"+(root/"history.sql").read_text()).split(";"):
+                for statement in ((root/"schema.sql").read_text()+"\n"+(root/"history.sql").read_text()+"\n"+(root/"room_history.sql").read_text()).split(";"):
                     if statement.strip():c.execute(statement)
             spec=(root/"grants.example.sql").read_text().replace("REPLACE_APP_HOST","%").replace(
                "REPLACE_STRONG_PASSWORD","test-hp-only").replace("ON ems_gpt.","ON ems_gpt_hp_ci.")
@@ -178,3 +178,40 @@ class MariaDBIntegration(unittest.TestCase):
                 self.assertEqual(cur.fetchone()['n'],15)
                 cur.execute("SELECT sample_count,co_electric_kwh FROM ems_gpt_hp_slot_15 WHERE slot_start_utc=%s",(start.replace(tzinfo=None),))
                 row=cur.fetchone();self.assertEqual(row['sample_count'],15);self.assertAlmostEqual(row['co_electric_kwh'],.3)
+
+    def test_room_only_recovery_preserves_originals_and_grants(self):
+        from ems_gpt_hp.learning_store import ROOM_SOURCES
+        from ems_gpt_hp.learning_data import aggregate_slot
+        from ems_gpt_hp.history_seed import LIVE_SOURCE
+        from test_learning_app import MAPPING
+        from test_room_recovery import sample
+        from ems_gpt_hp.learning_store import _insert
+        # A separate closed hour avoids depending on ordering of other tests.
+        start=START+timedelta(days=2);q=start+timedelta(minutes=15)
+        s=Store(self.store.config,MAPPING["room"])
+        live=aggregate_slot(minutes(),START)
+        live.update(slot_start_utc=q,room=None,updated_at_utc=q+timedelta(minutes=15))
+        with s.connection() as conn,conn.cursor() as cur:
+            _insert(cur,"slot_15",live,upsert=True)
+        self.assertIn(q,s.room_recovery_targets(start,start+timedelta(hours=1))[start]["quarters"])
+        row=sample(period_start_utc=q,imported_at_utc=start+timedelta(hours=2))
+        self.assertEqual(s.insert_room_history([row]),{"quarters":1,"hours":0})
+        self.assertEqual(s.insert_room_history([dict(row,room_c=24)]),{"quarters":0,"hours":0})
+        result=s.quarters(start+timedelta(hours=1),1)
+        recovered=next(r for r in result if r["slot_start_utc"]==q.replace(tzinfo=None))
+        self.assertEqual(recovered["room"],21.8)
+        self.assertEqual(recovered["room_source"],ROOM_SOURCES[15])
+        self.assertEqual(recovered["source"],LIVE_SOURCE)
+        self.assertAlmostEqual(recovered["co_electric_kwh"],live["co_electric_kwh"])
+        self.assertEqual(recovered["sample_count"],15)
+        self.assertNotIn(q,s.room_recovery_targets(start,start+timedelta(hours=1))[start]["quarters"])
+        other=Store(self.store.config,"sensor.other_room")
+        self.assertIsNone(next(r for r in other.quarters(start+timedelta(hours=1),1) if r["slot_start_utc"]==q.replace(tzinfo=None))["room"])
+        with s.connection() as conn,conn.cursor() as cur:
+            cur.execute("SELECT room,co_electric_kwh,sample_count FROM ems_gpt_hp_slot_15 WHERE slot_start_utc=%s",(q.replace(tzinfo=None),))
+            orig=cur.fetchone()
+            self.assertIsNone(orig["room"]);self.assertEqual(orig["sample_count"],15)
+            self.assertAlmostEqual(orig["co_electric_kwh"],live["co_electric_kwh"])
+        for stmt in ("UPDATE ems_gpt_hp_room_history SET room_c=20","DELETE FROM ems_gpt_hp_room_history"):
+            with self.assertRaises(self.pymysql.MySQLError):
+                with s.connection() as conn,conn.cursor() as cur:cur.execute(stmt)

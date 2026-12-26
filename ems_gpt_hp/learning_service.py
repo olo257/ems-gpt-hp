@@ -20,7 +20,8 @@ def evaluate_learning(raw, end, days):
               if counts.get(QUARTER_SOURCE) and counts.get(LIVE_SOURCE)
               else QUARTER_SOURCE if counts.get(QUARTER_SOURCE)
               else "HA_MINUTE_SNAPSHOT_APPROXIMATION")
-    report = {"status": "INSUFFICIENT_HISTORY", "actuation": False, "research_only": True,
+    room_counts=dict(Counter(r.get("room_source",r.get("source",LIVE_SOURCE)) for r in raw if r.get("room") is not None))
+    report = {"room_history_counts": room_counts, "status": "INSUFFICIENT_HISTORY", "actuation": False, "research_only": True,
               "data_origin": origin, "history_counts": counts, "training_slots": len(rows),
               "physical_status": "NOT_CALIBRATED_NO_IRRADIANCE",
               "hybrid": {"status": "UNAVAILABLE"}, "house_pilot": {}, "quality": quality(rows)}
