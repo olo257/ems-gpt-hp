@@ -10,7 +10,7 @@ from .learning_data import (UTC, MINUTE, HOUR, hour_at, aware, validate_entities
 from .history_seed import build_seed, HOUR_FIELDS, FLAG_BRIDGED_SOURCE
 from .telemetry import UNITS, LIMITS, EVENT_KEYS, event_index, event_states, numeric_index, FIVE_MS, QUARTER_MS
 from .data import scalar
-from .learning_store import ROOM_SOURCES, room_value
+from .learning_store import ROOM_SOURCES, RecoverySchemaMissing, room_value
 
 BASE="http://supervisor/core/api"
 STATS=BASE+"/services/recorder/get_statistics?return_response"
@@ -282,6 +282,10 @@ class RecoveryWorker:
             self.status.update(recovery="GAPS_REMAIN" if missing or len(order)>processed else "IDLE",
                                recovery_windows_pending=max(0,len(order)-processed),
                                recovery_unrecoverable=missing)
+        except RecoverySchemaMissing:
+            code="RECOVERY_SCHEMA_REQUIRED"
+            self.status.update(recovery="ERROR",recovery_error_code=code)
+            LOG.warning("HP Recorder recovery failed reason=%s; apply sql/history_recovery.sql and required SELECT/INSERT grants",code)
         except Exception:
             self.status.update(recovery="ERROR",recovery_error_code=stage)
             LOG.warning("HP Recorder recovery failed reason=%s; live collector independent",stage)
