@@ -220,6 +220,7 @@ class SQL(unittest.TestCase):
         def missing_sidecar(sql,*args):
             if "history_15_recovery" in sql:
                 raise Exception(1146,"missing table")
+        self.cur.fetchall.return_value=[]
         self.cur.execute.side_effect=missing_sidecar
         with self.assertRaises(RecoverySchemaMissing):self.store.recovery_targets(START,START+H)
     def test_permission_failure_not_swallowed(self):
