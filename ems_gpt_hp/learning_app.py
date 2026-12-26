@@ -223,14 +223,14 @@ class ResearchWorker(MinuteLoop):
                 self.status.update(research="WAITING_ROLLUP");return
             end=quarter_at(at)
             received=s.get("recovery_imported",{}).get("quarters",0)
-            if received>self.recovery_quarters:
+            recovered_new=received>self.recovery_quarters
+            if recovered_new:
                 self.seed_learning_checked=False;self.seed_forecast_checked=False
-                self.recovery_quarters=received
             last=self.store.latest_run()
             seed=self.store.seed_counts(at,self.options.history_days) if not (self.seed_learning_checked and self.seed_forecast_checked) else {}
             retry_learning=bool(not self.seed_learning_checked and seed.get("quarters") and last and last["status"].startswith("INSUFFICIENT"))
             room_received=s.get("room_recovery_imported",{}).get("quarters",0)
-            if room_received>self.room_recovery_quarters or retry_learning or due(last,"finished_at_utc",at,self.options.learning_interval_hours):
+            if recovered_new or room_received>self.room_recovery_quarters or retry_learning or due(last,"finished_at_utc",at,self.options.learning_interval_hours):
                 begun=self.clock()
                 self.status.update(research="LEARNING")
                 report,rows=evaluate_learning(self.store.quarters(end,self.options.history_days),end,self.options.history_days)
@@ -239,6 +239,7 @@ class ResearchWorker(MinuteLoop):
                      rows[0].start if rows else None,end if rows else None)
                 self.status.update(learning=report["status"])
                 self.room_recovery_quarters=room_received
+                self.recovery_quarters=received
             elif last:
                 self.status.update(learning=last["status"])
             self.seed_learning_checked=True

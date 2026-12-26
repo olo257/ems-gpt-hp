@@ -1,4 +1,4 @@
-# EMS-GPT HP 0.4.8 — Home Assistant, tryb uczenia
+# EMS-GPT HP 0.4.9 — Home Assistant, tryb uczenia
 
 **Wyłącznie odczyt i badania.** Panasonic Aquarea K, WH-SDC0309K3E5 +
 WH-UDZ07KE5 (KIT-WC07K3E5). Raspberry Pi 5 (aarch64) oraz amd64.
@@ -23,7 +23,7 @@ WH-UDZ07KE5 (KIT-WC07K3E5). Raspberry Pi 5 (aarch64) oraz amd64.
 4. W Home Assistant otwórz Ustawienia → Aplikacje (dodatki) → Sklep,
    wybierz menu ⋮ → Repozytoria i dodaj
    `https://github.com/olo257/ems-gpt-hp`.
-   Po odświeżeniu sklepu wybierz **EMS-GPT HP**, wersja 0.4.8, i zainstaluj.
+   Po odświeżeniu sklepu wybierz **EMS-GPT HP**, wersja 0.4.9, i zainstaluj.
    Instalacja bez poświadczeń Git wymaga publicznie dostępnego repozytorium.
    Alternatywa lokalna: rozpakuj paczkę tak, aby w HA OS istniał katalog
    `/addons/ems_gpt_hp/` z config.yaml, Dockerfile, plikami .py, sql i webui.
@@ -147,14 +147,14 @@ zamknięte godziny w wybranym oknie UTC; odczekuje 15 minut po zamknięciu godzi
 rotacyjnie od najstarszej luki. Nie blokuje kolektora, writer ani prognozy.
 Odczytuje tylko skonfigurowane encje, natywne statystyki `mean` 5 min i godzinne
 oraz historię sześciu flag. Brakująca/nieprawidłowa statystyka nie staje się zerem.
-Kwadrans wymaga trzech natywnych średnich dla dziewięciu kanałów HP i znanych flag;
+Kwadrans wymaga trzech natywnych średnich dla dziewięciu kanałów HP i znanych flag (od 0.4.9 istnieje wyłącznie poniższy wyjątek dla krótkiego unknown);
 pozostałe kanały opcjonalne. Godzina wymaga niezależnej natywnej średniej godzinnej
 i dwunastu średnich 5-min dla każdego zapisywanego kanału, w tym CO elektryczne
 i temperatura zewnętrzna. Średnie mocy kW są energią kWh dla pełnej godziny.
 Natywne średnie nie dowodzą ciągłości odczytów wewnątrz pięciu minut.
 
 Zapis tylko do istniejących `ems_gpt_hp_history_15` i `ems_gpt_hp_history_hourly`
-z oznaczeniem `HA_RECORDER_5MIN` / `HA_RECORDER_HOUR`. Wymagane SELECT + INSERT.
+z oznaczeniem `HA_RECORDER_5MIN` / `HA_RECORDER_HOUR` lub `HA_RECORDER_5MIN_FLAG_BRIDGED` dla opisanego wyjątku. Wymagane SELECT + INSERT.
 Klucz UTC, powtórzenie błędu 1062 nie nadpisuje rekordu; inne błędy są zgłaszane.
 Istniejący rekord historyczny (także częściowy import DBA) nigdy nie zostaje
 zmieniony; pełny pomiar bieżący ma priorytet w widokach i uczeniu. Nie zmienia
@@ -163,6 +163,26 @@ skan jest bezpieczny, a po odzysku kwadransów wcześniejszy niewystarczający m
 może być ponownie przeliczony. Jeśli Recorder nie ma danych lub baza jest
 niedostępna, luka pozostaje widoczna; kolejne cykle ponawiają próbę.
 WebUI Jakość danych pokazuje stan, ostatni cykl, liczniki od uruchomienia i błąd.
+
+## Krótkie przerwy komunikacyjne flag (0.4.9)
+
+Tylko w automatycznym odzysku Recorder: `unknown` wolno pominąć, gdy przed i po
+przerwie występuje identyczny dopuszczalny stan tej flagi, wszystkie sześć flag
+ma stabilny znany stan i trzy natywne średnie wszystkich dziewięciu kanałów HP
+są kompletne. Limit 5 s łącznie w kwadransie, jednoczesne przerwy liczone raz.
+Nie obejmuje `unavailable`, przerw bez obu potwierdzonych końców, rzeczywistej
+zmiany stanu, braku statystyk ani przerw przekraczających granicę kwadransa.
+Nie interpolujemy mocy, nie przypisujemy sztucznych minut ani nie zmieniamy
+zdarzeń zapisanych w Recorder. Defrost i grzałki zachowują własne tryby.
+
+Taki kwadrans ma trwałe źródło `HA_RECORDER_5MIN_FLAG_BRIDGED` (istniejąca
+kolumna source; bez DDL/GRANT). Oznaczenie nie potwierdza świeżości Zigbee:
+kanał salonu pozostaje pusty w takim rekordzie, a widok uczenia wykorzystuje
+oryginalny poprawny pomiar albo niezależny odzysk salonu z regułą 12 h. WebUI pokazuje liczbę takich rekordów w
+40-dniowym oknie. Pełne oryginalne odczyty nadal mają pierwszeństwo, a
+przyrost odzyskanej historii ponawia uczenie. Prognoza zachowuje dotychczasowe
+zasady i interwały. Przy cofnięciu do 0.4.8 nowe rekordy pozostają w bazie,
+ale starsza wersja nie interpretuje nowego oznaczenia źródła.
 
 ## Start z historią (opcjonalny, bez zmian Core)
 

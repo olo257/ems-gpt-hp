@@ -17,6 +17,8 @@ from .data import scalar
 from .learning_data import hour_at, quarter_at
 
 QUARTER_SOURCE="HA_RECORDER_5MIN"
+FLAG_BRIDGED_SOURCE="HA_RECORDER_5MIN_FLAG_BRIDGED"
+QUARTER_SOURCES=(QUARTER_SOURCE,FLAG_BRIDGED_SOURCE)
 HOUR_SOURCE="HA_RECORDER_HOUR"
 LIVE_SOURCE="HA_MINUTE_SNAPSHOT"
 HOUR_MS=3600000
@@ -84,7 +86,7 @@ def sql_literal(v):
         return str(v)
     # No user-controlled SQL string literals; only fixed source/mode enums.
     from .telemetry import MODES
-    if v in MODES|{QUARTER_SOURCE,HOUR_SOURCE}:return "'"+v+"'"
+    if v in MODES|set(QUARTER_SOURCES)|{HOUR_SOURCE}:return "'"+v+"'"
     raise ValueError("invalid SQL literal")
 
 def write_sql(path,quarters,hours):
