@@ -95,9 +95,10 @@ class MariaDBIntegration(unittest.TestCase):
             c.execute("INSERT INTO ems_gpt_hp_history_15 (slot_start_utc,mode,source,imported_at_utc) VALUES (%s,%s,%s,%s)",
                       (target.replace(tzinfo=None),"UNKNOWN",QUARTER_SOURCE,(target+timedelta(hours=1)).replace(tzinfo=None)))
         self.assertIn(target,s.recovery_targets(START,START+timedelta(hours=1))[START]["quarters"])
-        qnew,hnew=recover_rows(*fixture(12),START,{"quarters":{target},"hour":False},START+timedelta(hours=2))
-        self.assertEqual(s.insert_recovered_history(qnew,hnew),{"quarters":1,"hours":0})
-        self.assertEqual(s.insert_recovered_history(qnew,hnew),{"quarters":0,"hours":0})
+        qnew,_=recover_rows(*fixture(12),START,{"quarters":{target},"hour":False},START+timedelta(hours=2))
+        _,hnew=recover_rows(*fixture(12),START,{"quarters":set(),"hour":True},START+timedelta(hours=2))
+        self.assertEqual(s.insert_recovered_history(qnew,[]),{"quarters":1,"hours":0})
+        self.assertEqual(s.insert_recovered_history(qnew,[]),{"quarters":0,"hours":0})
         recovered=s.quarters(START+timedelta(minutes=30),1)[1]
         self.assertEqual(recovered["source"],QUARTER_SOURCE)
         self.assertIsNotNone(recovered["electric"])
