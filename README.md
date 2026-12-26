@@ -1,9 +1,15 @@
-# EMS-GPT HP 0.4.8 — aplikacja badawcza i tryb uczenia
+# EMS-GPT HP 0.4.9 — aplikacja badawcza i tryb uczenia
 
 Niezależny moduł badawczy EMS-GPT: model cieplny budynku i pasywna prognoza
 pompy ciepła. Projekt **shadow-only**, bez funkcji wykonawczych. Od 0.4.0 może działać
 oddzielnie w Home Assistant i odczytywać stany czujników oraz zapisywać
 własne tabele w bazie EMS-GPT. Nie jest sterownikiem i nie optymalizuje harmonogramu.
+
+## Nowość 0.4.9
+
+- Odzysk Recorder: krótkie `unknown` flag pompy do 5 s przy identycznym znanym stanie po obu stronach, stabilnych stanach wszystkich flag oraz komplecie dziewięciu kanałów HP (3 natywne średnie 5-min).
+- Jawne źródło `HA_RECORDER_5MIN_FLAG_BRIDGED`; bez interpolacji mocy, bez tworzenia próbek minutowych, bez zmian tabel/uprawnień. WebUI rozróżnia luki zapisu od braku mocy i liczy kwadranse z tolerancją stanu.
+- Nie toleruje `unavailable`, nieznanego początku/końca, zmian trybu ani przerw przekraczających granicę kwadransa.
 
 ## Nowość 0.4.8
 

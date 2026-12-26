@@ -7,8 +7,8 @@ import urllib.request
 from urllib.parse import urlencode, quote, urlsplit, parse_qs
 from .learning_data import (UTC, MINUTE, HOUR, hour_at, aware, validate_entities,
                             get_states, NoRedirect, MAX_RESPONSE, HP_CHANNELS, ROOM_MAX_REPORT_AGE_SECONDS)
-from .history_seed import build_seed, HOUR_FIELDS
-from .telemetry import UNITS, LIMITS, EVENT_KEYS, event_index, event_states, numeric_index
+from .history_seed import build_seed, HOUR_FIELDS, FLAG_BRIDGED_SOURCE
+from .telemetry import UNITS, LIMITS, EVENT_KEYS, event_index, event_states, numeric_index, FIVE_MS, QUARTER_MS
 from .data import scalar
 from .learning_store import ROOM_SOURCES, room_value
 
@@ -17,6 +17,7 @@ STATS=BASE+"/services/recorder/get_statistics?return_response"
 INTERVAL=timedelta(minutes=15)
 GRACE=timedelta(minutes=15)
 MAX_HOURS=6
+MAX_FLAG_GAP_MS=5000
 LOG=logging.getLogger("ems-gpt-hp")
 FLAGS_VALID=({"ON","OFF"},{"ROOM","TANK"},{"HEATING","COOLING"},
              {"ON","OFF"},{"ON","OFF"},{"ON","OFF"})
@@ -155,18 +156,81 @@ class RecorderReader:
         events=self._events(start,end) if quarters else {}
         return {"five":five,"hour":hourly},events
 
+def bridge_recorder_flags(events, complete_quarters):
+    """Repair only explicitly bracketed UNKNOWN runs in complete native quarters.
+
+    An eligible quarter has stable, valid known states on all six flags.
+    UNKNOWN is the only tolerated sentinel; UNAVAILABLE, missing boundaries,
+    conflicting states, and intervals spanning a quarter remain gaps.
+    The union of UNKNOWN durations across all channels is limited to 5s
+    per quarter (simultaneous sensor outages count once).
+    Input history and measured numeric data are never modified.
+    """
+    index=event_index(events)
+    candidates={}
+    for key,allowed in zip(EVENT_KEYS,FLAGS_VALID):
+        times,states=index[key];i=0
+        while i<len(states):
+            if states[i]!="UNKNOWN":
+                i+=1;continue
+            j=i+1
+            while j<len(states) and states[j]=="UNKNOWN":j+=1
+            if i>0 and j<len(states) and states[i-1] in allowed and states[j]==states[i-1]:
+                a,b=times[i],times[j]
+                q=a-a%QUARTER_MS
+                if q in complete_quarters and 0<b-a<=MAX_FLAG_GAP_MS and b<=q+QUARTER_MS:
+                    candidates.setdefault(q,[]).append((key,i,j,a,b))
+            i=j
+    removals={k:set() for k in EVENT_KEYS};bridged=set()
+    for q,runs in candidates.items():
+        # Do not infer a stable operating mode around a known transition.
+        if any(len(known:=event_states(index[k],q,q+QUARTER_MS)-{"UNKNOWN"})!=1
+               or not known<=allowed for k,allowed in zip(EVENT_KEYS,FLAGS_VALID)):
+            continue
+        intervals=sorted((a,b) for _,_,_,a,b in runs)
+        total=0;last=intervals[0][0]
+        for a,b in intervals:
+            total+=max(0,b-max(a,last));last=max(last,b)
+        if total>MAX_FLAG_GAP_MS:continue
+        proposed={k:set() for k in EVENT_KEYS}
+        for key,i,j,_,_ in runs:proposed[key].update(range(i,j))
+        # All six flags must have exactly one valid state throughout after repair.
+        for key,allowed in zip(EVENT_KEYS,FLAGS_VALID):
+            times,states=index[key]
+            cleaned=[(t,v) for i,(t,v) in enumerate(zip(times,states)) if i not in proposed[key]]
+            remaining=event_states(([t for t,_ in cleaned],[v for _,v in cleaned]),q,q+QUARTER_MS)
+            if len(remaining)!=1 or not remaining<=allowed:break
+        else:
+            for key,indices in proposed.items():removals[key].update(indices)
+            bridged.add(q)
+    cleaned={key:[[t,v] for i,(t,v) in enumerate(zip(*index[key])) if i not in removals[key]]
+             for key in EVENT_KEYS}
+    return cleaned,bridged
+
 def recover_rows(data,events,start,targets,now):
     end=start+HOUR
-    q,h=build_seed(data,events,start,end,start,end,now=now)
-    flags=event_index(events)
+    ni=numeric_index(data["five"])
+    complete={stamp(t.isoformat()) for t in targets["quarters"] if start<=t<end and
+              all(ni[k].get(stamp(t.isoformat())+i*FIVE_MS) is not None
+                  for k in HP_CHANNELS for i in range(3))}
+    eligible_events,bridged=bridge_recorder_flags(events,complete)
+    q,h=build_seed(data,eligible_events,start,end,start,end,now=now)
+    flags=event_index(eligible_events)
     def valid_flags(t):
         a=stamp(t.isoformat());b=a+900000
         return all(event_states(flags[k],a,b)<=valid for k,valid in zip(EVENT_KEYS,FLAGS_VALID))
     q=[r for r in q if r["slot_start_utc"] in targets["quarters"] and r["mode"]!="UNKNOWN"
        and all(r[k] is not None for k in HP_CHANNELS) and valid_flags(r["slot_start_utc"])]
+    for r in q:
+        if stamp(r["slot_start_utc"].isoformat()) in bridged:
+            r["source"]=FLAG_BRIDGED_SOURCE
+            # The flag repair cannot certify the Zigbee report freshness.
+            # Preserve live room data or independently validated room history
+            # via Store.augment_room_history rather than a stale statistic.
+            r["room"]=None
     # For each hourly field require all twelve native five-minute means as
     # coverage evidence, plus the independent native hourly statistic.
-    ni=numeric_index(data["five"]);a=stamp(start.isoformat())
+    a=stamp(start.isoformat())
     for r in h:
         for k,field in HOUR_FIELDS.items():
             if any(ni[k].get(a+i*300000) is None for i in range(12)):r[field]=None

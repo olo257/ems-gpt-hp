@@ -43,10 +43,11 @@ function renderStatus(s){
   const c=s.continuity||{},cs=s.continuity_status||"WAITING",alarm=$("continuityAlarm");
   const waiting=["WAITING","STARTING"].includes(cs);
   alarm.className="notice "+(cs==="OK"?"ok":waiting?"":"warn");
-  alarm.textContent=label(cs)+(pending>0?" · "+pending+" próbek oczekuje na zapis":"");
+  const continuityLabel=cs==="GAPS"?"Luki zapisu minutowego: "+fmt(c.missing_minutes,0)+" / "+fmt(c.expected_minutes,0)+" · brak mocy CO: "+fmt(c.invalid_co_minutes,0):label(cs);
+  alarm.textContent=continuityLabel+(pending>0?" · "+pending+" próbek oczekuje na zapis":"");
   if(!waiting&&cs!=="OK"){
     n.className="notice warn";
-    n.textContent+= " · "+label(cs);
+    n.textContent+= " · "+continuityLabel;
   }
   put("continuityWritten",typeof c.written_minutes==="number"?c.written_minutes+" / "+c.expected_minutes:"—");
   put("continuityMissing",fmt(c.missing_minutes,0));put("continuityInvalid",fmt(c.invalid_co_minutes,0));
@@ -59,6 +60,7 @@ function renderStatus(s){
   put("researchError",s.research_error_code||"Brak");
   put("db",label(s.database));put("collector",label(s.collector));put("errorCode",s.last_error_code||"Brak");put("pollTime",date(s.last_poll_utc));
   const d=s.data||{},sample=d.latest_sample||{},q=d.latest_slot||{},day=d.today||{},cov=d.coverage_40d||{},run=d.latest_run||{},metrics=run.metrics||{},model=d.latest_model||{};
+  put("bridgedQuarters",fmt(d.flag_bridged_quarters_40d,0));
   const rc=d.room_coverage||{},rcAlarm=$("roomCoverageAlarm");
   const covered=typeof rc.available_quarters==="number"&&typeof rc.expected_quarters==="number";
   rcAlarm.className="notice "+(!covered?"":rc.missing_quarters===0&&rc.schema_available?"ok":"warn");
@@ -111,7 +113,7 @@ async function refresh(){
     put("historyEmpty",history.some(r=>r.co_electric_kwh!==null||r.co_thermal_kwh!==null)?"":"Brak pełnych godzin z pomiarami.");
     put("forecastEmpty",forecast.some(r=>r.candidate_kwh!==null)?"":"Brak wiarygodnej prognozy — aplikacja gromadzi historię.");
     put("forecastIssued",f.batch?"Wydano: "+date(f.batch.issued_at_utc)+" · "+label(f.batch.status)+(f.batch.source==="PAST_MEASUREMENTS_WITH_HA_RECORDER"?" · historia Recorder":""):"—");draw();
-  }catch(e){if(mine!==generation)return;connected=false;renderStatus({version:"0.4.8",database:"READ_UNAVAILABLE",continuity_status:"READ_ERROR"});clearData()}
+  }catch(e){if(mine!==generation)return;connected=false;renderStatus({version:"0.4.9",database:"READ_UNAVAILABLE",continuity_status:"READ_ERROR"});clearData()}
 }
 for(const button of document.querySelectorAll("[data-tab]"))button.addEventListener("click",()=>{for(const other of document.querySelectorAll("[data-tab]")){const selected=other===button;other.classList.toggle("active",selected);other.setAttribute("aria-selected",String(selected));$(other.dataset.tab).classList.toggle("hidden",!selected)}draw()});
 for(const button of document.querySelectorAll("[data-hours]"))button.addEventListener("click",()=>{hours=Number(button.dataset.hours);for(const b of document.querySelectorAll("[data-hours]"))b.classList.toggle("active",b===button);refresh()});

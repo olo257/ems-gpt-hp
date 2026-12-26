@@ -10,18 +10,19 @@ from .hybrid import calibrate
 from .house_pilot import pilot
 from .telemetry import quality
 from .hourly import Quarter, issue
-from .history_seed import QUARTER_SOURCE, LIVE_SOURCE
+from .history_seed import QUARTER_SOURCE, QUARTER_SOURCES, FLAG_BRIDGED_SOURCE, LIVE_SOURCE
 
 
 def evaluate_learning(raw, end, days):
     rows = as_quarters(raw, end, days)
     counts = dict(Counter(r.get("source", LIVE_SOURCE) for r in raw))
+    has_recorder=any(counts.get(src) for src in QUARTER_SOURCES)
     origin = ("HA_RECORDER_5MIN_AND_LIVE_MINUTES"
-              if counts.get(QUARTER_SOURCE) and counts.get(LIVE_SOURCE)
-              else QUARTER_SOURCE if counts.get(QUARTER_SOURCE)
+              if has_recorder and counts.get(LIVE_SOURCE)
+              else QUARTER_SOURCE if has_recorder
               else "HA_MINUTE_SNAPSHOT_APPROXIMATION")
     room_counts=dict(Counter(r.get("room_source",r.get("source",LIVE_SOURCE)) for r in raw if r.get("room") is not None))
-    report = {"room_history_counts": room_counts, "status": "INSUFFICIENT_HISTORY", "actuation": False, "research_only": True,
+    report = {"flag_bridged_quarters": counts.get(FLAG_BRIDGED_SOURCE,0), "room_history_counts": room_counts, "status": "INSUFFICIENT_HISTORY", "actuation": False, "research_only": True,
               "data_origin": origin, "history_counts": counts, "training_slots": len(rows),
               "physical_status": "NOT_CALIBRATED_NO_IRRADIANCE",
               "hybrid": {"status": "UNAVAILABLE"}, "house_pilot": {}, "quality": quality(rows)}
@@ -40,7 +41,7 @@ def evaluate_quarterly(raw, origin):
     """Issue a 48-hour research forecast from UTC quarter-hour history rows."""
     origin = quarter_at(origin)
     source = ("PAST_MEASUREMENTS_WITH_HA_RECORDER"
-              if any(r.get("source") == QUARTER_SOURCE for r in raw)
+              if any(r.get("source") in QUARTER_SOURCES for r in raw)
               else "PAST_MEASUREMENTS_ONLY")
 
     def power(energy):

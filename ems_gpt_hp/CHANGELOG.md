@@ -1,3 +1,9 @@
+# 0.4.9
+
+- Automatyczny odzysk kwadransów ze stanami `unknown` do 5 s, tylko przy pełnych natywnych statystykach wszystkich kanałów HP, identycznym stanie przed/po i stabilności wszystkich sześciu flag. Limit 5 s sumy przedziałów bez podwójnego liczenia równoczesnych przerw.
+- Osobne pochodzenie `HA_RECORDER_5MIN_FLAG_BRIDGED`, odczyt przez uczenie i liczniki, niezależna diagnostyka (braki minutowe nie są ukrywane). Salon w takim rekordzie pochodzi wyłącznie z oryginalnej lub niezależnie uzupełnionej historii.
+- Bez zmian schematu, uprawnień, Core/HASS, ważności salonu i sterowania.
+
 # 0.4.8
 
 - Oddzielna historia temperatury salonu: odzysk także wtedy, gdy pozostałe kanały HP są poprawne. Zapis wyłącznie INSERT w opcjonalnej tabeli ems_gpt_hp_room_history i per-sensor provenance.

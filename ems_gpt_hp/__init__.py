@@ -1,2 +1,2 @@
 """Standalone offline research model. No actuator, HTTP, MQTT or HASS client."""
-__version__ = "0.4.8"
+__version__ = "0.4.9"

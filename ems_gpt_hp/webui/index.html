@@ -171,11 +171,12 @@
           <div><dt>Ostatnie sprawdzenie</dt><dd id="recoveryChecked">—</dd></div>
           <div><dt>Odzyskane kwadranse od uruchomienia</dt><dd id="recoveryQuarters">—</dd></div>
           <div><dt>Odzyskane godziny od uruchomienia</dt><dd id="recoveryHours">—</dd></div>
+          <div><dt>Kwadranse z tolerancją stanu (40 dni)</dt><dd id="bridgedQuarters">—</dd></div>
           <div><dt>Okna do sprawdzenia po ostatnim cyklu</dt><dd id="recoveryPending">—</dd></div>
           <div><dt>Brak danych w ostatnim cyklu (rekordy)</dt><dd id="recoveryMissing">—</dd></div>
           <div><dt>Błąd odzysku</dt><dd id="recoveryError">—</dd></div>
         </dl>
-        <p class="footnote">Statystyki HA są zapisem historycznym, nie odczytami minutowymi. Nie zmieniają wskaźnika ciągłości.</p>
+        <p class="footnote">Statystyki HA są zapisem historycznym, nie odczytami minutowymi. Nie zmieniają wskaźnika ciągłości. Przejściowy stan unknown do 5 s może być uznany za lukę komunikacyjną tylko przy pełnych statystykach i stabilnych stanach przed oraz po przerwie.</p>
       </article>
       <div class="layout">
         <article class="card">

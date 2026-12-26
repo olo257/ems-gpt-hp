@@ -215,3 +215,27 @@ class MariaDBIntegration(unittest.TestCase):
         for stmt in ("UPDATE ems_gpt_hp_room_history SET room_c=20","DELETE FROM ems_gpt_hp_room_history"):
             with self.assertRaises(self.pymysql.MySQLError):
                 with s.connection() as conn,conn.cursor() as cur:cur.execute(stmt)
+
+    def test_flag_bridge_provenance_with_existing_limited_grants(self):
+        from test_history_seed import fixture
+        from ems_gpt_hp.recorder_recovery import recover_rows
+        from ems_gpt_hp.history_seed import FLAG_BRIDGED_SOURCE
+        from ems_gpt_hp.telemetry import EVENT_KEYS
+        from test_learning_app import FVALUES
+        data,events=fixture(12)
+        a=int(START.timestamp()*1000)
+        for key in EVENT_KEYS:
+            events[key].extend([[a+420000,"unknown"],[a+420800,FVALUES[key]]])
+        q,_=recover_rows(data,events,START,{"quarters":{START},"hour":False},START+timedelta(hours=2))
+        self.assertEqual(q[0]["source"],FLAG_BRIDGED_SOURCE)
+        base=START+timedelta(days=4)
+        q[0]["slot_start_utc"]=base;q[0]["imported_at_utc"]=base+timedelta(hours=1)
+        s=self.store
+        self.assertEqual(s.insert_recovered_history(q,[]),{"quarters":1,"hours":0})
+        self.assertEqual(s.insert_recovered_history(q,[]),{"quarters":0,"hours":0})
+        report=s.quarters(base+timedelta(minutes=15),1)
+        self.assertEqual(report[-1]["source"],FLAG_BRIDGED_SOURCE)
+        self.assertEqual(s.seed_counts(base+timedelta(hours=1),1)["quarters"],1)
+        self.assertEqual(s.overview(TZ,base+timedelta(hours=1))["flag_bridged_quarters_40d"],1)
+        self.assertEqual(s.continuity(base+timedelta(hours=1,minutes=1))["written_minutes"],0)
+        self.assertNotIn(base,s.recovery_targets(base,base+timedelta(hours=1))[base]["quarters"])

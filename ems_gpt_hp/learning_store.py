@@ -13,7 +13,7 @@ import uuid
 from .learning_data import (aware, sqltime, minute_at, quarter_at, hour_at, day_bounds,
                             aggregate_slot, summarize, NUMERIC, FLAGS, ENERGY_KEYS, HOUR, MINUTE, UTC)
 from .data import SLOT, scalar
-from .history_seed import QUARTER_SOURCE,HOUR_SOURCE,LIVE_SOURCE,HOUR_FIELDS
+from .history_seed import QUARTER_SOURCE,QUARTER_SOURCES,FLAG_BRIDGED_SOURCE,HOUR_SOURCE,LIVE_SOURCE,HOUR_FIELDS
 from .telemetry import UNITS, MODES, LIMITS
 from .learning_data import HP_CHANNELS, ENTITY_PATTERN
 
@@ -126,7 +126,7 @@ def augment_room_history(rows,live,seed,backfill,key):
             r["room_source"]=r.get("source",LIVE_SOURCE)
         else:
             for candidate,source,f in ((live_by.get(t,{}),LIVE_SOURCE,field),
-                    (seed_by.get(t,{}),QUARTER_SOURCE if field=="room" else HOUR_SOURCE,field),
+                    (seed_by.get(t,{}),seed_by.get(t,{}).get("source"),field),
                     (recovered.get(t,{}),recovered.get(t,{}).get("source"),"room_c")):
                 v=room_value(candidate.get(f))
                 if v is not None:
@@ -258,11 +258,15 @@ class Store:
         # them. Never swallow transport or other unexpected DB faults.
         if (table,key,source) not in {
             ("history_15","slot_start_utc",QUARTER_SOURCE),
+            ("history_15","slot_start_utc",FLAG_BRIDGED_SOURCE),
+            ("history_15","slot_start_utc",QUARTER_SOURCES),
             ("history_hourly","hour_start_utc",HOUR_SOURCE),
         }:raise ValueError("invalid history SQL target")
+        sources=source if isinstance(source,tuple) else (source,)
         try:
             cur.execute(("SELECT COUNT(*) AS n FROM " if count else "SELECT * FROM ")+PREFIX+table+" WHERE "+key+" >=%s AND "+key+
-                        " <%s AND source=%s"+("" if count else " ORDER BY "+key),(sqltime(start),sqltime(end),source))
+                        " <%s AND source IN ("+",".join(["%s"]*len(sources))+")"+("" if count else " ORDER BY "+key),
+                        (sqltime(start),sqltime(end),*sources))
             return int(cur.fetchone()["n"]) if count else list(cur.fetchall())
         except Exception as exc:
             if not exc.args or exc.args[0] not in (1142,1146,1044):raise
@@ -300,10 +304,10 @@ class Store:
         counts=[0,0]
         with self.connection() as conn,conn.cursor() as cur:
             for i,(table,cols,rows,source,align) in enumerate((
-                ("history_15",qcols,quarters,QUARTER_SOURCE,quarter_at),
-                ("history_hourly",hcols,hours,HOUR_SOURCE,hour_at))):
+                ("history_15",qcols,quarters,QUARTER_SOURCES,quarter_at),
+                ("history_hourly",hcols,hours,(HOUR_SOURCE,),hour_at))):
                 for row in rows:
-                    if set(row)!=set(cols) or row["source"]!=source or row[cols[0]]!=align(row[cols[0]]):
+                    if set(row)!=set(cols) or row["source"] not in source or row[cols[0]]!=align(row[cols[0]]):
                         raise ValueError("invalid recovered row")
                     if i==0 and (row["mode"] not in MODES-{"UNKNOWN"} or any(row[k] is None for k in HP_CHANNELS)):
                         raise ValueError("incomplete quarter")
@@ -332,15 +336,15 @@ class Store:
 
     def _room_originals(self,cur,start,end,period):
         if period==15:
-            live,seed,key,field,source="slot_15","history_15","slot_start_utc","room",QUARTER_SOURCE
+            live,seed,key,field,sources="slot_15","history_15","slot_start_utc","room",QUARTER_SOURCES
         elif period==60:
-            live,seed,key,field,source="hourly","history_hourly","hour_start_utc","room_c",HOUR_SOURCE
+            live,seed,key,field,sources="hourly","history_hourly","hour_start_utc","room_c",(HOUR_SOURCE,)
         else:raise ValueError("invalid room period")
         args=(sqltime(start),sqltime(end))
         cur.execute("SELECT "+key+","+field+" FROM "+PREFIX+live+" WHERE "+key+" >=%s AND "+key+" <%s",args)
         a={aware(r[key]) for r in cur.fetchall() if room_value(r[field]) is not None}
         try:
-            cur.execute("SELECT "+key+","+field+" FROM "+PREFIX+seed+" WHERE "+key+" >=%s AND "+key+" <%s AND source=%s",(*args,source))
+            cur.execute("SELECT "+key+","+field+" FROM "+PREFIX+seed+" WHERE "+key+" >=%s AND "+key+" <%s AND source IN ("+",".join(["%s"]*len(sources))+")",(*args,*sources))
             b={aware(r[key]) for r in cur.fetchall() if room_value(r[field]) is not None}
         except Exception as exc:
             if not exc.args or exc.args[0] not in ROOM_SCHEMA_ERRORS:raise
@@ -407,7 +411,7 @@ class Store:
             cur.execute("SELECT * FROM "+PREFIX+"slot_15 WHERE slot_start_utc >=%s AND slot_start_utc <%s ORDER BY slot_start_utc",
                         (sqltime(start),sqltime(end)))
             live=list(cur.fetchall())
-            seed=self._history(cur,"history_15","slot_start_utc",start,end,QUARTER_SOURCE)
+            seed=self._history(cur,"history_15","slot_start_utc",start,end,QUARTER_SOURCES)
             merged=merge_history(live,seed,"slot_start_utc")
             if self.room_entity is None:return merged
             backfill=self._room_history(cur,start,end,15) or []
@@ -429,7 +433,7 @@ class Store:
     def seed_counts(self,end,days):
         start=aware(end)-timedelta(days=days)
         with self.connection() as conn,conn.cursor() as cur:
-            return dict(quarters=self._history(cur,"history_15","slot_start_utc",start,quarter_at(end),QUARTER_SOURCE,count=True),
+            return dict(quarters=self._history(cur,"history_15","slot_start_utc",start,quarter_at(end),QUARTER_SOURCES,count=True),
                         hours=self._history(cur,"history_hourly","hour_start_utc",start,hour_at(end),HOUR_SOURCE,count=True))
 
     def latest_run(self):
@@ -521,8 +525,9 @@ class Store:
                 run["history_counts"]=r.get("history_counts",{})
                 run["room_history_counts"]=r.get("room_history_counts",{})
                 run["data_origin"]=r.get("data_origin")
-            seed=dict(quarters=self._history(cur,"history_15","slot_start_utc",aware(now)-timedelta(days=40),quarter_at(now),QUARTER_SOURCE,count=True),
+            seed=dict(quarters=self._history(cur,"history_15","slot_start_utc",aware(now)-timedelta(days=40),quarter_at(now),QUARTER_SOURCES,count=True),
                       hours=self._history(cur,"history_hourly","hour_start_utc",aware(now)-timedelta(days=40),hour_at(now),HOUR_SOURCE,count=True))
-            return {"seed_history":seed,"latest_sample":sample,"latest_slot":slot,"today":day,"coverage_40d":coverage,
+            bridged=self._history(cur,"history_15","slot_start_utc",aware(now)-timedelta(days=40),quarter_at(now),FLAG_BRIDGED_SOURCE,count=True)
+            return {"seed_history":seed,"flag_bridged_quarters_40d":bridged,"latest_sample":sample,"latest_slot":slot,"today":day,"coverage_40d":coverage,
                     "latest_model":model,"latest_run":run,"core_calendar":self.core_status,
                     "room_coverage":self._room_coverage(cur,now)}
