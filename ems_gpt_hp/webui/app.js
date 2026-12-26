@@ -100,7 +100,7 @@ async function refresh(){
     put("historyEmpty",history.some(r=>r.co_electric_kwh!==null||r.co_thermal_kwh!==null)?"":"Brak pełnych godzin z pomiarami.");
     put("forecastEmpty",forecast.some(r=>r.candidate_kwh!==null)?"":"Brak wiarygodnej prognozy — aplikacja gromadzi historię.");
     put("forecastIssued",f.batch?"Wydano: "+date(f.batch.issued_at_utc)+" · "+label(f.batch.status)+(f.batch.source==="PAST_MEASUREMENTS_WITH_HA_RECORDER"?" · historia Recorder":""):"—");draw();
-  }catch(e){if(mine!==generation)return;connected=false;renderStatus({version:"0.4.6",database:"READ_UNAVAILABLE",continuity_status:"READ_ERROR"});clearData()}
+  }catch(e){if(mine!==generation)return;connected=false;renderStatus({version:"0.4.7",database:"READ_UNAVAILABLE",continuity_status:"READ_ERROR"});clearData()}
 }
 for(const button of document.querySelectorAll("[data-tab]"))button.addEventListener("click",()=>{for(const other of document.querySelectorAll("[data-tab]")){const selected=other===button;other.classList.toggle("active",selected);other.setAttribute("aria-selected",String(selected));$(other.dataset.tab).classList.toggle("hidden",!selected)}draw()});
 for(const button of document.querySelectorAll("[data-hours]"))button.addEventListener("click",()=>{hours=Number(button.dataset.hours);for(const b of document.querySelectorAll("[data-hours]"))b.classList.toggle("active",b===button);refresh()});

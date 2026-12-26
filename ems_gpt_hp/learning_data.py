@@ -21,7 +21,7 @@ NUMERIC=tuple(UNITS)
 FLAGS=EVENT_KEYS
 ALLOWED_KEYS=NUMERIC+FLAGS
 HP_CHANNELS={"outdoor","inlet","outlet","flow","freq","heat","electric","dhw","cool"}
-ROOM_MAX_REPORT_AGE_SECONDS=6*3600
+ROOM_MAX_REPORT_AGE_SECONDS=12*3600
 ENTITY_PATTERN=re.compile(r"^(sensor|binary_sensor|switch)\.[a-z0-9_]+$")
 
 def aware(value):
@@ -131,7 +131,7 @@ def decode_snapshot(states,mapping,captured):
                         raise ValueError("timestamp without timezone")
                     age=(captured-ts.astimezone(UTC)).total_seconds()
                     # ZHA reports may be event-driven: the current, valid HA
-                    # room state can be held for up to six hours. It is not a
+                    # room state can be held for up to twelve hours. It is not a
                     # fresh physical Zigbee report each minute. Keep the actual
                     # report timestamp and explicit evidence in quality_json.
                     max_age=ROOM_MAX_REPORT_AGE_SECONDS if key=="room" else 300 if key in HP_CHANNELS else 3600
