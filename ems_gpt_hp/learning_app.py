@@ -88,6 +88,13 @@ class Status:
 def due(last,key,at,hours):
     return not last or aware(last[key])+timedelta(hours=hours)<=aware(at)
 
+RECOVERY_FORECAST_QUARTERS=4
+
+def recovery_forecast_due(recovered_total,last_forecast_recovered,threshold=RECOVERY_FORECAST_QUARTERS):
+    if type(recovered_total) is not int or type(last_forecast_recovered) is not int or type(threshold) is not int or threshold<1:
+        raise ValueError("recovery forecast threshold")
+    return recovered_total-last_forecast_recovered>=threshold
+
 class MinuteLoop:
     """Independent loops; no replay of elapsed minutes."""
     def loop(self):
@@ -206,7 +213,7 @@ class ResearchWorker(MinuteLoop):
     """Single writer of rollups, learning runs and forecasts. Independent of polling."""
     def __init__(self,opts,store,status,stop,*,clock=now):
         self.options=opts;self.store=store;self.status=status;self.stop=stop
-        self.clock=clock;self.seed_learning_checked=False;self.seed_forecast_checked=False;self.recovery_quarters=0;self.room_recovery_quarters=0
+        self.clock=clock;self.seed_learning_checked=False;self.seed_forecast_checked=False;self.recovery_quarters=0;self.room_recovery_quarters=0;self.forecast_recovery_quarters=0
 
     def tick(self):
         s=self.status.get()
@@ -253,7 +260,8 @@ class ResearchWorker(MinuteLoop):
             retry_forecast=bool(batch and (
                 batch.get("model_kind")!="QUARTER_HOUR_CO_0.3"
                 or not self.seed_forecast_checked and seed.get("quarters") and batch["status"]!="RESEARCH_COMPLETE"))
-            if retry_forecast or due(batch,"issued_at_utc",origin,self.options.forecast_interval_hours):
+            retry_recovery_forecast=recovery_forecast_due(received,self.forecast_recovery_quarters)
+            if retry_forecast or retry_recovery_forecast or due(batch,"issued_at_utc",origin,self.options.forecast_interval_hours):
                 self.status.update(research="FORECASTING")
                 r=evaluate_quarterly(self.store.quarters(origin,self.options.history_days),origin)
                 # Origin is a UTC quarter; never issue a now-stale batch after
@@ -262,6 +270,7 @@ class ResearchWorker(MinuteLoop):
                 if quarter_at(self.clock())!=origin:
                     self.status.update(research="WAITING_ROLLUP");return
                 self.store.record_forecast(r,origin)
+                self.forecast_recovery_quarters=received
                 self.status.update(forecast=r["status"])
             elif batch:
                 self.status.update(forecast=batch["status"])
