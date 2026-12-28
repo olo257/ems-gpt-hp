@@ -19,6 +19,7 @@ from .learning_store import DBConfig, Store
 from .learning_spool import FileSpool, SpoolFull
 from .learning_service import evaluate_learning,evaluate_quarterly
 from .recorder_recovery import RecoveryWorker,RoomRecoveryWorker,RecorderReader
+from .model_shadow import ShadowWorker, ShadowStore
 from .weather_shadow import WeatherSettings, WeatherStore, WeatherWorker, read_utc
 
 EQUIPMENT="KIT-WC07K3E5"
@@ -329,7 +330,7 @@ def json_default(obj):
     if isinstance(obj,Decimal):return float(obj)
     raise TypeError("not JSON serializable")
 
-def make_handler(store,status,tz,*,allowed_ip=INGRESS_IP,clock=now,weather_store=None):
+def make_handler(store,status,tz,*,allowed_ip=INGRESS_IP,clock=now,weather_store=None,shadow_store=None,weather_settings=None):
     class Handler(BaseHTTPRequestHandler):
         server_version="EMS-GPT-HP"
         sys_version=""
@@ -388,6 +389,12 @@ def make_handler(store,status,tz,*,allowed_ip=INGRESS_IP,clock=now,weather_store
                     self._json(data if data is not None else {"error":"NOT_FOUND"},200 if data is not None else 404)
                 except Exception:self._json({"error":"WEATHER_READ_UNAVAILABLE"},503)
                 return
+            if path=="/api/shadow/forecast" and shadow_store is not None:
+                if url.query:
+                    self._json({"error":"INVALID_QUERY"},400);return
+                try:self._json({"research_only":True,"actuation":False,"latest":shadow_store.latest(weather_settings.site_key)})
+                except Exception:self._json({"error":"SHADOW_READ_UNAVAILABLE"},503)
+                return
             if path not in {"/api/history","/api/forecast"}:
                 self._json({"error":"NOT_FOUND"},404);return
             if status.get()["database"]!="CONNECTED":
@@ -431,9 +438,11 @@ def main():
         reader=RecorderReader(os.environ.get("SUPERVISOR_TOKEN",""),opts.entities),clock=now)
     weather_store=WeatherStore(opts.database)
     weather=WeatherWorker(opts.weather,weather_store,status,stop)
+    shadow_store=ShadowStore(opts.database)
+    shadow=ShadowWorker(opts,store,weather_store,shadow_store,status,stop)
     threads=[threading.Thread(target=w.loop,daemon=True,name=name) for w,name in
-             ((collector,"hp-collector"),(writer,"hp-sql-writer"),(research,"hp-research"),(monitor,"hp-continuity"),(recovery,"hp-recorder-recovery"),(room_recovery,"hp-room-recovery"),(weather,"hp-weather-shadow"))]
-    server=ThreadingHTTPServer(("0.0.0.0",8099),make_handler(store,status,opts.timezone,weather_store=weather_store))
+             ((collector,"hp-collector"),(writer,"hp-sql-writer"),(research,"hp-research"),(monitor,"hp-continuity"),(recovery,"hp-recorder-recovery"),(room_recovery,"hp-room-recovery"),(weather,"hp-weather-shadow"),(shadow,"hp-model-shadow"))]
+    server=ThreadingHTTPServer(("0.0.0.0",8099),make_handler(store,status,opts.timezone,weather_store=weather_store,shadow_store=shadow_store,weather_settings=opts.weather))
     def shutdown(*_):
         stop.set()
         threading.Thread(target=server.shutdown,daemon=True).start()

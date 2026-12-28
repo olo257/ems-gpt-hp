@@ -72,7 +72,7 @@ class BrowserSmoke(unittest.TestCase):
                     self.assertEqual(page.locator("#roomCoverageRecorder").inner_text(),"8")
                     self.assertEqual(page.locator("#roomRecoveryQuarters").inner_text(),"8")
                     self.assertEqual(page.locator("#roomRecoveryMissing").inner_text(),"1")
-                    self.assertIn("luki",page.locator("#roomCoverageAlarm").inner_text())
+                    self.assertIn("Nie wszystkie kwadranse",page.locator("#roomCoverageAlarm").inner_text())
                     self.assertEqual(page.locator("#outboxPending").inner_text(),"1")
                     self.assertIn("kolejce do MariaDB: 1",page.locator("#notice").inner_text())
                     self.assertEqual(page.locator("#researchStatus").inner_text(),"Uczenie")

@@ -28,3 +28,6 @@ GRANT SELECT, INSERT ON ems_gpt.ems_gpt_hp_room_history TO 'ems_gpt_hp_app'@'REP
 -- Optional 0.5.0 weather shadow, after DBA applies weather_shadow.sql.
 GRANT SELECT, INSERT ON ems_gpt.ems_gpt_hp_weather_batches TO 'ems_gpt_hp_app'@'REPLACE_APP_HOST';
 GRANT SELECT, INSERT ON ems_gpt.ems_gpt_hp_weather_slots TO 'ems_gpt_hp_app'@'REPLACE_APP_HOST';
+
+-- Optional 0.5.1 model shadow, after DBA applies shadow_forecasts.sql.
+GRANT SELECT, INSERT ON ems_gpt.ems_gpt_hp_shadow_forecasts TO 'ems_gpt_hp_app'@'REPLACE_APP_HOST';

@@ -1,3 +1,10 @@
+# 0.5.1
+
+- Brak zmiany temperatury nie jest błędem. Odzysk wyłącznie ciągłego, potwierdzonego i nieprzeterminowanego stanu, nawet bez natywnych statystyk; osobne źródło HA_ROOM_RECORDER_HELD. Niezmienny limit 12 h, brak interpolacji, nie zmieniamy istniejących zapisów.
+- Oddzielne rzeczywiste porównania A/B/C w trybie shadow, niezmienne wydania skojarzone z rzeczywistą partią A, dostępność przyczynowa pomiarów i archiwalnej pogody Open-Meteo.
+- Opcjonalna tabela MariaDB: sql/shadow_forecasts.sql, wyłącznie SELECT/INSERT. Brak automatycznych migracji.
+- WebUI i API pokazują błędy z późniejszych pomiarów oraz dostępność. Nie zmieniono prognozy A, Core, sterowania ani harmonogramu.
+
 # 0.5.0
 
 - Niezależny kolektor Open-Meteo w trybie shadow: co 3 h, 60 h prognozy w kwadransach UTC, pełna odpowiedź źródłowa z SHA-256 i rzeczywisty moment odbioru. Bez zmian prognozy CO, Core i sterowania.

@@ -271,3 +271,17 @@ czas odbioru UTC oraz 240 kwadransów (60h) są dopisywane atomowo do MariaDB.
 Czas wydania modelu nieznany. Status i błędy: zakładka Prognoza. Opcje:
 `weather_shadow_enabled`, `weather_latitude`, `weather_longitude`,
 `weather_interval_hours` (1–6h). Nie zmienia prognoz CO ani sterowania.
+
+
+## 0.5.1 — porównania CO i stały stan salonu
+
+Jeżeli brakuje statystyk 5-min, lecz Recorder potwierdza ciągły identyczny
+stan temperatury bez błędów i w granicy 12 h, odzysk zapisuje osobne
+pochodzenie HA_ROOM_RECORDER_HELD. Nie oznacza to nowego odczytu czujnika.
+Oryginalne pomiary są nadrzędne.
+
+Opcjonalny shadow A/B/C: DBA stosuje sql/shadow_forecasts.sql w MariaDB,
+nadając wyłącznie SELECT, INSERT do nowej tabeli. Nie ma SQLite ani DDL
+w runtime. Porównanie kopiuje rzeczywisty A, używa tylko dostępnych wcześniej
+danych, zapisuje przyczynę niedostępności zamiast zera. B/C bez wpływu na
+Core i pompę. Wynik w zakładce prognozy i GET /api/shadow/forecast.

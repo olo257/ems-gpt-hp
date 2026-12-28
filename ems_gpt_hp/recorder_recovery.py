@@ -10,7 +10,7 @@ from .learning_data import (UTC, MINUTE, HOUR, hour_at, aware, validate_entities
 from .history_seed import build_seed, HOUR_FIELDS, FLAG_BRIDGED_SOURCE
 from .telemetry import UNITS, LIMITS, EVENT_KEYS, event_index, event_states, numeric_index, FIVE_MS, QUARTER_MS
 from .data import scalar
-from .learning_store import ROOM_SOURCES, RecoverySchemaMissing, room_value
+from .learning_store import ROOM_SOURCES, ROOM_HELD_SOURCE, RecoverySchemaMissing, room_value
 
 BASE="http://supervisor/core/api"
 STATS=BASE+"/services/recorder/get_statistics?return_response"
@@ -312,9 +312,17 @@ def room_window_valid(events,a,b):
         prev=(t,v)
     return b-prev[0]<=age_limit
 
+def held_room_value(events,a,b):
+    """Known constant Recorder state, not an extrapolation from later data."""
+    if not room_window_valid(events,a,b):return None
+    v=room_value([v for t,v in events if t<=a][-1])
+    if v is None or any(room_value(x)!=v for t,x in events if a<t<b):return None
+    return v
+
+
 def recover_room_rows(five,hourly,events,start,targets,now,entity_id):
-    """All native 5-min means plus continuous non-stale state evidence.
-    Hour mean must also be native, never upsampled/interpolated.
+    """Prefer native statistics; fill missing statistics only with a proven
+    continuous constant HA state. Never replace a native or stored value.
     """
     if start!=hour_at(start) or start+HOUR>now:raise ValueError("invalid closed room window")
     ni=numeric_index(five)["room"]
@@ -323,21 +331,34 @@ def recover_room_rows(five,hourly,events,start,targets,now,entity_id):
     a=stamp(start.isoformat())
     if any(b<=a for (a,_),(b,_) in zip(events,events[1:])):raise ValueError("room history order")
     known={};rows=[]
-    def add(t,period,val):
+    def add(t,period,val,source):
         if room_value(val) is not None:
             rows.append(dict(entity_id=entity_id,period_minutes=period,period_start_utc=t,
-                             room_c=val,source=ROOM_SOURCES[period],imported_at_utc=now))
+                             room_c=val,source=source,imported_at_utc=now))
+    def consistent(vals,v):
+        return v is not None and all(x is None or abs(x-v)<=1e-6 for x in vals)
     for i in range(4):
         t=start+i*timedelta(minutes=15);lo=a+i*900000
         vals=[ni.get(lo+j*300000) for j in range(3)]
         if all(v is not None for v in vals) and room_window_valid(events,lo,lo+900000):
-            known[t]=mean(vals)
-            if t in targets["quarters"]:add(t,15,known[t])
-    seen=set()
+            known[t]=(mean(vals),ROOM_SOURCES[15])
+        else:
+            held=held_room_value(events,lo,lo+900000)
+            if consistent(vals,held):
+                known[t]=(held,ROOM_HELD_SOURCE)
+        if t in known and t in targets["quarters"]:add(t,15,*known[t])
+    native=None;seen=set()
     for lo,hi,v in hour_rows["rows"]:
         if lo!=a or hi-lo!=3600000 or lo in seen:raise ValueError("misaligned/duplicate room hour")
-        seen.add(lo)
-        if targets["hour"] and len(known)==4:add(start,60,v)
+        seen.add(lo);native=room_value(v)
+    if targets["hour"] and len(known)==4:
+        held=held_room_value(events,a,a+3600000)
+        all_native=all(source==ROOM_SOURCES[15] for _,source in known.values())
+        values=[v for v,_ in known.values()]
+        if native is not None and all_native:
+            add(start,60,native,ROOM_SOURCES[60])
+        elif consistent(values+[native],held):
+            add(start,60,held,ROOM_HELD_SOURCE)
     return rows
 
 class RoomRecoveryWorker:
