@@ -41,7 +41,8 @@ własne tabele w bazie EMS-GPT. Nie jest sterownikiem i nie optymalizuje harmono
 - Kolektor zapisuje rzeczywiste odczyty do prywatnej kolejki plikowej `/data` i nie czeka na backup/blokadę MariaDB.
 - Oddzielny wątek synchronizuje FIFO po powrocie SQL; potwierdzony zapis zwalnia plik. Restart nie usuwa oczekujących próbek.
 - Automatyczny odzysk zamkniętych okien z Recorder (domyślnie 24 h, opcjonalnie 12–168 h), co 15 min i po starcie: osobne tabele historyczne, tylko SELECT/INSERT.
-- Bez SQLite, nowej bazy, zmian schematu i sterowania. Odzysk z Recorder nigdy nie udaje próbek minutowych.
+- Bez SQLite, nowej bazy i sterowania. Odzysk z Recorder nigdy nie udaje próbek minutowych.
+- 0.5.0: niezależny kolektor Open-Meteo shadow; dwie dodatkowe tabele MariaDB, tylko SELECT/INSERT. Zobacz [archiwum pogody](docs/WEATHER_SHADOW.md).
 
 ## Nowość 0.4.4
 

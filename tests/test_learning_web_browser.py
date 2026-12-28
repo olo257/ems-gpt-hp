@@ -24,7 +24,9 @@ class BrowserSmoke(unittest.TestCase):
                             invalid_co_minutes=1,latest_minute_utc=START.isoformat()),
             room_recovery="GAPS_REMAIN",room_recovery_imported={"quarters":8,"hours":3},
             room_recovery_unrecoverable=1,room_recovery_pending=0,
-            research="LEARNING")
+            research="LEARNING", weather_shadow=dict(state="IDLE",provider="open-meteo",model="icon_eu",
+              interval_hours=3,snapshots=7,latest=dict(received_at_utc=START,valid_to_utc=START+timedelta(hours=60)),
+              next_attempt_utc=START+timedelta(hours=3)))
         store=Mock();sample=minutes(n=1)[0];sample.update(quality={"issues":{}})
         store.overview.return_value=dict(latest_sample=sample,latest_slot=aggregate_slot(minutes(),START),
           today=dict(known_co_electric_kwh=3.1,known_co_thermal_kwh=9.7,expected_slots=96,complete_slots=20),
@@ -53,6 +55,11 @@ class BrowserSmoke(unittest.TestCase):
                         tab.click()
                         self.assertTrue(page.locator("#"+tab.get_attribute("data-tab")).is_visible())
                         self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+                    page.locator("[data-tab='forecast']").click()
+                    self.assertEqual(page.locator("#weatherCount").inner_text(),"7")
+                    self.assertIn("Archiwum aktualne",page.locator("#weatherNotice").inner_text())
+                    self.assertIn("open-meteo / icon_eu",page.locator("#weatherProvider").inner_text())
+                    page.locator("[data-tab='data']").click()
                     self.assertIn("Luki",page.locator("#continuityAlarm").inner_text())
                     self.assertEqual(page.locator("#continuityWritten").inner_text(),"58 / 60")
                     self.assertEqual(page.locator("#continuityMissing").inner_text(),"2")

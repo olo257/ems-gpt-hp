@@ -2,8 +2,9 @@
 
 Pinned reference: olo257/ems-gpt-hp main
 `6c7bc03fe36aa3acce70b6d9871f68dfa5fc8147` (0.4.12).
-All additions are offline. No production schema, scheduler, model selection,
-forecast API, existing stored batches, Core, HA options or actuation changes.
+Model variants remain offline. The separate live Open-Meteo shadow collector
+is described in `WEATHER_SHADOW.md`; it does not change A, model selection,
+existing CO forecast batches, Core or actuation.
 
 ## Components and contract
 
@@ -19,19 +20,13 @@ forecast API, existing stored batches, Core, HA options or actuation changes.
   Does NOT produce a full 48h CO load forecast. No measured future thermal
   load/supply or frequency in demand forecast. No default extrapolation.
 
-`WeatherArchive` holds append-only snapshots in a separate SQLite research
-file. Identity includes provider, model/run id, issue and receipt UTC;
-same bytes are idempotent and conflicting same-identity payloads are rejected.
-SQLite update/delete/replace triggers protect the API against unintended
-mutation, not a privileged database administrator from DDL. Each immutable
-snapshot has a SHA-256 digest and ordered UTC 15-minute data grid. Require
-48h coverage at issue, reject stale NWP issue (>12h default) and future
-receipt. Do not mix providers or runs in one forecast. Temperatures °C,
-relative humidity %, irradiance W/m² (not PV power!), wind m/s (convert
-HeishaMon/HA km/h if needed); provider integration must explicitly document
-interpolation/aggregation and source units. An actual provider adapter has
-NOT been implemented; source issue/publication time and receipt must be
-captured, not backfilled using observed future weather or fabricated timestamps.
+`WeatherArchive` is an immutable in-memory fixture for synthetic research,
+not a runtime database. It deduplicates by SHA-256, rejects conflicting values
+for the same synthetic vintage identity and selects a complete 48h grid with
+known issue time and receipt <= origin. Real weather is archived exclusively
+in MariaDB (`WEATHER_SHADOW.md`). The live stitched endpoint does not expose a
+trustworthy issue/model-run time; the research fixture must not manufacture one.
+The real-vintage archive is not yet attached to B/C or the production A model.
 
 Observation includes availability time (when finalized/actually recovered),
 not merely measurement time. Earlier training origins cannot use late-recovered

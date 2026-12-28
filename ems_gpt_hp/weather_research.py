@@ -11,7 +11,6 @@ from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
 from math import cos, sin, pi, isfinite
-import sqlite3
 from statistics import mean
 
 import numpy as np
@@ -92,50 +91,41 @@ class Vintage:
 
 
 class WeatherArchive:
-    """Standalone research SQLite file; immutable snapshots, not production SQL."""
-    def __init__(self, path=":memory:"):
-        self.db = sqlite3.connect(path)
-        self.db.execute("PRAGMA recursive_triggers=ON")
-        self.db.executescript("""
-        CREATE TABLE IF NOT EXISTS weather_vintage(
-          digest TEXT PRIMARY KEY, provider TEXT NOT NULL, run_id TEXT NOT NULL,
-          issued TEXT NOT NULL, received TEXT NOT NULL, payload TEXT NOT NULL);
-        CREATE INDEX IF NOT EXISTS weather_receipt ON weather_vintage(provider, received);
-        CREATE UNIQUE INDEX IF NOT EXISTS weather_identity
-          ON weather_vintage(provider, run_id, issued, received);
-        CREATE TRIGGER IF NOT EXISTS weather_no_update BEFORE UPDATE ON weather_vintage
-        BEGIN SELECT RAISE(ABORT, 'immutable weather vintage'); END;
-        CREATE TRIGGER IF NOT EXISTS weather_no_delete BEFORE DELETE ON weather_vintage
-        BEGIN SELECT RAISE(ABORT, 'immutable weather vintage'); END;
-        """)
+    """In-memory synthetic benchmark fixture, never a production archive.
+
+    Live vintages are persisted only in MariaDB by weather_shadow. The
+    synthetic fixture requires a known issue timestamp; the live endpoint
+    deliberately does not pretend to have one.
+    """
+    def __init__(self):
+        self._by_digest = {}
+        self._identities = {}
 
     def close(self):
-        self.db.close()
+        self._by_digest.clear()
+        self._identities.clear()
+
+    def __len__(self):
+        return len(self._by_digest)
 
     def append(self, vintage):
-        # Same exact retrieval is idempotent. A provider re-fetch is retained as a
-        # separate vintage (including receipt time); it cannot rewrite history.
-        with self.db:
-            self.db.execute("""INSERT INTO weather_vintage VALUES (?,?,?,?,?,?)
-                ON CONFLICT(digest) DO NOTHING""",
-                (vintage.digest, vintage.provider, vintage.run_id,
-                 vintage.issued_at.isoformat(), vintage.received_at.isoformat(),
-                 vintage.payload()))
-        return vintage.digest
+        key = (vintage.provider, vintage.run_id, vintage.issued_at, vintage.received_at)
+        digest = vintage.digest
+        if key in self._identities and self._identities[key] != digest:
+            raise ValueError("conflicting synthetic vintage identity")
+        self._identities[key] = digest
+        self._by_digest.setdefault(digest, vintage)
+        return digest
 
     def select(self, origin, provider, max_age_hours=12):
         origin = _slot(origin)
         if not 0 < max_age_hours <= 48:
             raise ValueError("max age out of range")
         earliest = origin-timedelta(hours=max_age_hours)
-        for digest,payload in self.db.execute(
-            """SELECT digest,payload FROM weather_vintage
-               WHERE provider=? AND received<=? AND issued>=?
-               ORDER BY issued DESC, received DESC, digest DESC""",
-            (provider,origin.isoformat(),earliest.isoformat())):
-            vintage=Vintage.decode(payload)
-            if vintage.digest != digest:
-                raise ValueError("weather vintage integrity error")
+        candidates = sorted((v for v in self._by_digest.values()
+                             if v.provider == provider and v.received_at <= origin and v.issued_at >= earliest),
+                            key=lambda v: (v.issued_at,v.received_at,v.digest), reverse=True)
+        for vintage in candidates:
             offset=(origin-vintage.rows[0].start)//SLOT
             if offset >= 0 and offset+HORIZON_SLOTS <= len(vintage.rows):
                 return vintage, vintage.rows[offset:offset+HORIZON_SLOTS]

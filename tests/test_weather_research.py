@@ -1,9 +1,6 @@
 from dataclasses import replace
 from datetime import datetime, timezone, timedelta
-from pathlib import Path
-import tempfile
 import unittest
-import sqlite3
 
 from ems_gpt_hp.hourly import Quarter, SLOT, DAY
 from ems_gpt_hp.weather_research import (Weather, Vintage, Observation, WeatherArchive,
@@ -25,7 +22,7 @@ class ArchiveTests(unittest.TestCase):
         v=vintage();self.assertEqual(Vintage.decode(v.payload()),v)
     def test_idempotent(self):
         v=vintage();self.assertEqual(self.db.append(v),self.db.append(v))
-        self.assertEqual(self.db.db.execute("SELECT COUNT(*) FROM weather_vintage").fetchone()[0],1)
+        self.assertEqual(len(self.db),1)
     def test_later_receipt_not_eligible(self):
         a=vintage(run="a");b=vintage(receipt=START+SLOT,run="b",temp=-5)
         self.db.append(a);self.db.append(b)
@@ -38,11 +35,11 @@ class ArchiveTests(unittest.TestCase):
     def test_new_retrieval_immutable(self):
         a=vintage();b=vintage(receipt=START,temp=-6)
         self.db.append(a);self.db.append(b)
-        self.assertEqual(self.db.db.execute("SELECT COUNT(*) FROM weather_vintage").fetchone()[0],2)
+        self.assertEqual(len(self.db),2)
         self.assertEqual(self.db.select(START,"test")[0],b)
     def test_conflicting_same_receipt_rejected(self):
         self.db.append(vintage())
-        with self.assertRaises(sqlite3.IntegrityError): self.db.append(vintage(temp=-5))
+        with self.assertRaises(ValueError): self.db.append(vintage(temp=-5))
     def test_outdated_run(self):
         self.db.append(vintage(issued=START-timedelta(hours=13)))
         self.assertIsNone(self.db.select(START,"test"))
@@ -66,17 +63,10 @@ class ArchiveTests(unittest.TestCase):
         with self.assertRaises(ValueError): replace(v,rows=v.rows[:-2]+v.rows[-1:]*2)
     def test_future_issue(self):
         with self.assertRaises(ValueError): vintage(issued=START+SLOT)
-    def test_no_update_delete(self):
-        self.db.append(vintage())
-        for sql in ("UPDATE weather_vintage SET run_id='x'","DELETE FROM weather_vintage",
-                    "INSERT OR REPLACE INTO weather_vintage SELECT * FROM weather_vintage"):
-            with self.subTest(sql=sql), self.assertRaises(sqlite3.IntegrityError):
-                self.db.db.execute(sql)
-    def test_disk_roundtrip(self):
-        with tempfile.TemporaryDirectory() as d:
-            p=Path(d)/"weather.sqlite"
-            a=WeatherArchive(p);v=vintage();a.append(v);a.close()
-            b=WeatherArchive(p);self.assertEqual(b.select(START,"test")[0],v);b.close()
+    def test_synthetic_fixture_preserves_original(self):
+        a=vintage();self.db.append(a)
+        with self.assertRaises(ValueError):self.db.append(vintage(temp=-20))
+        self.assertEqual(self.db.select(START,"test")[0],a)
 
 class CausalityTests(unittest.TestCase):
     @classmethod

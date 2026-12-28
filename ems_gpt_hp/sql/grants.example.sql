@@ -24,3 +24,7 @@ GRANT SELECT, INSERT ON ems_gpt.ems_gpt_hp_history_hourly_recovery TO 'ems_gpt_h
 
 -- Optional 0.4.8 room-only history (after DBA applies room_history.sql).
 GRANT SELECT, INSERT ON ems_gpt.ems_gpt_hp_room_history TO 'ems_gpt_hp_app'@'REPLACE_APP_HOST';
+
+-- Optional 0.5.0 weather shadow, after DBA applies weather_shadow.sql.
+GRANT SELECT, INSERT ON ems_gpt.ems_gpt_hp_weather_batches TO 'ems_gpt_hp_app'@'REPLACE_APP_HOST';
+GRANT SELECT, INSERT ON ems_gpt.ems_gpt_hp_weather_slots TO 'ems_gpt_hp_app'@'REPLACE_APP_HOST';

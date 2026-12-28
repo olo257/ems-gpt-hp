@@ -1,0 +1,40 @@
+-- DBA only. Additive, optional schema. No changes to existing HP/Core tables.
+CREATE TABLE IF NOT EXISTS ems_gpt_hp_weather_batches (
+  snapshot_id CHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+  site_key CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  provider VARCHAR(32) NOT NULL,
+  model VARCHAR(32) NOT NULL,
+  requested_at_utc DATETIME(6) NOT NULL,
+  received_at_utc DATETIME(6) NOT NULL,
+  archived_at_utc DATETIME(6) NOT NULL DEFAULT UTC_TIMESTAMP(6),
+  provider_issued_at_utc DATETIME(6) NULL,
+  model_run_at_utc DATETIME(6) NULL,
+  valid_from_utc DATETIME(6) NOT NULL,
+  valid_to_utc DATETIME(6) NOT NULL,
+  slot_count SMALLINT UNSIGNED NOT NULL,
+  raw_sha256 CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  request_json TEXT NOT NULL,
+  raw_response MEDIUMBLOB NOT NULL,
+  normalization_version SMALLINT UNSIGNED NOT NULL,
+  UNIQUE KEY weather_receipt (site_key, received_at_utc),
+  KEY weather_origin (site_key, received_at_utc, valid_from_utc, valid_to_utc),
+  CHECK (requested_at_utc <= received_at_utc),
+  CHECK (received_at_utc <= valid_from_utc),
+  CHECK (valid_from_utc < valid_to_utc),
+  CHECK (slot_count = 240)
+) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS ems_gpt_hp_weather_slots (
+  snapshot_id CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  slot_start_utc DATETIME(6) NOT NULL,
+  temperature_c DOUBLE NOT NULL,
+  humidity_pct DOUBLE NOT NULL,
+  irradiance_w_m2 DOUBLE NOT NULL,
+  wind_m_s DOUBLE NOT NULL,
+  PRIMARY KEY (snapshot_id, slot_start_utc),
+  KEY weather_target (slot_start_utc),
+  CONSTRAINT weather_snapshot_fk FOREIGN KEY (snapshot_id) REFERENCES ems_gpt_hp_weather_batches(snapshot_id),
+  CHECK (temperature_c BETWEEN -70 AND 70),
+  CHECK (humidity_pct BETWEEN 0 AND 100),
+  CHECK (irradiance_w_m2 BETWEEN 0 AND 1500),
+  CHECK (wind_m_s BETWEEN 0 AND 100)
+) ENGINE=InnoDB;
