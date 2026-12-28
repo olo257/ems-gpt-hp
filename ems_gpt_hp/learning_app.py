@@ -18,6 +18,7 @@ from .learning_data import (get_states, decode_snapshot, validate_entities, awar
 from .learning_store import DBConfig, Store
 from .learning_spool import FileSpool, SpoolFull
 from .learning_service import evaluate_learning,evaluate_quarterly
+from .forecast_inputs import A_MODEL_KIND
 from .recorder_recovery import RecoveryWorker,RoomRecoveryWorker,RecorderReader
 from .model_shadow import ShadowWorker, ShadowStore
 from .weather_shadow import WeatherSettings, WeatherStore, WeatherWorker, read_utc
@@ -266,12 +267,12 @@ class ResearchWorker(MinuteLoop):
                 self.status.update(research="WAITING_ROLLUP");return
             batch=self.store.latest_forecast_batch()
             retry_forecast=bool(batch and (
-                batch.get("model_kind")!="QUARTER_HOUR_CO_0.3"
+                batch.get("model_kind")!=A_MODEL_KIND and aware(batch["issued_at_utc"])<origin
                 or not self.seed_forecast_checked and seed.get("quarters") and batch["status"]!="RESEARCH_COMPLETE"))
             retry_recovery_forecast=recovery_forecast_due(received,self.forecast_recovery_quarters)
             if retry_forecast or retry_recovery_forecast or due(batch,"issued_at_utc",origin,self.options.forecast_interval_hours):
                 self.status.update(research="FORECASTING")
-                r=evaluate_quarterly(self.store.quarters(origin,self.options.history_days),origin)
+                r=evaluate_quarterly(self.store.forecast_quarters(origin,self.options.history_days),origin,self.options.history_days)
                 # Origin is a UTC quarter; never issue a now-stale batch after
                 # computations overran that quarter.
                 if self.stop.is_set():return
@@ -279,7 +280,7 @@ class ResearchWorker(MinuteLoop):
                     self.status.update(research="WAITING_ROLLUP");return
                 self.store.record_forecast(r,origin)
                 self.forecast_recovery_quarters=received
-                self.status.update(forecast=r["status"])
+                self.status.update(forecast=r["status"],forecast_input_quality=r.get("input_quality"))
             elif batch:
                 self.status.update(forecast=batch["status"])
             self.seed_forecast_checked=True

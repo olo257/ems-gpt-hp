@@ -2,14 +2,13 @@
 from __future__ import annotations
 
 from collections import Counter
-from datetime import datetime
 
-from .data import SLOT
-from .learning_data import as_quarters, aware, quarter_at
+from .learning_data import as_quarters, quarter_at
 from .hybrid import calibrate
 from .house_pilot import pilot
 from .telemetry import quality
-from .hourly import Quarter, issue
+from .hourly import issue
+from .forecast_inputs import A_MODEL_KIND, inputs, quality as input_quality
 from .history_seed import QUARTER_SOURCE, QUARTER_SOURCES, FLAG_BRIDGED_SOURCE, LIVE_SOURCE
 
 
@@ -37,37 +36,23 @@ def evaluate_learning(raw, end, days):
     return report, rows
 
 
-def evaluate_quarterly(raw, origin):
-    """Issue a 48-hour research forecast from UTC quarter-hour history rows."""
+def evaluate_quarterly(raw, origin, days=None):
+    """Issue a 48-hour research forecast; archive metadata remains append-only."""
     origin = quarter_at(origin)
+    normalized = inputs(raw, origin)
+    q = input_quality(normalized, origin, days=days)
     source = ("PAST_MEASUREMENTS_WITH_HA_RECORDER"
-              if any(r.get("source") in QUARTER_SOURCES for r in raw)
+              if any(n.source in QUARTER_SOURCES for n in normalized)
               else "PAST_MEASUREMENTS_ONLY")
-
-    def power(energy):
-        return None if energy is None else float(energy) / SLOT.total_seconds() * 3600
-
-    rows = []
-    for r in raw:
-        start = aware(r["slot_start_utc"])
-        if start >= origin:
-            continue
-        rows.append(Quarter(
-            start=start,
-            electric_kw=power(r.get("co_electric_kwh")),
-            outdoor_c=r.get("outdoor"),
-            heat_kw=power(r.get("co_thermal_kwh")),
-            inlet_c=r.get("inlet"),
-            outlet_c=r.get("outlet"),
-            dhw_kw=power(r.get("dhw_electric_kwh")),
-            cool_kw=power(r.get("cool_electric_kwh")),
-        ))
-    if len(rows) < 14 * 96:
+    metadata = {"source":source, "model_kind":A_MODEL_KIND, "input_quality":q}
+    # Count valid pairs, not merely existing rows. The model still separately
+    # requires all 96 context pairs and its original minimum training examples.
+    if q["paired_slots"] < 14 * 96:
         return {"status": "INSUFFICIENT_HISTORY", "steps": [], "training_examples": 0,
                 "resolution_minutes": 15, "horizon_hours": 48,
-                "actuation": False, "research_only": True, "source": source}
-    result = issue(rows, origin)
-    result["source"] = source
+                "actuation": False, "research_only": True, **metadata}
+    result = issue([n.quarter for n in normalized], origin)
+    result.update(metadata)
     count = sum(s["candidate_kwh"] is not None for s in result["steps"])
     result["status"] = ("RESEARCH_COMPLETE" if count == 192 else
                         "RESEARCH_PARTIAL" if count else "INSUFFICIENT_VALID_HISTORY")

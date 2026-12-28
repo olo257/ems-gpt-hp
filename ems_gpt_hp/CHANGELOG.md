@@ -1,3 +1,9 @@
+# 0.5.2
+
+- Wspólna normalizacja CO kW/kWh w A/B/C; natywne dane Recorder i rzeczywiste zera.
+- Jakość wejść według modelu, jawne wersje partii i oddzielna walidacja nowego kontraktu.
+- Benchmark porównawczy x86/ARM; bez migracji SQL i wpływu na Core/sterowanie.
+
 # 0.5.1
 
 - Brak zmiany temperatury nie jest błędem. Odzysk wyłącznie ciągłego, potwierdzonego i nieprzeterminowanego stanu, nawet bez natywnych statystyk; osobne źródło HA_ROOM_RECORDER_HELD. Niezmienny limit 12 h, brak interpolacji, nie zmieniamy istniejących zapisów.

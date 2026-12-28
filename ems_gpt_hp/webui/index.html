@@ -111,6 +111,12 @@
         <canvas id="forecastChart" aria-label="Wykres prognozy"></canvas>
         <p class="empty" id="forecastEmpty">Wymagane co najmniej 14 dni historii i poprawne dane.</p>
         <p id="forecastIssued" class="footnote">—</p>
+        <dl class="stats">
+          <div><dt>Poprawne pary CO / temperatura</dt><dd id="inputPairs">—</dd></div>
+          <div><dt>Kontekst modelu A (24 h)</dt><dd id="inputContext">—</dd></div>
+          <div><dt>Rzeczywiste zera CO</dt><dd id="inputZeros">—</dd></div>
+          <div><dt>Dane CO z Recorder (pary)</dt><dd id="inputRecorder">—</dd></div>
+        </dl>
       </article>
       <article class="card">
         <h2>Archiwum pogody · shadow</h2>
@@ -132,6 +138,10 @@
           <div><dt>Ostatnie porównanie</dt><dd id="modelShadowIssued">—</dd></div>
           <div><dt>Wynik B / przyczyna braku</dt><dd id="modelShadowReason">—</dd></div>
           <div><dt>Dostępność B (dojrzałe A)</dt><dd id="modelShadowAvailability">—</dd></div>
+          <div><dt>Kontekst B dostępny w chwili decyzji</dt><dd id="inputBContext">—</dd></div>
+          <div><dt>Etykiety CO dostępne dla B</dt><dd id="inputBLabels">—</dd></div>
+          <div><dt>Kwadranse z wilgotnością i defrost (C)</dt><dd id="inputCDuty">—</dd></div>
+          <div><dt>Kontrakt walidacji</dt><dd id="modelShadowContract">—</dd></div>
           <div><dt>Dni z dojrzałymi partiami</dt><dd id="modelShadowDays">—</dd></div>
           <div><dt>Wspólne kwadranse A/B</dt><dd id="modelShadowPairs">—</dd></div>
           <div><dt>MAE A / B (kWh)</dt><dd id="modelShadowMae">—</dd></div>

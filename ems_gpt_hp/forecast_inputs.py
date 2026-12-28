@@ -1,0 +1,145 @@
+"""One read-only CO input contract for A, B and C; units are source-defined.
+
+No hourly upsampling, interpolation, row mixing, or inferred zero. A live
+quarter needs 15 observed minutes; a Recorder value already represents three
+native five-minute means (telemetry.prepare). Other HP channels need not be
+present for a complete CO-electricity/outdoor pair.
+"""
+from collections import Counter
+from dataclasses import dataclass
+from datetime import timedelta
+from math import isclose, isfinite
+from .history_seed import LIVE_SOURCE, QUARTER_SOURCES
+from .hourly import Quarter, SLOT
+from .learning_data import aware, quarter_at
+
+INPUT_CONTRACT = "CO_INPUT_V2"
+A_MODEL_KIND = "QUARTER_HOUR_CO_0.5.2"
+
+
+def number(value, lo, hi):
+    if value is None or isinstance(value, (bool, str, bytes)):
+        return None
+    try:
+        v = float(value)
+    except (ValueError, TypeError, OverflowError):
+        return None
+    return v if isfinite(v) and lo <= v <= hi else None
+
+
+@dataclass(frozen=True)
+class Input:
+    quarter: Quarter
+    source: str
+    available_at: object
+    humidity_pct: float | None
+    defrost_minutes: int | None
+    signed_water_proxy_kw: float | None
+    co_quality: str
+
+    @property
+    def paired(self):
+        return self.quarter.electric_kw is not None and self.quarter.outdoor_c is not None
+
+
+def normalize(row):
+    t = aware(row["slot_start_utc"])
+    src = row.get("source")
+    live = src == LIVE_SOURCE
+    valid = (row.get("sample_count") == 15 and row.get("expected_samples") == 15
+             if live else src in QUARTER_SOURCES)
+    def power(native, energy, lo, hi):
+        if not valid:
+            return None, "INCOMPLETE_LIVE" if live else "UNKNOWN_SOURCE"
+        raw = row.get(native)
+        if not live:
+            n = number(raw, lo, hi)
+            return n, "VALID" if n is not None else "MISSING" if raw is None else "INVALID"
+        kwh = row.get(energy)
+        n = number(kwh, lo / 4, hi / 4)
+        if n is None:
+            return None, "MISSING" if kwh is None else "INVALID"
+        kw = n * 4
+        if raw is not None:
+            native_kw = number(raw, lo, hi)
+            if native_kw is None or not isclose(kw, native_kw, rel_tol=1e-6, abs_tol=1e-6):
+                return None, "UNIT_CONFLICT"
+        return kw, "VALID"
+
+    co, reason = power("electric", "co_electric_kwh", 0, 30)
+    def field(name, lo, hi):
+        return number(row.get(name), lo, hi) if valid else None
+    q = Quarter(t, co, field("outdoor", -50, 55),
+                power("heat", "co_thermal_kwh", -20, 30)[0],
+                field("inlet", 0, 85), field("outlet", 0, 85),
+                power("dhw", "dhw_electric_kwh", 0, 30)[0],
+                power("cool", "cool_electric_kwh", 0, 30)[0])
+    stamp = row.get("updated_at_utc" if live else "imported_at_utc") if valid else None
+    # A reads committed rows now; B/C historic decisions need explicit availability.
+    at = max(t + SLOT, aware(stamp)) + timedelta(minutes=1) if stamp is not None else None
+    duty = row.get("defrost_sample_minutes") if valid and live else None
+    duty = duty if type(duty) is int and 0 <= duty <= 15 else None
+    return Input(q, src if valid or live else "UNKNOWN", at, field("rh", 0, 100),
+                 duty, field("signed_water_proxy_kw", -30, 30), reason)
+
+
+def select_rows(live, seed, recovered):
+    """Select a whole row by forecast eligibility, not unrelated sensors.
+
+    A complete CO/weather pair beats a partial row. Ties prefer live, original
+    seed, recovered seed in that order. Never synthesize a composite row.
+    """
+    chosen = {}
+    for priority, rows in ((2, live), (1, seed), (0, recovered)):
+        for original in rows:
+            row = dict(original, source=LIVE_SOURCE) if priority == 2 else dict(original)
+            n = normalize(row)
+            rank = (int(n.paired), int(n.quarter.electric_kw is not None),
+                    int(n.quarter.outdoor_c is not None), priority)
+            t = n.quarter.start
+            if t not in chosen or rank > chosen[t][0]:
+                chosen[t] = (rank, row)
+    return [chosen[t][1] for t in sorted(chosen)]
+
+
+def inputs(rows, origin):
+    origin = quarter_at(origin)
+    values = {}
+    for row in rows:
+        n = normalize(row)
+        t = n.quarter.start
+        if t >= origin:
+            continue
+        if t in values:
+            raise ValueError("duplicate forecast input")
+        values[t] = n
+    return [values[t] for t in sorted(values)]
+
+
+def quality(values, origin, decision_at=None, days=None):
+    origin = quarter_at(origin)
+    decision_at = aware(decision_at) if decision_at is not None else origin
+    by_time = {n.quarter.start:n for n in values}
+    context = [by_time.get(origin-i*SLOT) for i in range(1,97)]
+    paired = [n for n in values if n.paired]
+    causal = [n for n in paired if n.available_at is not None and n.available_at <= decision_at]
+    known_duty = [n for n in causal if n.humidity_pct is not None and n.defrost_minutes is not None]
+    span = int((origin-values[0].quarter.start)/SLOT) if values else 0
+    expected = days*96 if days is not None else span
+    return {"contract":INPUT_CONTRACT, "expected_slots":expected, "observed_slots":len(values),
+            "missing_rows":max(0,expected-len(values)), "history_span_slots":span,
+            "co_slots":sum(n.quarter.electric_kw is not None for n in values),
+            "outdoor_slots":sum(n.quarter.outdoor_c is not None for n in values),
+            "paired_slots":len(paired), "zero_co_slots":sum(n.quarter.electric_kw==0 for n in values),
+            "co_quality":dict(Counter(n.co_quality for n in values)),
+            "paired_by_source":dict(Counter(n.source for n in paired)),
+            "a":{"minimum_paired_slots":14*96,
+                 "context_paired_slots":sum(n is not None and n.paired for n in context)},
+            "b":{"causal_paired_slots":len(causal),
+                 "causal_co_label_slots":sum(n.quarter.electric_kw is not None and n.available_at is not None
+                                             and n.available_at<=decision_at for n in values),
+                 "context_paired_slots":sum(n is not None and n.paired and n.available_at is not None
+                                            and n.available_at<=decision_at for n in context),
+                 "unknown_availability_slots":sum(n.available_at is None for n in paired)},
+            "c":{"known_humidity_and_duty_slots":len(known_duty),
+                 "known_zero_duty_slots":sum(n.defrost_minutes==0 for n in known_duty)}}
