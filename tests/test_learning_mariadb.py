@@ -1,5 +1,6 @@
 """Real isolated MariaDB integration. Never points at a user's database."""
 import os
+import secrets
 import unittest
 from datetime import timedelta
 from pathlib import Path
@@ -13,7 +14,8 @@ class MariaDBIntegration(unittest.TestCase):
         import pymysql
         cls.pymysql=pymysql
         cls.admin=pymysql.connect(host="127.0.0.1",port=3306,user="root",
-          password="test-root-only",database="ems_gpt_hp_ci",autocommit=True)
+          password=os.environ["HP_SQL_ROOT_PASSWORD"],database="ems_gpt_hp_ci",autocommit=True)
+        app_password=secrets.token_urlsafe(24)
         root=Path(__file__).resolve().parents[1]/"ems_gpt_hp/sql"
         with cls.admin.cursor() as c:
             c.execute("ALTER DATABASE ems_gpt_hp_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_uca1400_ai_ci")
@@ -31,14 +33,14 @@ class MariaDBIntegration(unittest.TestCase):
                                    (root/"history_recovery.sql").read_text()+"\n"+(root/"room_history.sql").read_text()+"\n"+(root/"weather_shadow.sql").read_text()+"\n"+(root/"shadow_forecasts.sql").read_text()+"\n"+(root/"core_trace_archive.sql").read_text()).split(";"):
                     if statement.strip():c.execute(statement)
             spec=(root/"grants.example.sql").read_text().replace("REPLACE_APP_HOST","%").replace(
-               "REPLACE_STRONG_PASSWORD","test-hp-only").replace("ON ems_gpt.","ON ems_gpt_hp_ci.")
+               "REPLACE_STRONG_PASSWORD",app_password).replace("ON ems_gpt.","ON ems_gpt_hp_ci.")
             for statement in spec.split(";"):
                 if statement.strip():c.execute(statement)
             replay_spec=(root/"core_trace_archive_grants.example.sql").read_text().replace(
                 "REPLACE_APP_HOST","%").replace("ON ems_gpt.","ON ems_gpt_hp_ci.")
             for statement in replay_spec.split(";"):
                 if statement.strip():c.execute(statement)
-        cls.store=Store(DBConfig("127.0.0.1",3306,"ems_gpt_hp_ci","ems_gpt_hp_app","test-hp-only",True))
+        cls.store=Store(DBConfig("127.0.0.1",3306,"ems_gpt_hp_ci","ems_gpt_hp_app",app_password,True))
 
     @classmethod
     def tearDownClass(cls):
@@ -361,9 +363,10 @@ class MariaDBIntegration(unittest.TestCase):
         import hashlib
         a,b,rejected,large=[str(uuid4()) for _ in range(4)]
         run=str(uuid4())
-        from test_core_publication_evidence import linked_fixture
-        p=linked_fixture();p.update(attempt_id=a,run_id=run);p["result"]["run_id"]=run
-        p["publication_evidence"]["run_id"]=run;p["note"]="Dane syntetyczne: żółć"
+        from test_core_published_rows import rows_fixture
+        from ems_gpt_hp.core_published_rows import row_digest
+        p=rows_fixture();p.update(attempt_id=a,run_id=run);p["result"]["run_id"]=run
+        p["publication_evidence"]["run_id"]=run;p["published_flow_rows"]["run_id"]=run;p["published_flow_rows"]["rows_sha256"]=row_digest(p["published_flow_rows"]);p["note"]="Dane syntetyczne: żółć"
         payload=raw(p)
         plan_created=START.replace(tzinfo=None)
         with self.admin.cursor() as c:
@@ -394,8 +397,10 @@ class MariaDBIntegration(unittest.TestCase):
             second=archive.audit_page(upper,first[0][0],1)
             self.assertEqual({first[0][1],second[0][1]},{a,b})
             self.assertEqual(archive.audit_page(upper,second[0][0],1),[])
+            self.assertEqual(archive.audit_latest(),second[0])
             from ems_gpt_hp.core_trace_audit import audit_trace
             self.assertEqual(audit_trace(archive.read_verified(a),a,run)["publication"],"LINKED_CHECKS_PASSED")
+            self.assertEqual(audit_trace(archive.read_verified(a),a,run)["flow_rows"],"MATCH")
 
             with archive.connection() as conn,conn.cursor() as cur:
                 cur.execute(f"SELECT raw_sha256,archived_at_utc,source_created_at FROM {TABLE} WHERE attempt_id=%s",(a,))

@@ -1,7 +1,6 @@
-# EMS-GPT HP 0.5.6 — Home Assistant, tryb uczenia
+# EMS-GPT HP 0.5.7 — Home Assistant, tryb uczenia
 
-**Wyłącznie odczyt i badania.** Panasonic Aquarea K, WH-SDC0309K3E5 +
-WH-UDZ07KE5 (KIT-WC07K3E5). Raspberry Pi 5 (aarch64) oraz amd64.
+**Wyłącznie odczyt i badania.** Inwerterowa pompa ciepła z telemetrią Home Assistant. Raspberry Pi 5 (aarch64) oraz amd64.
 
 ## Instalacja (dopiero po zatwierdzeniu wdrożenia)
 
@@ -23,7 +22,7 @@ WH-UDZ07KE5 (KIT-WC07K3E5). Raspberry Pi 5 (aarch64) oraz amd64.
 4. W Home Assistant otwórz Ustawienia → Aplikacje (dodatki) → Sklep,
    wybierz menu ⋮ → Repozytoria i dodaj
    `https://github.com/olo257/ems-gpt-hp`.
-   Po odświeżeniu sklepu wybierz **EMS-GPT HP**, wersja 0.5.6, i zainstaluj.
+   Po odświeżeniu sklepu wybierz **EMS-GPT HP**, wersja 0.5.7, i zainstaluj.
    Instalacja bez poświadczeń Git wymaga publicznie dostępnego repozytorium.
    Alternatywa lokalna: rozpakuj paczkę tak, aby w HA OS istniał katalog
    `/addons/ems_gpt_hp/` z config.yaml, Dockerfile, plikami .py, sql i webui.
@@ -74,7 +73,7 @@ rzeczywistych zdarzeń między odczytami.
 
 ## WebUI oraz tryb uczenia
 
-Temperatura salonu z domyślnie skonfigurowanego `sensor.klimat_salon_temperatura`: panel pokazuje ostatnią poprawną wartość HA z faktycznym czasem raportu. Przy zdarzeniowym raportowaniu ZHA poprawny stan HA pozostaje dopuszczony do uczenia do 12 godzin od ostatniego raportu (włącznie); panel pokazuje czas faktycznego raportu i stan utrzymany bez nowego raportu Zigbee. W jakości próbki zachowujemy wiek, limit i dowód pochodzenia stanu. Dopiero po przekroczeniu 12 godzin ostatnia znana wartość jest widoczna wyłącznie na panelu, z wykluczeniem z uczenia. Każdy odczyt musi pochodzić z bieżącego zapytania do HA; brak encji lub stan niedostępny nie jest uzupełniany cache'em. Nie przeliczamy ani nie nadpisujemy wcześniejszych próbek. Braki, błędna jednostka, niepoprawne wartości i przyszły timestamp nadal są odrzucane. Nie zmieniono progu świeżości pozostałych kanałów ani schematu SQL.
+Temperatura salonu z lokalnie skonfigurowanego `sensor.example_room_temperature`: panel pokazuje ostatnią poprawną wartość HA z faktycznym czasem raportu. Przy zdarzeniowym raportowaniu ZHA poprawny stan HA pozostaje dopuszczony do uczenia do 12 godzin od ostatniego raportu (włącznie); panel pokazuje czas faktycznego raportu i stan utrzymany bez nowego raportu Zigbee. W jakości próbki zachowujemy wiek, limit i dowód pochodzenia stanu. Dopiero po przekroczeniu 12 godzin ostatnia znana wartość jest widoczna wyłącznie na panelu, z wykluczeniem z uczenia. Każdy odczyt musi pochodzić z bieżącego zapytania do HA; brak encji lub stan niedostępny nie jest uzupełniany cache'em. Nie przeliczamy ani nie nadpisujemy wcześniejszych próbek. Braki, błędna jednostka, niepoprawne wartości i przyszły timestamp nadal są odrzucane. Nie zmieniono progu świeżości pozostałych kanałów ani schematu SQL.
 
 - Monitor: temperatury, moc cieplna/elektryczna, częstotliwość sprężarki,
   przepływ, tryb, energia CO i CWU, pokrycie doby; wykresy godzinowe.
@@ -266,7 +265,7 @@ Kolektor Open-Meteo działa niezależnie od prognozy CO. Przed uruchomieniem
 administrator bazy `ems_gpt` musi wykonać `sql/weather_shadow.sql` i nadać
 istniejącemu kontu aplikacji tylko SELECT, INSERT na obu nowych tabelach.
 Co 3h pobierana jest rzeczywista prognoza Open-Meteo ICON-EU dla publicznej
-siatki Warszawy (52.23, 21.01, konfigurowalna); dokładne bajty odpowiedzi,
+lokalizacji ustawionej w opcjach HA; dokładne bajty odpowiedzi,
 czas odbioru UTC oraz 240 kwadransów (60h) są dopisywane atomowo do MariaDB.
 Czas wydania modelu nieznany. Status i błędy: zakładka Prognoza. Opcje:
 `weather_shadow_enabled`, `weather_latitude`, `weather_longitude`,
@@ -307,3 +306,18 @@ Włączone `core_replay_enabled` uruchamia również audyt kontrolny istniejące
 ## Identyfikacja opublikowanej próby (0.5.6)
 
 Od Core 0.41.7 nowy ślad może zawierać opcjonalny znacznik wybranej próby solvera i zadeklarowany fingerprint kodu. EMS-GPT HP niezależnie sprawdza jego SHA-256, sekwencję, etap, identyfikator publikacji oraz liczby kwadransów i udaną walidację Core. Następnie odróżnia kontrolę wybranej próby od kontroli pozostałych alternatyw. Starsze ślady bez znacznika pozostają LEGACY_UNBOUND; nie są błędami ani nie otrzymują sztucznego powiązania. Fingerprint jest deklaracją Core, nie niezależnym podpisem całego obrazu. Bez nowych uprawnień, tabel i sterowania; pełny replay nadal NOT_VALIDATED.
+
+## Priorytet najnowszego śladu i odczyt opublikowanych pól (0.5.7)
+Zakładka uczenia wyświetla osobny status ostatnio zarchiwizowanego planu,
+wybraną próbę, wersję Core, silnik i zadeklarowane skróty SHA-256.
+Co minutę kolektor sprawdza ostatni rekord według czasu archiwizacji; nie
+czeka na zakończenie historycznego cyklu, buforuje niezmienny odczyt i nie
+dolicza kontroli priorytetowej do liczników cyklu. Od Core 0.41.8 porównuje
+siedem pól rzeczywiście odczytanych po publikacji z wybranymi przepływami
+oraz SOC, na tym samym UTC horyzoncie. Brak danych historycznych nie oznacza
+naruszenia. Nie jest to pełny replay, weryfikacja wykonania PPD lub optymalności.
+Brak nowych tabel, GRANT, zmian wcześniejszych rekordów lub sterowania.
+
+### Konfiguracja instalacji
+
+Domyślne encje przykładowe należy zastąpić lokalnym mapowaniem HA. Dla nowej instalacji archiwizacja pogody jest wyłączona do chwili ustawienia właściwej lokalizacji i jej jawnego włączenia. Istniejące zapisane opcje dodatku zachowują pierwszeństwo.

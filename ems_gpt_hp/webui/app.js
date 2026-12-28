@@ -29,6 +29,7 @@ function draw(){plot("energyChart",history,[{key:"co_thermal_kwh",color:"--teal"
   plot("temperatureChart",history,[{key:"room_c",color:"--teal"},{key:"supply_c",color:"--blue"},{key:"outdoor_c",color:"--amber"}],"hour_start_utc");
   plot("forecastChart",forecast,[{key:"candidate_kwh",color:"--teal"},{key:"core_proxy_kwh",color:"--amber"},{key:"persistence_kwh",color:"--blue"}],"slot_start_utc")}
 function clearData(){history=[];forecast=[];draw();put("historyEmpty","Brak dostępnej historii.");put("forecastEmpty","Brak dostępnej prognozy.")}
+// Installation-specific entity mappings remain in local HA options, not in this UI.
 function renderStatus(s){
   if(s.timezone)uiTimezone=s.timezone;
   put("version","v"+s.version);connected=s.database==="CONNECTED";const n=$("notice");n.className="notice "+(connected?"ok":"warn");
@@ -144,9 +145,9 @@ function renderStatus(s){
   put("coreReplayPending",cr.pending==null?"—":fmt(cr.pending,0)+" / "+fmt(cr.oversized_pending,0));
   put("coreReplaySize",cr.compressed_bytes==null?"—":fmt(cr.compressed_bytes/1048576,2)+" MiB");
   put("coreReplayLast",date(cr.last_archived_utc));put("coreReplayError",cr.error_code||"Brak");
-  const ca=s.core_trace_audit||{},ao=ca.outcomes||{},ac=ca.calls||{},ap=ca.publications||{},ar=ca.runtimes||{},an=$("coreAuditState");
+  const ca=s.core_trace_audit||{},ao=ca.outcomes||{},ac=ca.calls||{},ap=ca.publications||{},ar=ca.runtimes||{},aw=ca.flow_rows||{},an=$("coreAuditState");
   const al={WAITING:"Oczekiwanie",DISABLED:"Wyłączony",SCANNING:"Audyt w toku",CYCLE_COMPLETE:"Cykl zakończony — replay nadal niezwalidowany",COVERAGE_CHANGED:"Zakres zmienił się — ponowienie",EMPTY:"Brak śladów",RETRYING:"Ponawianie odczytu"};
-  const issues=(ao.VIOLATION||0)+(ao.INCOMPLETE_EVIDENCE||0)+(ao.INTEGRITY_ERROR||0)+(ap.INVALID_LINK||0)+(ar.INVALID||0);
+  const issues=(ao.VIOLATION||0)+(ao.INCOMPLETE_EVIDENCE||0)+(ao.INTEGRITY_ERROR||0)+(ap.INVALID_LINK||0)+(ar.INVALID||0)+(aw.MISMATCH||0)+(aw.INVALID||0);
   an.className="notice "+(issues||["RETRYING","COVERAGE_CHANGED"].includes(ca.state)?"warn":ca.state==="CYCLE_COMPLETE"&&ca.checked>0?"ok":"");
   an.textContent=al[ca.state]||"Oczekiwanie";
   put("coreAuditChecked",ca.expected==null?"—":fmt(ca.checked,0)+" / "+fmt(ca.expected,0));
@@ -156,6 +157,22 @@ function renderStatus(s){
   put("coreAuditLinked",ca.expected==null?"—":[ap.LINKED_CHECKS_PASSED||0,ap.LINKED_VIOLATION||0,ap.LINKED_INCOMPLETE_EVIDENCE||0].map(x=>fmt(x,0)).join(" / "));
   put("coreAuditLinkMissing",ca.expected==null?"—":[ap.LEGACY_UNBOUND||0,(ap.UNAVAILABLE||0)+(ap.TRACE_INCOMPLETE||0)+(ap.INTEGRITY_ERROR||0),ap.INVALID_LINK||0].map(x=>fmt(x,0)).join(" / "));
   put("coreAuditRuntime",ca.expected==null?"—":fmt(ar.DECLARED_FINGERPRINT||0,0)+" / "+fmt(ca.checked,0));
+  put("coreAuditRows",ca.expected==null||!ca.flow_rows?"—":[aw.MATCH||0,aw.MISMATCH||0,Object.entries(aw).filter(([k])=>k!=="MATCH"&&k!=="MISMATCH").reduce((n,[,v])=>n+v,0)].map(x=>fmt(x,0)).join(" / "));
+  const l=ca.latest||{}, ln=$("coreLatestState"), engines={python:"Python",cython_v1:"Cython V1",cython_v2:"Cython V2"};
+  const links={LINKED_CHECKS_PASSED:"Zgodny w zakresie kontroli",LINKED_VIOLATION:"Naruszenie",LINKED_INCOMPLETE_EVIDENCE:"Niepełne dowody",LEGACY_UNBOUND:"Starszy ślad — brak powiązania",UNAVAILABLE:"Niedostępny",INVALID_LINK:"Nieprawidłowy znacznik",TRACE_INCOMPLETE:"Niepełny ślad",INTEGRITY_ERROR:"Błąd integralności"};
+  const rowLabels={MATCH:"Zgodne (7 pól)",MISMATCH:"Rozbieżność",INVALID:"Nieprawidłowe dowody",LEGACY_MISSING:"Starszy ślad — brak odczytu SQL",UNAVAILABLE:"Odczyt niedostępny",TRACE_INCOMPLETE:"Niepełny ślad",INTEGRITY_ERROR:"Błąd integralności"};
+  const checked=l.state==="CHECKED", success=checked&&l.publication==="LINKED_CHECKS_PASSED"&&l.flow_rows==="MATCH"&&l.runtime==="DECLARED_FINGERPRINT";
+  const issue=checked&&(["INVALID_LINK","LINKED_VIOLATION","INTEGRITY_ERROR"].includes(l.publication)||["INVALID","MISMATCH","INTEGRITY_ERROR"].includes(l.flow_rows)||l.runtime==="INVALID");
+  ln.className="notice "+(success?"ok":issue||l.state==="RETRYING"?"warn":"");
+  ln.textContent=success?"Zgodność wybranego wyniku i opublikowanych pól":checked?(issue?"Potrzebna weryfikacja":"Kontrola ukończona — zakres częściowy"):({RETRYING:"Ponawianie odczytu",EMPTY:"Brak śladów",DISABLED:"Wyłączony"}[l.state]||"Oczekiwanie na ślad");
+  put("coreLatestRuntime",l.core_version?l.core_version+" / "+(engines[l.backend]||"—"):"—");
+  put("coreLatestSelection",l.optimizer_sequence!=null?"#"+l.optimizer_sequence+" · "+l.optimizer_stage+" / "+fmt(l.published_slots,0):"—");
+  put("coreLatestLink",links[l.publication]||"—");
+  put("coreLatestRows",(rowLabels[l.flow_rows]||"—")+(l.row_reasons?.length?" · "+l.row_reasons.join(", "):""));
+  const shortHash=x=>typeof x==="string"?x.slice(0,12)+"…":"—";
+  put("coreLatestHashes",shortHash(l.source_sha256)+" / "+shortHash(l.solver_sha256));
+  put("coreLatestKernel",shortHash(l.kernel_sha256));
+  put("coreLatestTime",date(l.archived_at_utc)+" / "+date(l.checked_at_utc));
   put("coreAuditLast",date(ca.checked_at_utc));
 }
 async function refresh(){

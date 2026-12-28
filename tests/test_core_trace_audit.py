@@ -50,7 +50,7 @@ class AuditTests(unittest.TestCase):
     def audit(self,p):return audit_trace(raw(p),ATTEMPT,RUN)
     def test_valid_physics_and_objective(self):
         r=self.audit(audited_fixture())
-        self.assertEqual(r,dict(outcome="CHECKS_PASSED",calls={"CHECKS_PASSED":1},reasons={},publication="LEGACY_UNBOUND",runtime="LEGACY_MISSING"))
+        self.assertEqual(r,dict(outcome="CHECKS_PASSED",calls={"CHECKS_PASSED":1},reasons={},publication="LEGACY_UNBOUND",runtime="LEGACY_MISSING",flow_rows="LEGACY_MISSING",row_reasons=[]))
     def test_strings_for_decimal(self):
         p=audited_fixture()
         p["stages"][2]["optimizer_inputs"]["eta_c"]="0.9"
@@ -110,6 +110,7 @@ class WorkerTests(unittest.TestCase):
         self.time=START;self.store=Mock()
         self.status=Status();self.stop=threading.Event()
         self.store.audit_window.return_value=((START,ATTEMPT),2)
+        self.store.audit_latest.return_value=None
         self.store.audit_page.side_effect=[[((START,ATTEMPT),ATTEMPT,RUN)],[]]
         self.store.read_verified.return_value=raw(audited_fixture())
         self.worker=AuditWorker(True,self.store,self.status,self.stop,clock=lambda:self.time)
@@ -131,6 +132,25 @@ class WorkerTests(unittest.TestCase):
         self.store.read_verified.side_effect=RuntimeError("secret")
         self.worker.tick();self.assertEqual(self.get()["state"],"RETRYING")
         self.assertEqual(self.get()["checked"],0);self.assertNotIn("secret",str(self.get()))
+    def test_priority_independent_of_completed_cycle(self):
+        self.store.audit_latest.return_value=((START.replace(tzinfo=None),ATTEMPT),ATTEMPT,RUN)
+        self.store.audit_window.return_value=((START,ATTEMPT),1)
+        self.worker.tick()
+        self.assertEqual(self.get()["state"],"CYCLE_COMPLETE")
+        self.assertEqual(self.get()["latest"]["state"],"CHECKED")
+        self.assertEqual(self.get()["checked"],1)
+        self.time+=timedelta(seconds=60);self.worker.tick()
+        self.assertEqual(self.store.read_verified.call_count,2) # cached priority and one historical read
+        self.store.audit_latest.return_value=((START.replace(tzinfo=None)+timedelta(seconds=1),RUN),ATTEMPT,RUN)
+        self.time+=timedelta(seconds=60);self.worker.tick()
+        self.assertEqual(self.store.read_verified.call_count,3)
+        self.assertEqual(self.get()["checked"],1)
+    def test_priority_failure_does_not_destroy_cycle(self):
+        self.store.audit_latest.side_effect=RuntimeError("secret")
+        self.worker.tick()
+        self.assertEqual(self.get()["latest"]["state"],"RETRYING")
+        self.assertEqual(self.get()["checked"],1)
+        self.assertNotIn("secret",str(self.get()))
     def test_actual_keyset_two_pages(self):
         self.store.audit_page.side_effect=[[((START,ATTEMPT),ATTEMPT,RUN),((START,RUN),ATTEMPT,RUN)],[]]
         self.worker.tick();self.assertEqual(self.get()["checked"],2);self.assertEqual(self.get()["state"],"SCANNING")

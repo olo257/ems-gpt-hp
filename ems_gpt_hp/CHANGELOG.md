@@ -1,3 +1,9 @@
+## 0.5.7
+- Priority audit of the most recently archived plan, independent of historical scan.
+- Compare committed Core flow and SOC projection to selected solver with independent hash/grid/rounding checks.
+- WebUI: latest Core version, engine, selected call, row match and declared fingerprints.
+- Shadow only, no schema, grants, actuation or historical edits.
+
 # 0.5.6
 
 - Opcjonalna weryfikacja znacznika wybranej próby od EMS-GPT Core 0.41.7: SHA-256, tożsamość publikacji, sekwencja, etap, liczba kwadransów.

@@ -33,7 +33,11 @@ class BrowserSmoke(unittest.TestCase):
                 outcomes={"CHECKS_PASSED":2,"VIOLATION":1,"INCOMPLETE_EVIDENCE":1},
                 calls={"CHECKS_PASSED":6,"VIOLATION":2,"INCOMPLETE_EVIDENCE":1},
                 publications={"LINKED_CHECKS_PASSED":1,"LINKED_VIOLATION":1,"LEGACY_UNBOUND":2},
-                runtimes={"DECLARED_FINGERPRINT":2,"LEGACY_MISSING":2},checked_at_utc=START))
+                runtimes={"DECLARED_FINGERPRINT":2,"LEGACY_MISSING":2},flow_rows={"MATCH":1,"MISMATCH":1,"LEGACY_MISSING":2},
+                latest=dict(state="CHECKED",archived_at_utc=START,checked_at_utc=START,
+                    publication="LINKED_CHECKS_PASSED",flow_rows="MATCH",runtime="DECLARED_FINGERPRINT",
+                    core_version="0.41.8",backend="cython_v2",optimizer_sequence=3,optimizer_stage="PRIMARY_BUY",
+                    published_slots=192,source_sha256="a"*64,solver_sha256="b"*64,kernel_sha256="c"*64),checked_at_utc=START))
         store=Mock();sample=minutes(n=1)[0];sample.update(quality={"issues":{}})
         store.overview.return_value=dict(latest_sample=sample,latest_slot=aggregate_slot(minutes(),START),
           today=dict(known_co_electric_kwh=3.1,known_co_thermal_kwh=9.7,expected_slots=96,complete_slots=20),
@@ -78,6 +82,11 @@ class BrowserSmoke(unittest.TestCase):
                     self.assertEqual(page.locator("#coreAuditLinked").inner_text(),"1 / 1 / 0")
                     self.assertEqual(page.locator("#coreAuditLinkMissing").inner_text(),"2 / 0 / 0")
                     self.assertEqual(page.locator("#coreAuditRuntime").inner_text(),"2 / 4")
+                    self.assertEqual(page.locator("#coreAuditRows").inner_text(),"1 / 1 / 2")
+                    self.assertEqual(page.locator("#coreLatestRuntime").inner_text(),"0.41.8 / Cython V2")
+                    self.assertIn("PRIMARY_BUY",page.locator("#coreLatestSelection").inner_text())
+                    self.assertIn("Zgodne (7 pól)",page.locator("#coreLatestRows").inner_text())
+                    self.assertIn("cccccccccccc",page.locator("#coreLatestKernel").inner_text())
                     page.locator("[data-tab='data']").click()
                     self.assertIn("Luki",page.locator("#continuityAlarm").inner_text())
                     self.assertEqual(page.locator("#continuityWritten").inner_text(),"58 / 60")

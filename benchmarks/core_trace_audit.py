@@ -37,7 +37,7 @@ def main():
     start=time.perf_counter()
     for _ in range(4):
         result=audit_trace(payload,ATTEMPT,RUN)
-        assert result==dict(outcome="CHECKS_PASSED",calls={"CHECKS_PASSED":12},reasons={},publication="LEGACY_UNBOUND",runtime="LEGACY_MISSING"),result
+        assert result==dict(outcome="CHECKS_PASSED",calls={"CHECKS_PASSED":12},reasons={},publication="LEGACY_UNBOUND",runtime="LEGACY_MISSING",flow_rows="LEGACY_MISSING",row_reasons=[]),result
     ms=(time.perf_counter()-start)*250
     report=dict(data="SYNTHETIC_ONLY",architecture=platform.machine(),payload_bytes=len(payload),
                 horizon_slots=192,optimizer_calls=12,mean_audit_ms=round(ms,2),result=result)
