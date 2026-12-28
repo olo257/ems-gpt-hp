@@ -1,3 +1,9 @@
+# 0.5.3
+
+- Niezależny model C+ shadow: empiryczny profil defrostu i częstotliwości sprężarki CO/IDLE, kontekst 6 h oraz wyłącznie przyczynowe dane.
+- Dopasowany benchmark C/C+, osobna dostępność i diagnostyka WebUI; dotychczasowe A/B/C, harmonogram i kontrakt CO_INPUT_V2 bez zmian.
+- Wyłącznie zapis nowych partii w istniejącym JSON MariaDB; bez zmian SQL, Core i sterowania.
+
 # 0.5.2
 
 - Wspólna normalizacja CO kW/kWh w A/B/C; natywne dane Recorder i rzeczywiste zera.

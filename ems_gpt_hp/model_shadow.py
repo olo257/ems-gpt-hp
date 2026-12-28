@@ -14,6 +14,7 @@ from .learning_data import aware, quarter_at
 from .learning_store import Store
 from .forecast_inputs import A_MODEL_KIND, INPUT_CONTRACT, normalize, inputs, quality
 from .weather_research import Observation, Weather, issue
+from .modulation_research import MODEL_KIND as C_PLUS_MODEL_KIND
 from .weather_shadow import PROVIDER, sql, dump, now
 
 TABLE="ems_gpt_hp_shadow_forecasts"
@@ -26,7 +27,8 @@ def observations(rows):
     No unmeasured zero, incomplete quarter, or fabricated defrost duration.
     """
     normalized=[normalize(r) for r in rows]
-    return [Observation(n.quarter,n.available_at,n.humidity_pct,n.defrost_minutes,n.signed_water_proxy_kw)
+    return [Observation(n.quarter,n.available_at,n.humidity_pct,n.defrost_minutes,n.signed_water_proxy_kw,
+                        n.compressor_hz,n.operating_mode)
             for n in normalized if n.quarter.electric_kw is not None and n.available_at is not None]
 
 
@@ -153,9 +155,11 @@ def metrics(batches,obs,cutoff,eligible_origins=None,archive_started_at=None):
     for name,lo,hi in (("0_6h",0,24),("6_24h",24,96),("24_48h",96,192),("all",0,192)):
         row={}
         for label,base,challenger in (("A_B","a_kwh","weather_kwh"),
-                                        ("B_C_matched","weather_matched_kwh","weather_defrost_kwh")):
+                                        ("B_C_matched","weather_matched_kwh","weather_defrost_kwh"),
+                                        ("C_C_PLUS_matched","c_plus_c_matched_kwh","c_plus_kwh")):
             n=0;ea=eb=ba=bb=total=0.
             for report in unique.values():
+                if label=="C_C_PLUS_matched" and report.get("c_plus_model_kind")!=C_PLUS_MODEL_KIND:continue
                 for step in report["steps"][lo:hi]:
                     t=aware(step["start_utc"])
                     if report.get("finished_at_utc") and t<aware(report["finished_at_utc"]):continue
@@ -183,17 +187,26 @@ def metrics(batches,obs,cutoff,eligible_origins=None,archive_started_at=None):
     # 40-day evaluation window has at most 38 fully matured issue days.
     screen=("COLLECTING" if observed_days<40 or days<38 or availability is None or improvement is None else
             "OFFLINE_REVIEW_REQUIRED" if availability>=.95 and improvement>=.05 else "CRITERIA_NOT_MET")
+    # C+ is a separate validation cohort; existing A/B/C history is untouched.
+    mod_matured=[r for r in matured.values() if r.get("c_plus_model_kind")==C_PLUS_MODEL_KIND]
+    c_available=sum(s.get("weather_defrost_kwh") is not None for r in mod_matured for s in r["steps"])
+    cp_available=sum(s.get("c_plus_kwh") is not None for r in mod_matured for s in r["steps"])
+    c_plus={"model_kind":C_PLUS_MODEL_KIND,"matured_issues":len(mod_matured),
+            "candidate_available_slots":cp_available,"original_c_available_slots":c_available,
+            "possible_slots":len(mod_matured)*HORIZON_SLOTS,
+            "coverage_of_original_c":cp_available/c_available if c_available else None,
+            "promotion":"NOT_AUTHORIZED"}
     return {"actual_only":True,"overlapping_issue_windows":True,"issues":len(unique),
             "matured_issue_days":days,"observed_days":round(observed_days,2),"eligible_a_issues":eligible,"full_b_issues":full,
             "b_availability":availability,"mae_improvement":improvement,"accuracy_screen":screen,"horizons":bands,
-            "promotion":"NOT_AUTHORIZED","economic_replay":"PENDING_ACTUAL_CORE_REPLAY"}
+            "promotion":"NOT_AUTHORIZED","economic_replay":"PENDING_ACTUAL_CORE_REPLAY","c_plus":c_plus}
 
 
 class ShadowWorker:
     def __init__(self,opts,store,weather,archive,status,stop,*,clock=now):
         self.opts,self.store,self.weather,self.archive=opts,store,weather,archive
         self.status,self.stop,self.clock=status,stop,clock
-        self.last_metrics=None;self.summary=None;self.last_id=None;self.quality_id=None;self.latest_quality=None
+        self.last_metrics=None;self.summary=None;self.last_id=None;self.quality_id=None;self.latest_quality=None;self.latest_modulation=None
     def tick(self):
         if not self.opts.weather.enabled:
             self.status.update(model_shadow={"state":"DISABLED","actuation":False});return
@@ -218,7 +231,7 @@ class ShadowWorker:
                     adapter=LiveArchive(self.weather,self.opts.weather,{**decisions,origin:decision},pinned)
                     began=perf_counter()
                     report=issue(obs,adapter,origin,PROVIDER,decision_at=decision,
-                                 historic_decisions=decisions)
+                                 historic_decisions=decisions,include_modulation=True)
                     report["input_contract"]=INPUT_CONTRACT
                     report["input_quality"]=quality(inputs(rows,origin),origin,decision,days=min(DAYS,self.opts.history_days))
                     report["forecast_runtime_ms"]=round((perf_counter()-began)*1000,3)
@@ -244,9 +257,11 @@ class ShadowWorker:
             if meta.get("forecast_id")!=self.quality_id:
                 archived=self.archive.latest(site)
                 self.latest_quality=archived["report"].get("input_quality") if archived else None
+                self.latest_modulation=({k:v for k,v in archived["report"].items() if k.startswith("c_plus_")
+                                         and k!="c_plus_training_vintages"} if archived else None)
                 self.quality_id=archived["metadata"]["forecast_id"] if archived else None
             self.status.update(model_shadow={"state":"IDLE","actuation":False,"latest":meta,
-                                              "metrics":self.summary,"input_quality":self.latest_quality})
+                                              "metrics":self.summary,"input_quality":self.latest_quality,"c_plus":self.latest_modulation})
         except Exception:
             previous=self.status.get().get("model_shadow",{})
             self.status.update(model_shadow={"state":"UNAVAILABLE","actuation":False,

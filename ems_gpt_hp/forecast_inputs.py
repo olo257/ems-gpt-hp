@@ -12,6 +12,8 @@ from math import isclose, isfinite
 from .history_seed import LIVE_SOURCE, QUARTER_SOURCES
 from .hourly import Quarter, SLOT
 from .learning_data import aware, quarter_at
+from .telemetry import MODES
+from .modulation_research import known_frequency
 
 INPUT_CONTRACT = "CO_INPUT_V2"
 A_MODEL_KIND = "QUARTER_HOUR_CO_0.5.2"
@@ -36,6 +38,8 @@ class Input:
     defrost_minutes: int | None
     signed_water_proxy_kw: float | None
     co_quality: str
+    compressor_hz: float | None = None
+    operating_mode: str | None = None
 
     @property
     def paired(self):
@@ -80,7 +84,8 @@ def normalize(row):
     duty = row.get("defrost_sample_minutes") if valid and live else None
     duty = duty if type(duty) is int and 0 <= duty <= 15 else None
     return Input(q, src if valid or live else "UNKNOWN", at, field("rh", 0, 100),
-                 duty, field("signed_water_proxy_kw", -30, 30), reason)
+                 duty, field("signed_water_proxy_kw", -30, 30), reason,
+                 field("freq",0,150),row.get("mode") if valid and row.get("mode") in MODES else None)
 
 
 def select_rows(live, seed, recovered):
@@ -124,6 +129,8 @@ def quality(values, origin, decision_at=None, days=None):
     paired = [n for n in values if n.paired]
     causal = [n for n in paired if n.available_at is not None and n.available_at <= decision_at]
     known_duty = [n for n in causal if n.humidity_pct is not None and n.defrost_minutes is not None]
+    known_hz = [n for n in causal if known_frequency(n.operating_mode,n.compressor_hz) is not None]
+    recent = [n for n in causal if origin-24*SLOT<=n.quarter.start<origin]
     span = int((origin-values[0].quarter.start)/SLOT) if values else 0
     expected = days*96 if days is not None else span
     return {"contract":INPUT_CONTRACT, "expected_slots":expected, "observed_slots":len(values),
@@ -142,4 +149,9 @@ def quality(values, origin, decision_at=None, days=None):
                                             and n.available_at<=decision_at for n in context),
                  "unknown_availability_slots":sum(n.available_at is None for n in paired)},
             "c":{"known_humidity_and_duty_slots":len(known_duty),
-                 "known_zero_duty_slots":sum(n.defrost_minutes==0 for n in known_duty)}}
+                 "known_zero_duty_slots":sum(n.defrost_minutes==0 for n in known_duty)},
+            "c_plus":{"known_co_frequency_slots":len(known_hz),
+                      "known_idle_frequency_slots":sum(n.operating_mode=="IDLE" for n in known_hz),
+                      "recent_co_frequency_slots":sum(known_frequency(n.operating_mode,n.compressor_hz) is not None for n in recent),
+                      "recent_defrost_slots":sum(n.defrost_minutes is not None for n in recent),
+                      "defrost_event_quarters":sum(n.defrost_minutes>0 for n in known_duty)}}

@@ -16,6 +16,8 @@ from statistics import mean
 import numpy as np
 from .hourly import Quarter, SLOT, DAY, WARSAW, HORIZON_SLOTS, _ridge
 from .hybrid import Hybrid
+from .telemetry import MODES
+from .modulation_research import Study, profile, EMPTY_STEP
 
 
 def _utc(value):
@@ -139,6 +141,8 @@ class Observation:
     humidity_pct: float | None = None
     defrost_minutes: int | None = None
     signed_water_proxy_kw: float | None = None
+    compressor_hz: float | None = None
+    operating_mode: str | None = None
 
     def __post_init__(self):
         at = _utc(self.available_at)
@@ -152,6 +156,10 @@ class Observation:
                 raise ValueError("defrost minutes must be known, 0..15")
         if self.signed_water_proxy_kw is not None:
             _number(self.signed_water_proxy_kw,-30,30)
+        if self.compressor_hz is not None:
+            _number(self.compressor_hz,0,150)
+        if self.operating_mode is not None and self.operating_mode not in MODES:
+            raise ValueError("unrecognized operating mode")
 
 
 def _history(observations, cutoff):
@@ -204,7 +212,7 @@ def _predict(fitted, vector):
     return max(0.,float(a+(np.asarray(vector)-c)/s@b))*.25
 
 
-def issue(observations, archive, origin, provider, *, decision_at=None, historic_decisions=None):
+def issue(observations, archive, origin, provider, *, decision_at=None, historic_decisions=None, include_modulation=False):
     """B weather, C weather + expected defrost duty. All fitting as of origin.
 
     Historic issue weather is selected by receipt and model run; training labels
@@ -221,13 +229,32 @@ def issue(observations, archive, origin, provider, *, decision_at=None, historic
     history=_history(observations,decision_at)
     chosen=archive.select(origin,provider)
     context=_context(history,origin,decision_at)
+    study=Study() if include_modulation else None
+    modulation_failed=False
+    def modulation_call(fn,*args):
+        nonlocal modulation_failed
+        if study is None or modulation_failed:return None
+        try:return fn(*args)
+        except Exception:
+            # Optional challenger must not prevent A/B/C archival.
+            modulation_failed=True
+            return None
+    def modulation_metadata(reason,steps):
+        if study is None:return {}
+        if modulation_failed:
+            for step in steps:step.update(EMPTY_STEP)
+            return Study().metadata("MODULATION_RESEARCH_FAILED",steps)
+        return study.metadata(reason,steps)
     result={"research_only":True,"actuation":False,"issued_at_utc":origin.isoformat(),
             "steps":[],"status":"UNAVAILABLE","reason":None,"training_examples_b":0,
             "training_examples_c":0,"training_vintages":[]}
     def empty(reason):
-        return {**result,"reason":reason,"steps":[{"start_utc":(origin+i*SLOT).isoformat(),
-                 "weather_kwh":None,"weather_matched_kwh":None,"weather_defrost_kwh":None,"expected_defrost_fraction":None}
-                 for i in range(HORIZON_SLOTS)]}
+        steps=[{"start_utc":(origin+i*SLOT).isoformat(),
+                 "weather_kwh":None,"weather_matched_kwh":None,"weather_defrost_kwh":None,"expected_defrost_fraction":None,
+                 **(EMPTY_STEP if study is not None else {})} for i in range(HORIZON_SLOTS)]
+        extra=modulation_metadata(reason,steps)
+        return {**result,**extra,"reason":reason,"steps":steps}
+    if study is not None:study.current=modulation_call(profile,history,origin,decision_at)
     if chosen is None:
         return empty("MISSING_OR_STALE_WEATHER")
     vintage,forecast=chosen
@@ -258,8 +285,10 @@ def issue(observations, archive, origin, provider, *, decision_at=None, historic
             continue
         duty=_duty(history,cutoff)
         old_vintage,steps=past
+        old_digest=old_vintage.digest
+        mod_profile=modulation_call(profile,history,earlier,cutoff)
         n_before=len(y)
-        for w,f in zip(steps,_features(ctx,earlier,steps)):
+        for lead,(w,f) in enumerate(zip(steps,_features(ctx,earlier,steps))):
             target=history.get(w.start)
             if target is None or target.quarter.electric_kw is None:
                 continue
@@ -268,9 +297,11 @@ def issue(observations, archive, origin, provider, *, decision_at=None, historic
             risk=duty.get(_bin(w.temperature_c,w.humidity_pct))
             if risk is not None:
                 xc.append((*f,risk));yc.append(actual)
+                if study is not None:
+                    modulation_call(study.add,mod_profile,w,lead,risk,f,actual,earlier,old_digest)
         if len(y)>n_before:
             origins.append(earlier)
-            result["training_vintages"].append(old_vintage.digest)
+            result["training_vintages"].append(old_digest)
     result["training_examples_b"]=len(y)
     result["training_examples_c"]=len(yc)
     if len(origins)<7:
@@ -284,13 +315,16 @@ def issue(observations, archive, origin, provider, *, decision_at=None, historic
     # common holdout slots and publish both coverage and error.
     duty=_duty(history,decision_at)
     result["status"]="RESEARCH_FORECAST"
-    for w,f in zip(forecast,_features(context,origin,forecast)):
+    modulation_reason=modulation_call(study.prepare,study.current) if study is not None else None
+    for lead,(w,f) in enumerate(zip(forecast,_features(context,origin,forecast))):
         risk=duty.get(_bin(w.temperature_c,w.humidity_pct))
         result["steps"].append({"start_utc":w.start.isoformat(),
             "weather_kwh":_predict(fitted,f),
             "weather_matched_kwh":_predict(fitted_matched,f) if fitted_matched is not None and risk is not None else None,
             "weather_defrost_kwh":_predict(fitted_c,(*f,risk)) if fitted_c is not None and risk is not None else None,
-            "expected_defrost_fraction":risk})
+            "expected_defrost_fraction":risk,
+            **((modulation_call(study.step,w,lead,risk,f,_predict) or EMPTY_STEP) if study is not None else {})})
+    if study is not None:result.update(modulation_metadata(modulation_reason,result["steps"]))
     return result
 
 

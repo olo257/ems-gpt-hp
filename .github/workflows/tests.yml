@@ -48,6 +48,14 @@ jobs:
       - name: Forecast input normalization 0.5.1 vs 0.5.2
         run: |
           python -m benchmarks.forecast_normalization --expect-arch "${{ matrix.arch }}" --output normalization.json
+      - name: Modulation and defrost C vs C+ (synthetic)
+        run: |
+          python -m benchmarks.modulation_research --expect-arch "${{ matrix.arch }}" --output modulation.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: modulation-${{ matrix.arch }}
+          path: modulation.json
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: normalization-${{ matrix.arch }}
