@@ -25,7 +25,7 @@ from .weather_shadow import WeatherSettings, WeatherStore, WeatherWorker, read_u
 from .core_replay_archive import ReplayArchive, ReplayWorker
 from .core_trace_audit import AuditWorker
 
-EQUIPMENT="KIT-WC07K3E5"
+EQUIPMENT="Inverter heat pump"
 INGRESS_IP="172.30.32.2"
 WEB=Path(__file__).with_name("webui")
 LOG=logging.getLogger("ems-gpt-hp")

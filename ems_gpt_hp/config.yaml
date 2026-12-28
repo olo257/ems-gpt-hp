@@ -1,5 +1,5 @@
 name: EMS-GPT HP
-version: "0.5.6"
+version: "0.5.7"
 slug: ems_gpt_hp
 description: Uczenie offline/shadow pompy ciepła bez sterowania
 url: https://github.com/olo257/ems-gpt-hp
@@ -30,31 +30,31 @@ options:
   learning_interval_hours: 24
   forecast_interval_hours: 6
   core_replay_enabled: false
-  weather_shadow_enabled: true
-  weather_latitude: 52.23
-  weather_longitude: 21.01
+  weather_shadow_enabled: false
+  weather_latitude: 0.0
+  weather_longitude: 0.0
   weather_interval_hours: 3
   entities:
-    outdoor: sensor.panasonic_heat_pump_main_outside_temp
-    inlet: sensor.panasonic_heat_pump_main_main_inlet_temp
-    outlet: sensor.panasonic_heat_pump_main_main_outlet_temp
-    flow: sensor.panasonic_heat_pump_main_pump_flow
-    freq: sensor.panasonic_heat_pump_main_compressor_freq
-    heat: sensor.panasonic_heat_pump_main_heat_power_production
-    electric: sensor.panasonic_heat_pump_main_heat_power_consumption
-    dhw: sensor.panasonic_heat_pump_main_dhw_power_consumption
-    cool: sensor.panasonic_heat_pump_main_cool_power_consumption
-    room: sensor.klimat_salon_temperatura
-    rh: sensor.klimat_w_ogrodzie_wilgotnosc
-    garden: sensor.klimat_w_ogrodzie_temperatura
-    pv: sensor.inverter_pv_power
-    wind: sensor.warszawa_predkosc_wiatru
-    defrosting_state: switch.panasonic_heat_pump_main_defrosting_state
-    threeway_valve_state: sensor.panasonic_heat_pump_main_threeway_valve_state
-    twoway_valve_state: sensor.panasonic_heat_pump_main_twoway_valve_state
-    internal_heater_state: binary_sensor.panasonic_heat_pump_main_internal_heater_state
-    external_heater_state: binary_sensor.panasonic_heat_pump_main_external_heater_state
-    force_heater_state: binary_sensor.panasonic_heat_pump_main_force_heater_state
+    outdoor: sensor.example_outdoor
+    inlet: sensor.example_inlet
+    outlet: sensor.example_outlet
+    flow: sensor.example_flow
+    freq: sensor.example_freq
+    heat: sensor.example_heat
+    electric: sensor.example_electric
+    dhw: sensor.example_dhw
+    cool: sensor.example_cool
+    room: sensor.example_room
+    rh: sensor.example_rh
+    garden: sensor.example_garden
+    pv: sensor.example_pv
+    wind: sensor.example_wind
+    defrosting_state: switch.example_defrosting_state
+    threeway_valve_state: sensor.example_threeway_valve_state
+    twoway_valve_state: sensor.example_twoway_valve_state
+    internal_heater_state: binary_sensor.example_internal_heater_state
+    external_heater_state: binary_sensor.example_external_heater_state
+    force_heater_state: binary_sensor.example_force_heater_state
 schema:
   mode: list(learning)
   db_host: str

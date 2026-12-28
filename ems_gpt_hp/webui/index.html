@@ -14,7 +14,7 @@
     <header class="top">
       <div>
         <div class="brand"><img class="mark" src="./icon.png" alt=""><h1>EMS-GPT HP</h1></div>
-        <p>Panasonic Aquarea K · KIT-WC07K3E5</p>
+        <p>Telemetria pompy ciepła · badania shadow</p>
       </div>
       <div class="top-right"><span class="pill learning">Tryb uczenia · bez sterowania</span><span id="version" class="muted">—</span></div>
     </header>
@@ -168,6 +168,18 @@
           <div><dt>Ostatni zapis UTC (czas lokalny)</dt><dd id="coreReplayLast">—</dd></div>
           <div><dt>Ostatni błąd</dt><dd id="coreReplayError">—</dd></div>
         </dl>
+        <h3>Ostatnio zarchiwizowany plan Core — audyt priorytetowy</h3>
+        <p id="coreLatestState" class="notice" role="status">Oczekiwanie na ślad.</p>
+        <dl class="stats">
+          <div><dt>Wersja Core / silnik</dt><dd id="coreLatestRuntime">—</dd></div>
+          <div><dt>Wybrana próba / kwadranse</dt><dd id="coreLatestSelection">—</dd></div>
+          <div><dt>Wybrany wynik optymalizacji</dt><dd id="coreLatestLink">—</dd></div>
+          <div><dt>Opublikowane przepływy i SOC</dt><dd id="coreLatestRows">—</dd></div>
+          <div><dt>Fingerprint źródła / solvera</dt><dd id="coreLatestHashes">—</dd></div>
+          <div><dt>Fingerprint kernela V2</dt><dd id="coreLatestKernel">—</dd></div>
+          <div><dt>Archiwizacja / kontrola (czas lokalny)</dt><dd id="coreLatestTime">—</dd></div>
+        </dl>
+        <p class="footnote">Priorytet aktualizowany co minutę, niezależnie od pełnego cyklu. Zgodność dotyczy siedmiu pól przepływów i SOC odczytanych po publikacji, nie PPD, pomiarów ani optymalności.</p>
         <h3>Kontrola zapisanych prób optymalizacji</h3>
         <p id="coreAuditState" class="notice" role="status">Oczekiwanie na audyt.</p>
         <dl class="stats">
@@ -178,9 +190,10 @@
           <div><dt>Wybrana próba: zgodna / naruszenie / niepełna</dt><dd id="coreAuditLinked">—</dd></div>
           <div><dt>Brak historycznego znacznika / nieweryfikowalny / nieprawidłowy</dt><dd id="coreAuditLinkMissing">—</dd></div>
           <div><dt>Zadeklarowany fingerprint uruchomionego kodu</dt><dd id="coreAuditRuntime">—</dd></div>
+          <div><dt>Pola po publikacji: zgodne / różne / brak lub niepoprawne</dt><dd id="coreAuditRows">—</dd></div>
           <div><dt>Ostatni odczyt</dt><dd id="coreAuditLast">—</dd></div>
         </dl>
-        <p class="footnote">Kontrola fizyczna i kosztowa prób oraz weryfikacja znacznika wyboru od Core 0.41.7. Bez dowodu zgodności końcowych pól SQL, PPD ani optymalności. Wyniki cyklu w pamięci, po restarcie ponowne sprawdzenie.</p>
+        <p class="footnote">Kontrola fizyczna i kosztowa prób oraz weryfikacja znacznika wyboru od Core 0.41.7. Od Core 0.41.8 porównywane są także wybrane opublikowane pola SQL. Bez dowodu zgodności całego planu, PPD ani optymalności. Wyniki cyklu w pamięci, po restarcie ponowne sprawdzenie.</p>
         <p class="footnote">Archiwum oryginalnych śladów planera. Nie jest wynikiem walidacji ekonomicznej, nie wylicza oszczędności. Źródło przechowuje ślady 7 dni; bez nadpisywania i bez kasowania archiwum.</p>
       </article>
     </section>
