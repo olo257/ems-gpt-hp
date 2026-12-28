@@ -22,4 +22,4 @@ CREATE TABLE IF NOT EXISTS ems_gpt_hp_core_trace_archive (
  CHECK (raw_bytes BETWEEN 1 AND 8388608),
  CHECK (compressed_bytes > 0),
  CHECK (slot_count IS NULL OR slot_count BETWEEN 1 AND 288)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
