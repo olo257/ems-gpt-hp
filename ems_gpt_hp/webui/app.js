@@ -174,6 +174,19 @@ function renderStatus(s){
   put("coreLatestKernel",shortHash(l.kernel_sha256));
   put("coreLatestTime",date(l.archived_at_utc)+" / "+date(l.checked_at_utc));
   put("coreAuditLast",date(ca.checked_at_utc));
+  const er=s.core_economic_replay||{},en=$("economicReplayState");
+  const erLabels={WAITING:"Oczekiwanie na ślad",DISABLED:"Wyłączony",EMPTY:"Brak śladów",RUNNING:"Niezależne przeliczenie w toku",OBJECTIVE_MATCH:"Cel kosztowy zgodny",REFERENCE_LOWER_OBJECTIVE:"Referencja znalazła niższy cel — wymaga analizy",REFERENCE_HIGHER_OBJECTIVE:"Referencja uzyskała wyższy cel — wymaga analizy",UNAVAILABLE:"Replay niedostępny",RETRYING:"Ponawianie odczytu"};
+  en.className="notice "+(er.state==="OBJECTIVE_MATCH"?"ok":["REFERENCE_LOWER_OBJECTIVE","REFERENCE_HIGHER_OBJECTIVE","UNAVAILABLE","RETRYING"].includes(er.state)?"warn":"");
+  en.textContent=(erLabels[er.state]||"Oczekiwanie")+(er.reason?" · "+er.reason:"");
+  put("economicReplayScope",er.core_version?er.core_version+" / "+fmt(er.slots,0):"—");
+  put("economicReplayObjectives",fmt(er.archived_objective_pln,4)+" / "+fmt(er.reference_objective_pln,4));
+  put("economicReplayEqualSoc",fmt(er.reference_equal_soc_objective_pln,4));
+  put("economicReplayGap",fmt(er.gap_equal_soc_pln,6));
+  put("economicReplayPolicyGap",fmt(er.gap_policy_pln,6));
+  put("economicReplaySoc",fmt(er.archived_terminal_soc_pct,2)+"% / "+fmt(er.reference_terminal_soc_pct,2)+"%");
+  put("economicReplayMarket",fmt(er.archived_breakdown?.market_net_pln,4)+" / "+fmt(er.reference_equal_soc_breakdown?.market_net_pln,4));
+  put("economicReplayTime",fmt(er.elapsed_ms,0)+" ms / "+date(er.checked_at_utc));
+
 }
 async function refresh(){
   const mine=++generation;

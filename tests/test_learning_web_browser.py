@@ -29,6 +29,11 @@ class BrowserSmoke(unittest.TestCase):
               next_attempt_utc=START+timedelta(hours=3)),
             core_replay_archive=dict(state="BACKLOG",archived=7,inputs_present=5,
                 pending=4,oversized_pending=None,compressed_bytes=1048576,last_archived_utc=START),
+            core_economic_replay=dict(state="OBJECTIVE_MATCH",core_version="0.41.8",slots=192,
+                archived_objective_pln=8.50,reference_objective_pln=8.50,reference_equal_soc_objective_pln=8.50,
+                gap_equal_soc_pln=0.,gap_policy_pln=0.,archived_terminal_soc_pct=40.,reference_terminal_soc_pct=40.,
+                archived_breakdown={"market_net_pln":8.0},reference_equal_soc_breakdown={"market_net_pln":8.0},
+                elapsed_ms=1200,checked_at_utc=START,actuation=False),
             core_trace_audit=dict(state="SCANNING",checked=4,expected=7,
                 outcomes={"CHECKS_PASSED":2,"VIOLATION":1,"INCOMPLETE_EVIDENCE":1},
                 calls={"CHECKS_PASSED":6,"VIOLATION":2,"INCOMPLETE_EVIDENCE":1},
@@ -87,6 +92,9 @@ class BrowserSmoke(unittest.TestCase):
                     self.assertIn("PRIMARY_BUY",page.locator("#coreLatestSelection").inner_text())
                     self.assertIn("Zgodne (7 pól)",page.locator("#coreLatestRows").inner_text())
                     self.assertIn("cccccccccccc",page.locator("#coreLatestKernel").inner_text())
+                    self.assertIn("Cel kosztowy zgodny",page.locator("#economicReplayState").inner_text())
+                    self.assertIn("0.41.8",page.locator("#economicReplayScope").inner_text())
+                    self.assertIn("8",page.locator("#economicReplayObjectives").inner_text())
                     page.locator("[data-tab='data']").click()
                     self.assertIn("Luki",page.locator("#continuityAlarm").inner_text())
                     self.assertEqual(page.locator("#continuityWritten").inner_text(),"58 / 60")

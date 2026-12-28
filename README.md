@@ -42,6 +42,7 @@ własne tabele w bazie EMS-GPT. Nie jest sterownikiem i nie optymalizuje harmono
 - Oddzielny wątek synchronizuje FIFO po powrocie SQL; potwierdzony zapis zwalnia plik. Restart nie usuwa oczekujących próbek.
 - Automatyczny odzysk zamkniętych okien z Recorder (domyślnie 24 h, opcjonalnie 12–168 h), co 15 min i po starcie: osobne tabele historyczne, tylko SELECT/INSERT.
 - Bez SQLite, nowej bazy i sterowania. Odzysk z Recorder nigdy nie udaje próbek minutowych.
+- 0.5.8: Niezależny replay ekonomiki wybranego wyniku Core 0.41.8 na zapisanych prognozach (shadow; bez PPD i rozliczenia rzeczywistego).
 - 0.5.7: Priorytetowy audyt najnowszego śladu i porównanie opublikowanych przepływów/SOC z wybranym wynikiem.
 - 0.5.6: [Powiązanie audytu z wybraną próbą publikacji Core](docs/CORE_PUBLICATION_EVIDENCE.md) — tylko odczyt, starsze ślady pozostają bez znacznika.
 - 0.5.5: [Audyt fizyczny i kosztowy zapisanych prób Core](docs/CORE_TRACE_AUDIT.md) — tylko odczyt, bez sterowania i pełnego replayu.
@@ -96,9 +97,9 @@ offline nadal działają niezależnie.
 - brak kalibracji albo brak wiarygodnych danych = odmowa lub wartość null,
   nie zero; częściowy wynik elektryczny nie udaje całkowitego zużycia.
 
-W 0.1.0 nie znaliśmy dokładnego modelu Panasonic. Od 0.3.0 dostępny jest
-profil KIT-WC07K3E5; pierwotny model termiczny nadal nie wykorzystuje
-mapy konkretnego urządzenia ani cenników, nie przewidujemy samodzielnie momentu
+Od 0.3.0 dostępny jest przykładowy profil katalogowy pompy ciepła;
+pierwotny model termiczny nadal nie wykorzystuje mapy konkretnego
+urządzenia ani cenników, nie przewidujemy samodzielnie momentu
 defrostu, nie sterujemy CWU, nie dobieramy mocy sprężarki lub temperatury
 zasilania. Dane CWU/DEFROST muszą pochodzić z jawnego scenariusza; gdy nie ma
 znanej mocy elektrycznej, wynik jest częściowy. Aplikacja 0.4.0 nie zmienia prognoz ani PPD Core.
@@ -143,7 +144,7 @@ nie jest automatycznie uznawany za wiarygodny pomiar rzeczywisty.
 1. Potwierdzenie symbolu jednostki zewnętrznej i jakości historii HA; eksport odczytowy.
 2. Walk-forward na realnych danych, osobne zdarzenia DHW i defrost oraz ocena
    błędu prognoz kWh vs obecny historyczny model EMS-GPT.
-3. Porównanie całej ekonomiki RCE + PV + bateria 15 kWh / 5 kW i komfortu;
+3. Porównanie całej ekonomiki RCE + PV + bateria o parametrach jawnie określonych w scenariuszu i komfortu;
    natywny benchmark ARM64.
 4. Dopiero po osobnej akceptacji: propozycja kontraktu z EMS-GPT Core.
    Ten projekt nie zawiera adaptera wykonawczego.
@@ -169,9 +170,9 @@ outlet_c, dhw_kw i cool_kw. Wartość slotu candidate_kwh jest energią przez
 pozostają aliasami, ale przyjmują już tylko dane kwadransowe.
 
 
-## Nowość 0.3.0 — Panasonic Aquarea K, KIT-WC07K3E5
+## Nowość 0.3.0 — profil katalogowy pompy ciepła
 
-Dokładny zestaw: WH-SDC0309K3E5 + WH-UDZ07KE5 (3 kW grzałka).
+Przykładowy profil urządzenia dzielonego z grzałką pomocniczą.
 Profil katalogowy: sześć nominalnych punktów A−7/A2/A7 × W35/W55.
 Interpolacja mocy cieplnej i elektrycznej wewnątrz domeny; żadnej
 ekstrapolacji OEM. Jawnie założony priorytet termodynamiczny dla niskiej
@@ -180,7 +181,7 @@ i zwalidowanej domenie. To **warunkowa estymacja**, nie prognoza doby,
 nie mapa OEM przy częściowym obciążeniu i nie algorytm sterujący.
 
     python -m ems_gpt_hp catalog --output catalog.json
-    python -m ems_gpt_hp prepare-quarters --numeric numeric.json --events events.json --start 2026-12-17T06:00:00Z --end 2026-12-24T06:00:00Z --output quarters.csv --quality-output quality.json
+    python -m ems_gpt_hp prepare-quarters --numeric numeric.json --events events.json --start 2025-01-01T00:00:00Z --end 2025-01-08T00:00:00Z --output quarters.csv --quality-output quality.json
     python -m ems_gpt_hp hybrid-fit --history quarters.csv --output model.json
     python -m ems_gpt_hp hybrid-scenario --model model.json --inputs scenario.csv --output shadow.json
     python -m ems_gpt_hp house-pilot --history quarters.csv --output pilot.json
