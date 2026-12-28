@@ -111,7 +111,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install '.[app]'
-      - run: python -m unittest discover -s tests -p test_learning_mariadb.py -v
+      - run: python -m unittest discover -s tests -p "test_*mariadb.py" -v
         env:
           HP_SQL_INTEGRATION: "1"
           HP_SQL_ROOT_PASSWORD: ${{ format('ci-{0}-{1}', github.run_id, github.run_attempt) }}

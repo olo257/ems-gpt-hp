@@ -1,0 +1,125 @@
+"""Synthetic fixture, no real site data."""
+import copy
+from datetime import datetime,timedelta,timezone
+import threading
+import unittest
+from unittest.mock import Mock
+from ems_gpt_hp.core_settlement import (
+    Q, PROCESSES, Missing, reconcile, verified_trace, summarize, SettlementWorker, digest)
+from ems_gpt_hp.learning_app import Status
+from test_core_economic_replay import payload
+from test_core_replay_archive import ATTEMPT,RUN,raw
+
+PPD_ID="36db2a2b-ec5a-45ba-a3cb-1c4cb297c83e"
+
+def fixture(case=None, index=0):
+    p=payload() if case is None else payload(case)
+    trace=verified_trace(raw(p),ATTEMPT,RUN)
+    start=list(trace["slots"])[index]
+    r,f,m=trace["slots"][start]
+    local=start.replace(tzinfo=None)+timedelta(hours=1)
+    end=local+Q
+    slot_id=start.strftime("%Y%m%dT%H%MZ")
+    h=dict(slot_start_utc=start.replace(tzinfo=None),slot_id=slot_id,slot_start_local=local,slot_end=end,
+        actual_recorded_at=end+timedelta(seconds=30),plan_run_id=RUN,plan_stage="PUBLISHED",
+        plan_validation_status="ACCEPTED",plan_published_at=local-timedelta(minutes=2),
+        ppd_locked_at=local-timedelta(minutes=1),price_source="PSE_API",
+        price_buy_pln_kwh=r["price_buy_pln_kwh"],price_sell_pln_kwh=r["price_sell_pln_kwh"],
+        planned_pv_export_kwh=f["pv_export_kwh"],planned_pv_curtail_kwh=f["pv_curtail_kwh"],
+        planned_pv_to_cwu_kwh=0.,planned_pv_to_ev_kwh=0.,
+        **{k:v for k,v in m.items() if k!="slot_start_utc"},
+        **{k:r[k] for k in ("forecast_pv_total_kwh","forecast_load_kwh","forecast_heat_pump_load_kwh")})
+    samples=[dict(slot_id=slot_id,slot_start_utc=h["slot_start_utc"],captured_at=local+timedelta(minutes=i,seconds=12),
+        grid_power_w=600 if i<10 else -600,pv_power_w=300,load_power_w=450,
+        battery_charge_power_w=0,battery_discharge_power_w=0,soc_pct=50,
+        hp_heat_consumption_w=200,dhw_power_w=0,hp_cool_consumption_w=0,
+        rce_buy_pln_kwh=h["price_buy_pln_kwh"],rce_sell_pln_kwh=h["price_sell_pln_kwh"]) for i in range(15)]
+    processes=[dict(slot_id=slot_id,slot_start_utc=h["slot_start_utc"],process_name=x,plan_run_id=RUN,
+        ppd_run_id=PPD_ID,eligible=0,published_at=h["ppd_locked_at"],valid_until=end+timedelta(minutes=1),
+        module_status="COMPLETED",module_plan_run_id=RUN,module_completed_at=local-timedelta(seconds=30),
+        planned_state="OFF",effective_state="OFF",observed_state="IDLE_OR_DISCONNECTED",
+        observed_energy_kwh=0,control_origin="AUTO",recorded_at=h["actual_recorded_at"]) for x in sorted(PROCESSES)]
+    return h,samples,processes,trace
+
+class SettlementTests(unittest.TestCase):
+    def test_sign_separated_and_signed_tariff(self):
+        h,s,p,t=fixture()
+        e=reconcile(h,s,p,t)
+        self.assertAlmostEqual(e["actual"]["import_kwh"],.1)
+        self.assertAlmostEqual(e["actual"]["export_kwh"],.05)
+        self.assertAlmostEqual(e["actual"]["net_pln"],.1*h["price_buy_pln_kwh"]-.05*h["price_sell_pln_kwh"])
+        self.assertAlmostEqual(e["actual"]["hp_electric_kwh"],.05)
+        self.assertEqual(e["savings"],"NOT_VALIDATED")
+        self.assertEqual(e["invoice"],"NOT_VALIDATED")
+        self.assertFalse(e["actuation"])
+        self.assertEqual(digest(e),digest(copy.deepcopy(e)))
+
+    def test_zero_is_valid_but_missing_is_not(self):
+        h,s,p,t=fixture()
+        for r in s:r["grid_power_w"]=0
+        self.assertEqual(reconcile(h,s,p,t)["actual"]["import_kwh"],0)
+        s[2]["grid_power_w"]=None
+        with self.assertRaisesRegex(Missing,"MISSING_NUMERIC"):reconcile(h,s,p,t)
+
+    def test_partial_or_duplicate_minute(self):
+        h,s,p,t=fixture()
+        with self.assertRaisesRegex(Missing,"MINUTE_COVERAGE"):reconcile(h,s[:-1],p,t)
+        s[-1]["captured_at"]=s[-2]["captured_at"]+timedelta(seconds=1)
+        with self.assertRaisesRegex(Missing,"DUPLICATE_MINUTE"):reconcile(h,s,p,t)
+
+    def test_replan_while_running(self):
+        h,s,p,t=fixture();h["ppd_locked_at"]=h["slot_start_local"]+timedelta(seconds=1)
+        with self.assertRaisesRegex(Missing,"MID_SLOT_PLAN_OR_PPD"):reconcile(h,s,p,t)
+
+    def test_changed_tariff_or_forecast_or_flow(self):
+        h,s,p,t=fixture();s[0]["rce_sell_pln_kwh"]+=1
+        with self.assertRaisesRegex(Missing,"SAMPLED_PRICE_CHANGED"):reconcile(h,s,p,t)
+        h,s,p,t=fixture();h["forecast_load_kwh"]+=.1
+        with self.assertRaisesRegex(Missing,"FORECAST_CHANGED"):reconcile(h,s,p,t)
+        h,s,p,t=fixture();h["planned_buy_kwh"]+=.01
+        with self.assertRaisesRegex(Missing,"COMMITTED_FLOW_CHANGED"):reconcile(h,s,p,t)
+
+    def test_ppd_invalid_or_late(self):
+        h,s,p,t=fixture()
+        with self.assertRaisesRegex(Missing,"PPD_MISSING_OR_DUPLICATE"):reconcile(h,s,p[:-1],t)
+        p[-1]["ppd_run_id"]=RUN
+        with self.assertRaisesRegex(Missing,"PPD_RUN_MISMATCH"):reconcile(h,s,p,t)
+        h,s,p,t=fixture();p[0]["module_completed_at"]=h["slot_start_local"]+timedelta(seconds=2)
+        with self.assertRaisesRegex(Missing,"MID_SLOT_PLAN_OR_PPD"):reconcile(h,s,p,t)
+
+    def test_override_and_unknown_observation(self):
+        h,s,p,t=fixture();p[0].update(control_origin="MANUAL_FORCE_ON",effective_state="ON",
+                                      observed_state=None,observed_energy_kwh=None)
+        e=reconcile(h,s,p,t);start=datetime.fromisoformat(e["slot_start_utc"])
+        z=summarize([e],start,start+2*Q)
+        self.assertEqual(z["override_observations"],1)
+        self.assertEqual(z["unknown_observations"],1)
+        self.assertEqual(z["missing_slots"],1)
+        self.assertFalse(z["complete_window"])
+        self.assertNotIn("first_soc_pct",z)
+        self.assertNotIn("observed_net_pln",summarize([],start,start+Q))
+
+    def test_ppd_flex_conservation(self):
+        h,s,p,t=fixture();h["planned_pv_to_cwu_kwh"]+=1
+        with self.assertRaisesRegex(Missing,"PPD_PV_BALANCE_MISMATCH"):reconcile(h,s,p,t)
+
+    def test_legacy_or_forged_trace(self):
+        p=payload();p["published_flow_rows"]["rows"][0]["planned_buy_kwh"]+=1
+        with self.assertRaisesRegex(Missing,"UNVERIFIED_PUBLICATION"):verified_trace(raw(p),ATTEMPT,RUN)
+
+    def test_worker_no_db_when_disabled(self):
+        st=Mock();status=Status();stop=threading.Event()
+        SettlementWorker(False,st,status,stop).tick()
+        self.assertEqual(st.mock_calls,[])
+        self.assertEqual(status.get()["core_settlement"]["state"],"DISABLED")
+
+    def test_worker_missing_no_archive_and_retry(self):
+        h,s,p,t=fixture();st=Mock();status=Status();stop=threading.Event()
+        st.candidates.return_value=[h];st.trace_for.return_value=t
+        st.read_slot.return_value=(s[:-1],p);st.summary.return_value={}
+        worker=SettlementWorker(True,st,status,stop)
+        worker.tick()
+        st.archive.assert_not_called()
+        self.assertEqual(status.get()["core_settlement"]["reasons"],{"MINUTE_COVERAGE":1})
+
+if __name__=="__main__":unittest.main()

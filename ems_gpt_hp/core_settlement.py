@@ -1,0 +1,351 @@
+"""Reconcile immutable Core forecast evidence with closed, observed quarters.
+
+The cost is a minute-sampled energy estimate at recorded PSE tariff, not a
+supplier invoice or counterfactual saving. PPD evidence is final at closure;
+ON is eligibility, not proof of dispatch. No direct Core-table access/writes.
+"""
+from collections import Counter
+from datetime import datetime, timedelta, timezone
+from hashlib import sha256
+import json
+import math
+import time
+
+from .core_replay_archive import _grid, _id, _stage, _strict_json, inspect_trace, ReplayArchive, TABLE
+from .core_publication_evidence import linked_entry, runtime_status
+from .core_published_rows import verify_rows, FIELDS
+from .core_trace_audit import audit_call
+from .core_economic_replay import SUPPORTED
+from .learning_store import Store
+from .weather_shadow import now, sql, utc, read_utc
+
+CONTRACT = "CORE_CLOSED_SETTLEMENT_V1"
+SLOTS = "ems_gpt_hp_settlement_slots_v1"
+SAMPLES = "ems_gpt_hp_settlement_samples_v1"
+PPD = "ems_gpt_hp_settlement_ppd_v1"
+ARCHIVE = "ems_gpt_hp_core_settlement_v1"
+Q = timedelta(minutes=15)
+PROCESSES = frozenset(("BATTERY_IMPORT", "SELL_BAT", "SELL_PV", "PV_CWU", "PV_EV", "HP_HEAT_DHW"))
+NUMERIC = ("grid_power_w", "pv_power_w", "load_power_w", "battery_charge_power_w",
+           "battery_discharge_power_w", "soc_pct", "hp_heat_consumption_w",
+           "dhw_power_w", "hp_cool_consumption_w", "rce_buy_pln_kwh", "rce_sell_pln_kwh")
+PAGE = 4
+LOOKBACK = timedelta(hours=48)
+LAG = timedelta(minutes=5)
+INTERVAL = 60
+MAX_SECONDS = 12
+MONEY_METHOD = "MINUTE_SIGN_SEPARATED_PSE_TARIFF_ESTIMATE"
+
+
+class Missing(ValueError):
+    """Reason is a constant code, never source contents."""
+
+
+def need(test, reason):
+    if not test:
+        raise Missing(reason)
+
+
+def number(value, lower=0, upper=10000):
+    need(type(value) in (int, float, str), "MISSING_NUMERIC")
+    try:
+        v = float(value)
+    except (ValueError, OverflowError):
+        raise Missing("INVALID_NUMERIC") from None
+    need(math.isfinite(v) and lower <= v <= upper, "INVALID_NUMERIC")
+    return v
+
+
+def date(value):
+    need(isinstance(value, datetime) and value.tzinfo is None, "INVALID_SQL_DATETIME")
+    return value
+
+
+def same(a,b,tol=1e-6):
+    return abs(a-b)<=tol
+
+
+def canonical(obj):
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def digest(obj):
+    return sha256(canonical(obj).encode()).hexdigest()
+
+
+def verified_trace(raw, attempt, run):
+    need(raw is not None, "TRACE_NOT_ARCHIVED")
+    need(inspect_trace(raw,attempt,run)["trace_quality"]=="INPUT_EVIDENCE_PRESENT","INCOMPLETE_TRACE")
+    p=_strict_json(raw)
+    need(runtime_status(p)=="DECLARED_FINGERPRINT" and p["runtime_provenance"]["app_version"] in SUPPORTED,
+         "UNSUPPORTED_CORE")
+    corrected=_stage(p["stages"],"HP_ENERGY_INPUT")["rows"]
+    stamps=_grid(corrected)
+    link,index=linked_entry(p,len(stamps))
+    need(link=="LINKED" and verify_rows(p,index,stamps)[0]=="MATCH","UNVERIFIED_PUBLICATION")
+    entry=p["stages"][index]
+    need(audit_call(entry,corrected,stamps)[0]=="CHECKS_PASSED","UNVERIFIED_FLOW")
+    inputs=entry["optimizer_inputs"]["rows"]
+    need(_grid(inputs)==stamps,"OPTIMIZER_GRID_MISMATCH")
+    return dict(attempt_id=attempt,run_id=run,core_version=p["runtime_provenance"]["app_version"],
+        optimizer_sha256=p["publication_evidence"]["optimizer_sha256"],
+        archive_sha256=sha256(raw).hexdigest(),
+        slots={s:(r,f,m) for s,r,f,m in zip(stamps,inputs,entry["optimizer_result"]["flows"],
+                                        p["published_flow_rows"]["rows"])})
+
+
+def reconcile(header, samples, processes, trace):
+    """Gate one closed UTC quarter; omit incomplete evidence, never impute."""
+    s=read_utc(date(header["slot_start_utc"]))
+    local=date(header["slot_start_local"])
+    end=date(header["slot_end"])
+    recorded=date(header["actual_recorded_at"])
+    slot_id=s.strftime("%Y%m%dT%H%MZ")
+    need(s.minute%15==0 and s.second==s.microsecond==0 and header["slot_id"]==slot_id
+         and end-local==Q and recorded>=end,"INVALID_SLOT")
+    run=header["plan_run_id"]
+    need(_id(run) and run==trace["run_id"] and s in trace["slots"],"PLAN_RUN_MISMATCH")
+    need(header["plan_stage"]=="PUBLISHED" and header["plan_validation_status"]=="ACCEPTED",
+         "PLAN_NOT_FINAL")
+    # A plan or PPD replaced during the quarter cannot stand for its whole execution.
+    published=date(header["plan_published_at"])
+    locked=date(header["ppd_locked_at"])
+    need(published<=locked<=local,"MID_SLOT_PLAN_OR_PPD")
+    need(header["price_source"]=="PSE_API","UNVERIFIED_TARIFF")
+    buy,sell=(number(header[k],-1000,1000) for k in ("price_buy_pln_kwh","price_sell_pln_kwh"))
+    original,flow,committed=trace["slots"][s]
+    need(same(buy,number(original["price_buy_pln_kwh"],-1000,1000)) and
+         same(sell,number(original["price_sell_pln_kwh"],-1000,1000)),"PLAN_PRICE_CHANGED")
+    for field in FIELDS:
+        need(same(number(header[field]),number(committed[field]),1e-9),"COMMITTED_FLOW_CHANGED")
+    for field in ("forecast_pv_total_kwh","forecast_load_kwh","forecast_heat_pump_load_kwh"):
+        need(same(number(header[field]),number(original[field]),2e-6),"FORECAST_CHANGED")
+    # PPD may redirect the optimizer's flexible PV to CWU/EV instead of export.
+    # Check conservation against the exact selected solver remainder.
+    pv_export,cwu,ev,curtail=(number(header[k]) for k in ("planned_pv_export_kwh",
+        "planned_pv_to_cwu_kwh","planned_pv_to_ev_kwh","planned_pv_curtail_kwh"))
+    remainder=number(flow["pv_export_kwh"])+number(flow["pv_curtail_kwh"])
+    need(same(pv_export+cwu+ev+curtail,remainder,1e-5) and
+         (sell>0 or pv_export<=1e-6),"PPD_PV_BALANCE_MISMATCH")
+    plan_import=number(flow["grid_charge_kwh"])+number(flow["grid_load_kwh"])
+    plan_export=number(flow["battery_sell_kwh"])+pv_export
+
+    need(len(processes)==len(PROCESSES) and {r["process_name"] for r in processes}==PROCESSES,
+         "PPD_MISSING_OR_DUPLICATE")
+    ppd_ids={r["ppd_run_id"] for r in processes}
+    need(len(ppd_ids)==1 and _id(next(iter(ppd_ids))),"PPD_RUN_MISMATCH")
+    ppd_run=next(iter(ppd_ids))
+    evidence_ppd={}
+    for p in processes:
+        need(p["slot_id"]==slot_id and date(p["slot_start_utc"])==sql(s)
+             and p["plan_run_id"]==run and p["module_plan_run_id"]==run
+             and p["module_status"]=="COMPLETED","PPD_RUN_MISMATCH")
+        need(locked<=date(p["published_at"])<=date(p["module_completed_at"])<=local
+             and date(p["valid_until"])>=end,"MID_SLOT_PLAN_OR_PPD")
+        need(end<=date(p["recorded_at"])<=recorded+timedelta(minutes=1),"PPD_OBSERVATION_TIME")
+        need(type(p["eligible"]) in (int,bool) and p["eligible"] in (0,1)
+             and p["planned_state"]==("ON" if p["eligible"] else "OFF")
+             and p["effective_state"] in ("ON","OFF"),"PPD_STATE_MISMATCH")
+        need(p["control_origin"] in ("AUTO","MANUAL_FORCE_ON","MANUAL_BLOCK","EXTERNAL_MANUAL"),
+             "PPD_ORIGIN_UNKNOWN")
+        expected_effective={"MANUAL_FORCE_ON":"ON","MANUAL_BLOCK":"OFF",
+                            "EXTERNAL_MANUAL":"ON","AUTO":p["planned_state"]}[p["control_origin"]]
+        need(p["effective_state"]==expected_effective,"PPD_STATE_MISMATCH")
+        need(p["observed_state"] in ("RUNNING","IDLE_OR_DISCONNECTED",None),"PPD_OBSERVATION_UNKNOWN")
+        if p["control_origin"]=="EXTERNAL_MANUAL":
+            need(p["planned_state"]=="OFF" and p["observed_state"]=="RUNNING","PPD_STATE_MISMATCH")
+        measured=None if p["observed_energy_kwh"] is None else number(p["observed_energy_kwh"])
+        evidence_ppd[p["process_name"]]=dict(planned=p["planned_state"],effective=p["effective_state"],
+            observed=p["observed_state"],observed_energy_kwh=measured,origin=p["control_origin"],
+            published_at_local=p["published_at"].isoformat(),recorded_at_local=p["recorded_at"].isoformat())
+
+    need(len(samples)==15,"MINUTE_COVERAGE")
+    minute_rows={}
+    for r in samples:
+        need(r["slot_id"]==slot_id and date(r["slot_start_utc"])==sql(s),"MINUTE_SLOT_MISMATCH")
+        elapsed=(date(r["captured_at"])-local).total_seconds()
+        need(0<=elapsed<900,"MINUTE_SLOT_MISMATCH")
+        i=int(elapsed//60)
+        need(i not in minute_rows,"DUPLICATE_MINUTE")
+        vals={k:number(r[k],-1000000 if k=="grid_power_w" else -1000 if k.startswith("rce_") else 0,
+                        100 if k=="soc_pct" else 1000 if k.startswith("rce_") else 1000000)
+              for k in NUMERIC}
+        need(same(vals["rce_buy_pln_kwh"],buy) and same(vals["rce_sell_pln_kwh"],sell),
+             "SAMPLED_PRICE_CHANGED")
+        minute_rows[i]=dict(vals,second_in_slot=elapsed)
+    need(set(minute_rows)==set(range(15)),"MINUTE_COVERAGE")
+    ordered=[minute_rows[i] for i in range(15)]
+    energy=lambda field: sum(r[field] for r in ordered)/60000
+    imported=sum(max(0,r["grid_power_w"]) for r in ordered)/60000
+    exported=sum(max(0,-r["grid_power_w"]) for r in ordered)/60000
+    purchase=imported*buy
+    revenue=exported*sell
+    actual_cost=purchase-revenue
+    planned_cost=plan_import*buy-plan_export*sell
+    actual=dict(import_kwh=imported,export_kwh=exported,pv_kwh=energy("pv_power_w"),
+        load_kwh=energy("load_power_w"),hp_electric_kwh=sum(energy(k) for k in
+            ("hp_heat_consumption_w","dhw_power_w","hp_cool_consumption_w")),
+        battery_charge_kwh=energy("battery_charge_power_w"),battery_discharge_kwh=energy("battery_discharge_power_w"),
+        first_soc_pct=ordered[0]["soc_pct"],last_soc_pct=ordered[-1]["soc_pct"],
+        purchase_pln=purchase,export_revenue_pln=revenue,net_pln=actual_cost)
+    plan=dict(import_kwh=plan_import,export_kwh=plan_export,first_soc_pct=number(committed["soc_start_plan_pct"]),
+              last_soc_pct=number(committed["soc_end_plan_pct"]),net_pln=planned_cost,
+              pv_kwh=number(original["forecast_pv_total_kwh"]),
+              native_load_kwh=number(original["forecast_load_kwh"]),
+              hp_forecast_kwh=number(original["forecast_heat_pump_load_kwh"]),
+              pv_to_cwu_kwh=cwu,pv_to_ev_kwh=ev,pv_curtail_kwh=curtail)
+    return dict(contract=CONTRACT,method=MONEY_METHOD,slot_start_utc=s.isoformat(),slot_id=slot_id,
+        plan_run_id=run,ppd_run_id=ppd_run,attempt_id=trace["attempt_id"],core_version=trace["core_version"],
+        trace_sha256=trace["archive_sha256"],optimizer_sha256=trace["optimizer_sha256"],
+        plan_published_at_local=published.isoformat(),ppd_locked_at_local=locked.isoformat(),
+        actual_recorded_at_local=recorded.isoformat(),buy_pln_kwh=buy,sell_pln_kwh=sell,
+        actual=actual,plan=plan,net_delta_pln=actual_cost-planned_cost,
+        ppd=evidence_ppd,minute_samples=ordered,invoice="NOT_VALIDATED",savings="NOT_VALIDATED",
+        soc_basis="FIRST_LAST_MINUTE_SAMPLES",actuation=False)
+
+
+class SettlementStore(Store):
+    def candidates(self,start,end,after):
+        with self.connection() as conn,conn.cursor() as c:
+            c.execute(f"""SELECT s.* FROM {SLOTS} s LEFT JOIN {ARCHIVE} a
+                ON a.slot_start_utc=s.slot_start_utc WHERE s.slot_start_utc>=%s AND s.slot_start_utc<%s
+                AND s.slot_start_utc<%s AND a.slot_start_utc IS NULL
+                ORDER BY s.slot_start_utc DESC LIMIT %s""",(sql(start),sql(end),sql(after),PAGE))
+            return list(c.fetchall())
+
+    def read_slot(self,header):
+        with self.connection() as conn,conn.cursor() as c:
+            # Consistent snapshot: re-read header, samples, PPD together.
+            c.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            c.execute(f"SELECT * FROM {SLOTS} WHERE slot_start_local=%s AND slot_id=%s LIMIT 2",
+                      (header["slot_start_local"],header["slot_id"]))
+            rows=list(c.fetchall())
+            need(len(rows)==1 and rows[0]==header,"SOURCE_CHANGED")
+            c.execute(f"SELECT * FROM {SAMPLES} WHERE slot_id=%s AND slot_start_utc=%s ORDER BY captured_at LIMIT 16",
+                      (header["slot_id"],header["slot_start_utc"]))
+            samples=list(c.fetchall())
+            c.execute(f"SELECT * FROM {PPD} WHERE slot_id=%s AND slot_start_utc=%s LIMIT 7",
+                      (header["slot_id"],header["slot_start_utc"]))
+            processes=list(c.fetchall())
+        return samples,processes
+
+    def trace_for(self,run):
+        need(_id(run),"PLAN_RUN_MISMATCH")
+        with self.connection() as conn,conn.cursor() as c:
+            c.execute(f"SELECT attempt_id FROM {TABLE} WHERE run_id=%s ORDER BY attempt_id LIMIT 2",(run,))
+            rows=list(c.fetchall())
+        need(len(rows)==1,"TRACE_NOT_UNIQUE_OR_PENDING")
+        attempt=rows[0]["attempt_id"]
+        return verified_trace(ReplayArchive(self.config).read_verified(attempt),attempt,run)
+
+    def archive(self,evidence,at):
+        encoded=canonical(evidence)
+        stamp=sql(datetime.fromisoformat(evidence["slot_start_utc"]))
+        with self.connection() as conn,conn.cursor() as c:
+            c.execute(f"SELECT evidence_sha256 FROM {ARCHIVE} WHERE slot_start_utc=%s",(stamp,))
+            row=c.fetchone()
+            h=digest(evidence)
+            if row:
+                need(row["evidence_sha256"]==h,"IMMUTABLE_CONFLICT")
+                return False
+            c.execute(f"""INSERT INTO {ARCHIVE}(slot_start_utc,slot_id,plan_run_id,ppd_run_id,
+                attempt_id,archived_at_utc,evidence_sha256,evidence_json) VALUES(%s,%s,%s,%s,%s,%s,%s,%s)""",
+                (stamp,evidence["slot_id"],evidence["plan_run_id"],evidence["ppd_run_id"],
+                 evidence["attempt_id"],sql(at),h,encoded))
+        return True
+
+    def summary(self,start,end):
+        with self.connection() as conn,conn.cursor() as c:
+            c.execute(f"""SELECT slot_start_utc,evidence_sha256,evidence_json FROM {ARCHIVE}
+                WHERE slot_start_utc>=%s AND slot_start_utc<%s ORDER BY slot_start_utc LIMIT 97""",
+                (sql(start),sql(end)))
+            rows=list(c.fetchall())
+        evidence=[]
+        for r in rows:
+            e=_strict_json(r["evidence_json"].encode())
+            need(e["contract"]==CONTRACT and digest(e)==r["evidence_sha256"]
+                 and datetime.fromisoformat(e["slot_start_utc"])==read_utc(r["slot_start_utc"]),"ARCHIVE_INTEGRITY")
+            evidence.append(e)
+        return summarize(evidence,start,end)
+
+
+def summarize(rows,start,end):
+    expected=int((end-start)/Q)
+    need(0<=expected<=96 and len(rows)<=expected,"INVALID_WINDOW")
+    stamps=[datetime.fromisoformat(e["slot_start_utc"]) for e in rows]
+    need(stamps==sorted(set(stamps)) and all(start<=s<end for s in stamps),"INVALID_WINDOW")
+    complete=stamps==[start+i*Q for i in range(expected)] and expected>0
+    metrics=dict(window_start_utc=start,window_end_utc=end,expected_slots=expected,
+                 accepted_slots=len(rows),missing_slots=expected-len(rows),complete_window=complete)
+    if not rows:return metrics
+    metrics.update(observed_import_kwh=sum(e["actual"]["import_kwh"] for e in rows),
+        observed_export_kwh=sum(e["actual"]["export_kwh"] for e in rows),
+        observed_net_pln=sum(e["actual"]["net_pln"] for e in rows),
+        planned_net_pln=sum(e["plan"]["net_pln"] for e in rows),
+        observed_hp_kwh=sum(e["actual"]["hp_electric_kwh"] for e in rows),
+        net_delta_pln=sum(e["net_delta_pln"] for e in rows),
+        override_observations=sum(p["origin"]!="AUTO" for e in rows for p in e["ppd"].values()),
+        unknown_observations=sum(p["observed"] is None for e in rows for p in e["ppd"].values()),
+        off_running_observations=sum(p["effective"]=="OFF" and p["observed"]=="RUNNING"
+                                      for e in rows for p in e["ppd"].values()),
+        latest=dict(slot_start_utc=rows[-1]["slot_start_utc"],actual=rows[-1]["actual"],
+                    plan=rows[-1]["plan"],ppd=rows[-1]["ppd"],net_delta_pln=rows[-1]["net_delta_pln"]))
+    # Even a complete day is not an equal-SOC counterfactual. Only present
+    # endpoint samples when all quarters are available and consecutive.
+    if complete:
+        metrics.update(first_soc_pct=rows[0]["actual"]["first_soc_pct"],
+                       last_soc_pct=rows[-1]["actual"]["last_soc_pct"])
+    return metrics
+
+
+class SettlementWorker:
+    def __init__(self,enabled,store,status,stop,*,clock=now,monotonic=time.monotonic):
+        self.enabled,self.store,self.status,self.stop=enabled,store,status,stop
+        self.clock,self.monotonic=clock,monotonic
+        self.next=self.cursor=None
+        self.reasons=Counter()
+        self.publish(dict(state="WAITING" if enabled else "DISABLED"))
+
+    def publish(self,report):
+        self.status.update(core_settlement=dict(contract=CONTRACT,research_only=True,actuation=False,
+            method=MONEY_METHOD,invoice="NOT_VALIDATED",savings="NOT_VALIDATED",**report))
+
+    def tick(self):
+        t=utc(self.clock())
+        if not self.enabled or self.stop.is_set() or self.next is not None and t<self.next:return
+        self.next=t+timedelta(seconds=INTERVAL)
+        end=(t-LAG).replace(minute=((t-LAG).minute//15)*15,second=0,microsecond=0)
+        start=end-LOOKBACK
+        if self.cursor is None or self.cursor<start:
+            self.cursor=end
+            self.reasons.clear()
+        deadline=self.monotonic()+MAX_SECONDS
+        try:
+            candidates=self.store.candidates(start,end,self.cursor)
+            if not candidates:
+                self.cursor=None
+            traces={}
+            for h in candidates:
+                if self.stop.is_set() or self.monotonic()>=deadline:break
+                try:
+                    run=h["plan_run_id"]
+                    if run not in traces:traces[run]=self.store.trace_for(run)
+                    samples,processes=self.store.read_slot(h)
+                    self.store.archive(reconcile(h,samples,processes,traces[run]),t)
+                except Missing as exc:
+                    self.reasons[str(exc)]+=1
+                except (KeyError,TypeError,ValueError,OverflowError,RecursionError):
+                    self.reasons["INVALID_EVIDENCE"]+=1
+                self.cursor=read_utc(h["slot_start_utc"])
+            summary=self.store.summary(end-timedelta(hours=24),end)
+            self.publish(dict(state="IDLE" if not candidates else "SCANNING",
+                checked_at_utc=t,reasons=dict(self.reasons),**summary))
+        except Exception as exc:
+            code=getattr(exc,"args",())[0] if getattr(exc,"args",()) else None
+            self.publish(dict(state="RETRYING",reason="SCHEMA_OR_GRANTS" if code in (1044,1142,1146,1356,1449) else "SQL_OR_INTEGRITY",
+                              checked_at_utc=t))
+
+    def loop(self):
+        while not self.stop.is_set():
+            self.tick()
+            self.stop.wait(15 if self.enabled else 60)
