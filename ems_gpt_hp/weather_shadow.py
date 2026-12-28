@@ -158,7 +158,7 @@ class OpenMeteo:
 
     def fetch(self, settings):
         req = Request(ENDPOINT+"?"+urlencode(settings.params()),
-                      headers={"Accept":"application/json", "User-Agent":"EMS-GPT-HP/0.5.0"})
+                      headers={"Accept":"application/json", "User-Agent":"EMS-GPT-HP/0.5.1"})
         requested = self.clock()
         with self.opener(req, timeout=15) as response:
             # Do not accept redirects to a different origin, nor oversized replies.
@@ -198,15 +198,22 @@ class WeatherStore(Store):
                             [(snapshot.id,sql(t),a,b,c,d) for t,a,b,c,d in snapshot.rows])
         return True
 
-    def select_as_of(self, settings, origin, max_age_hours=12):
+    def select_as_of(self, settings, origin, max_age_hours=12, *, decision_at=None, snapshot_id=None):
         origin = utc(origin)
         if origin.minute%15 or origin.second or origin.microsecond or not 0 < max_age_hours <= 12:
             raise ValueError("invalid as-of origin or freshness")
+        if decision_at is not None:
+            decision_at=utc(decision_at)
+            if not origin<=decision_at<origin+SLOT:raise ValueError("invalid decision cutoff")
+        if snapshot_id is not None and not re.fullmatch(r"[a-f0-9]{64}",snapshot_id):
+            raise ValueError("invalid pinned snapshot")
+        available_clause=" AND archived_at_utc<=%s" if decision_at is not None else ""
+        if snapshot_id is not None:available_clause+=" AND snapshot_id=%s"
         end = origin+timedelta(hours=48)
         with self.connection() as conn, conn.cursor() as cur:
             cur.execute(f"""SELECT {META} FROM {BATCH} WHERE site_key=%s AND received_at_utc<=%s AND received_at_utc>=%s
-                AND valid_from_utc<=%s AND valid_to_utc>=%s ORDER BY received_at_utc DESC LIMIT 1""",
-                (settings.site_key,sql(origin),sql(origin-timedelta(hours=max_age_hours)),sql(origin),sql(end)))
+                AND valid_from_utc<=%s AND valid_to_utc>=%s{available_clause} ORDER BY received_at_utc DESC,snapshot_id DESC LIMIT 1""",
+                (settings.site_key,sql(origin),sql(origin-timedelta(hours=max_age_hours)),sql(origin),sql(end),*((sql(decision_at),) if decision_at is not None else ()),*((snapshot_id,) if snapshot_id is not None else ())))
             meta = cur.fetchone()
             if not meta:
                 return None

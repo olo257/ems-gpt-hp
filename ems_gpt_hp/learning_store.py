@@ -19,6 +19,7 @@ from .learning_data import HP_CHANNELS, ENTITY_PATTERN
 
 PREFIX="ems_gpt_hp_"
 ROOM_SOURCES={15:"HA_ROOM_RECORDER_5MIN",60:"HA_ROOM_RECORDER_HOUR"}
+ROOM_HELD_SOURCE="HA_ROOM_RECORDER_HELD"
 ROOM_COLS=("entity_id","period_minutes","period_start_utc","room_c","source","imported_at_utc")
 ROOM_SCHEMA_ERRORS=(1142,1146,1044)
 
@@ -355,8 +356,8 @@ class Store:
             return None
         try:
             cur.execute("SELECT period_start_utc,room_c,source FROM "+PREFIX+
-                        "room_history WHERE entity_id=%s AND period_minutes=%s AND period_start_utc >=%s AND period_start_utc <%s AND source=%s ORDER BY period_start_utc",
-                        (self.room_entity,period,sqltime(start),sqltime(end),ROOM_SOURCES[period]))
+                        "room_history WHERE entity_id=%s AND period_minutes=%s AND period_start_utc >=%s AND period_start_utc <%s AND source IN (%s,%s) ORDER BY period_start_utc",
+                        (self.room_entity,period,sqltime(start),sqltime(end),ROOM_SOURCES[period],ROOM_HELD_SOURCE))
             return list(cur.fetchall())
         except Exception as exc:
             if strict or not exc.args or exc.args[0] not in ROOM_SCHEMA_ERRORS:raise
@@ -407,7 +408,7 @@ class Store:
             for row in rows:
                 period=row.get("period_minutes")
                 if (set(row)!=set(ROOM_COLS) or row["entity_id"]!=self.room_entity or
-                    type(period) is not int or period not in ROOM_SOURCES or row["source"]!=ROOM_SOURCES[period] or
+                    type(period) is not int or period not in ROOM_SOURCES or row["source"] not in (ROOM_SOURCES[period],ROOM_HELD_SOURCE) or
                     room_value(row["room_c"]) is None):raise ValueError("invalid room recovery row")
                 t=aware(row["period_start_utc"])
                 if t!=(quarter_at(t) if period==15 else hour_at(t)) or t+timedelta(minutes=period)>aware(row["imported_at_utc"]):
@@ -427,10 +428,12 @@ class Store:
         live,seed=self._room_originals(cur,start,end,15)
         history=self._room_history(cur,start,end,15)
         recovered={aware(r["period_start_utc"]) for r in history or [] if room_value(r["room_c"]) is not None}
-        recorder=(seed|recovered)-live
+        held={aware(r["period_start_utc"]) for r in history or [] if r["source"]==ROOM_HELD_SOURCE and room_value(r["room_c"]) is not None}-(live|seed)
+        recorder=(seed|recovered)-live-held
+        covered=live|recorder|held
         return dict(start_utc=start,end_utc=end,expected_quarters=96,live_quarters=len(live),
-                    recorder_quarters=len(recorder),available_quarters=len(live|recorder),
-                    missing_quarters=96-len(live|recorder),schema_available=history is not None)
+                    recorder_quarters=len(recorder),held_quarters=len(held),available_quarters=len(covered),
+                    missing_quarters=96-len(covered),schema_available=history is not None)
 
     def quarters(self,end,days):
         if not 1<=days<=90:raise ValueError("history range")

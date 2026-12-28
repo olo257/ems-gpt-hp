@@ -1,4 +1,4 @@
-"""Offline-only weather-vintage and defrost research. No network, writer or actuation.
+"""Weather-vintage and defrost research. No network, writer or actuation.
 
 Forecasts are valid only from the actual receipt time, not the nominal NWP
 run. CO electricity is all-mode measured CO energy; defrost is a learned
@@ -163,9 +163,10 @@ def _history(observations, cutoff):
     return {t:r for t,r in result.items() if r.available_at <= cutoff}
 
 
-def _context(history, origin):
+def _context(history, origin, cutoff=None):
+    cutoff=origin if cutoff is None else cutoff
     tail=[history.get(origin-i*SLOT) for i in range(1,97)]
-    if any(r is None or r.available_at>origin or r.quarter.electric_kw is None
+    if any(r is None or r.available_at>cutoff or r.quarter.electric_kw is None
            or r.quarter.outdoor_c is None for r in tail):
         return None
     return (mean(r.quarter.electric_kw for r in tail),
@@ -203,7 +204,7 @@ def _predict(fitted, vector):
     return max(0.,float(a+(np.asarray(vector)-c)/s@b))*.25
 
 
-def issue(observations, archive, origin, provider):
+def issue(observations, archive, origin, provider, *, decision_at=None, historic_decisions=None):
     """B weather, C weather + expected defrost duty. All fitting as of origin.
 
     Historic issue weather is selected by receipt and model run; training labels
@@ -212,9 +213,14 @@ def issue(observations, archive, origin, provider):
     or production API changes; downstream consumer must decide separately.
     """
     origin=_slot(origin)
-    history=_history(observations,origin)
+    decision_at=origin if decision_at is None else _utc(decision_at)
+    if not origin<=decision_at<origin+SLOT:
+        raise ValueError("decision outside issue quarter")
+    live_decisions=historic_decisions is not None
+    historic_decisions=historic_decisions or {}
+    history=_history(observations,decision_at)
     chosen=archive.select(origin,provider)
-    context=_context(history,origin)
+    context=_context(history,origin,decision_at)
     result={"research_only":True,"actuation":False,"issued_at_utc":origin.isoformat(),
             "steps":[],"status":"UNAVAILABLE","reason":None,"training_examples_b":0,
             "training_examples_c":0,"training_vintages":[]}
@@ -224,22 +230,33 @@ def issue(observations, archive, origin, provider):
                  for i in range(HORIZON_SLOTS)]}
     if chosen is None:
         return empty("MISSING_OR_STALE_WEATHER")
-    if context is None:
-        return empty("MISSING_CAUSAL_24H_CONTEXT")
     vintage,forecast=chosen
     result["weather_digest"]=vintage.digest
     result["weather_received_at_utc"]=vintage.received_at.isoformat()
+    if context is None:
+        return empty("MISSING_CAUSAL_24H_CONTEXT")
     x,y,xc,yc=[],[],[],[]
     if not history or min(history)>origin-14*DAY:
         return empty("INSUFFICIENT_14D_HISTORY")
     origins=[]
     for days in range(2,min(40,(origin-min(history))//DAY)+1):
         earlier=origin-days*DAY
+        if live_decisions:
+            # One actually observed, fully matured issue per day, closest
+            # to the matching clock time (bounded deviation). Never replay
+            # unrecorded past issue timestamps.
+            candidates=[t for t in historic_decisions if abs(t-earlier)<=timedelta(hours=3)
+                        and t+HORIZON_SLOTS*SLOT<=origin]
+            if not candidates:continue
+            earlier=min(candidates,key=lambda t:(abs(t-earlier),t))
+            if earlier in origins:continue
         past=archive.select(earlier,provider)
-        ctx=_context(history,earlier)
+        cutoff=historic_decisions.get(earlier,earlier)
+        if not earlier<=cutoff<earlier+SLOT:raise ValueError("invalid historical decision cutoff")
+        ctx=_context(history,earlier,cutoff)
         if past is None or ctx is None:
             continue
-        duty=_duty(history,earlier)
+        duty=_duty(history,cutoff)
         old_vintage,steps=past
         n_before=len(y)
         for w,f in zip(steps,_features(ctx,earlier,steps)):
@@ -265,7 +282,7 @@ def issue(observations, archive, origin, provider):
         return empty("INSUFFICIENT_WEATHER_TRAINING")
     # B and C are independently fitted on inclusive electricity; compare on
     # common holdout slots and publish both coverage and error.
-    duty=_duty(history,origin)
+    duty=_duty(history,decision_at)
     result["status"]="RESEARCH_FORECAST"
     for w,f in zip(forecast,_features(context,origin,forecast)):
         risk=duty.get(_bin(w.temperature_c,w.humidity_pct))

@@ -125,6 +125,21 @@
         </dl>
         <p class="footnote">Tylko badawcze gromadzenie danych. Czas publikacji modelu nieznany; zachowany rzeczywisty czas odbioru. Bez wpływu na prognozę CO, Core ani pompę.</p>
       </article>
+      <article class="card">
+        <h2>Porównanie modeli CO · shadow</h2>
+        <p id="modelShadowState" class="notice" role="status">Oczekiwanie na archiwum porównawcze.</p>
+        <dl class="stats">
+          <div><dt>Ostatnie porównanie</dt><dd id="modelShadowIssued">—</dd></div>
+          <div><dt>Wynik B / przyczyna braku</dt><dd id="modelShadowReason">—</dd></div>
+          <div><dt>Dostępność B (dojrzałe A)</dt><dd id="modelShadowAvailability">—</dd></div>
+          <div><dt>Dni z dojrzałymi partiami</dt><dd id="modelShadowDays">—</dd></div>
+          <div><dt>Wspólne kwadranse A/B</dt><dd id="modelShadowPairs">—</dd></div>
+          <div><dt>MAE A / B (kWh)</dt><dd id="modelShadowMae">—</dd></div>
+          <div><dt>Wspólne kwadranse B/C</dt><dd id="modelShadowCPairs">—</dd></div>
+          <div><dt>MAE B dopasowany / C (kWh)</dt><dd id="modelShadowCMae">—</dd></div>
+        </dl>
+        <p class="footnote">Rzeczywiste, zakończone kwadranse; okna prognoz mogą się nakładać. Brak danych nie jest zerem. Brak wpływu na Core i sterowanie.</p>
+      </article>
     </section>
 
     <section id="data" class="page hidden">
@@ -164,7 +179,8 @@
           <div><dt>Kwadranse z temperaturą (24 h)</dt><dd id="roomCoverage">—</dd></div>
           <div><dt>Oryginalne pomiary</dt><dd id="roomCoverageLive">—</dd></div>
           <div><dt>Uzupełnienia Recorder</dt><dd id="roomCoverageRecorder">—</dd></div>
-          <div><dt>Brakujące kwadranse</dt><dd id="roomCoverageMissing">—</dd></div>
+          <div><dt>Potwierdzony stały stan</dt><dd id="roomCoverageHeld">—</dd></div>
+          <div><dt>Niezweryfikowane kwadranse</dt><dd id="roomCoverageMissing">—</dd></div>
           <div><dt>Okno (czas lokalny)</dt><dd id="roomCoverageWindow">—</dd></div>
           <div><dt>Stan niezależnego odzysku</dt><dd id="roomRecoveryState">—</dd></div>
           <div><dt>Odzyskane kwadranse od uruchomienia</dt><dd id="roomRecoveryQuarters">—</dd></div>

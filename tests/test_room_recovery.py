@@ -10,7 +10,7 @@ from ems_gpt_hp.history_seed import LIVE_SOURCE,QUARTER_SOURCE,HOUR_SOURCE
 from ems_gpt_hp.learning_app import Status,ResearchWorker
 from ems_gpt_hp.learning_data import aggregate_slot
 from ems_gpt_hp.learning_service import evaluate_learning
-from ems_gpt_hp.learning_store import Store,DBConfig,ROOM_SOURCES,merge_history,augment_room_history
+from ems_gpt_hp.learning_store import Store,DBConfig,ROOM_SOURCES,ROOM_HELD_SOURCE,merge_history,augment_room_history
 from ems_gpt_hp.recorder_recovery import (RoomRecoveryWorker,RecorderReader,room_window_valid,recover_room_rows,STATS)
 from test_learning_app import START,MAPPING,VALUES,minutes,options,states
 from test_recorder_recovery import read_reply
@@ -44,6 +44,26 @@ class RoomRows(unittest.TestCase):
     def test_native_hour_required(self):
         data=fixture(12)[0];data["hour"]={}
         self.assertEqual(len(recovered(data=data)),4)
+    def test_constant_state_without_native_statistics(self):
+        r=recovered(data={"five":{},"hour":{}},events=[(T-3600000,21.8)])
+        self.assertEqual(len(r),5)
+        self.assertTrue(all(x["source"]==ROOM_HELD_SOURCE and x["room_c"]==21.8 for x in r))
+    def test_partial_statistics_matching_held_state(self):
+        data=fixture(12)[0];data["five"]["room"]["rows"].pop(2)
+        r=recovered(data=data,events=[(T-300000,VALUES["room"])])
+        self.assertEqual(len(r),5)
+        self.assertEqual(r[0]["source"],ROOM_HELD_SOURCE)
+        self.assertEqual(r[-1]["source"],ROOM_HELD_SOURCE)
+    def test_missing_statistics_no_hold_across_change_or_invalid(self):
+        for v in (None,22.0):
+            r=recovered(data={"five":{},"hour":{}},events=[(T-300000,21.8),(T+1000,v),(T+2000,21.8)])
+            self.assertEqual(len(r),3)
+    def test_no_hour_hold_when_expired(self):
+        r=recovered(data={"five":{},"hour":{}},events=[(T-MAX+900000,21.8)])
+        self.assertEqual(len(r),1)
+    def test_native_data_remain_native(self):
+        r=recovered(events=[(T-300000,VALUES["room"])])
+        self.assertEqual([x["source"] for x in r],[ROOM_SOURCES[15]]*4+[ROOM_SOURCES[60]])
     def test_invalid_or_expired_at_start(self):
         for events in ([],[(T-MAX-1,21.8)],[(T-5000,21.8),(T-1000,None)],[(T+1000,21.8)]):
             # A report after the start cannot fill the first interval backwards.

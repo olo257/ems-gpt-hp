@@ -22,7 +22,7 @@ class MariaDBIntegration(unittest.TestCase):
             c.execute("INSERT INTO ems_gpt_core_slot_calendar VALUES (%s,%s)",("core-quarter-test",START.replace(tzinfo=None)))
             for _ in range(2):
                 for statement in ((root/"schema.sql").read_text()+"\n"+(root/"history.sql").read_text()+"\n"+
-                                   (root/"history_recovery.sql").read_text()+"\n"+(root/"room_history.sql").read_text()+"\n"+(root/"weather_shadow.sql").read_text()).split(";"):
+                                   (root/"history_recovery.sql").read_text()+"\n"+(root/"room_history.sql").read_text()+"\n"+(root/"weather_shadow.sql").read_text()+"\n"+(root/"shadow_forecasts.sql").read_text()).split(";"):
                     if statement.strip():c.execute(statement)
             spec=(root/"grants.example.sql").read_text().replace("REPLACE_APP_HOST","%").replace(
                "REPLACE_STRONG_PASSWORD","test-hp-only").replace("ON ems_gpt.","ON ems_gpt_hp_ci.")
@@ -153,6 +153,9 @@ class MariaDBIntegration(unittest.TestCase):
         first,rows=s.select_as_of(SETTINGS,WSTART)
         self.assertEqual(first["snapshot_id"],a.id);self.assertEqual(len(rows),192)
         self.assertEqual(s.select_as_of(SETTINGS,WSTART+SLOT)[0]["snapshot_id"],b.id)
+        self.assertEqual(s.select_as_of(SETTINGS,WSTART+SLOT,snapshot_id=a.id)[0]["snapshot_id"],a.id)
+        self.assertIsNone(s.select_as_of(SETTINGS,WSTART,decision_at=WSTART))
+        self.assertIsNone(s.select_as_of(SETTINGS,WSTART,snapshot_id="0"*64))
         self.assertIsNone(s.select_as_of(SETTINGS,WSTART-SLOT))
         self.assertIsNone(s.select_as_of(SETTINGS,WSTART+timedelta(hours=13)))
         self.assertIsNone(s.select_as_of(replace(SETTINGS,latitude=52.4),WSTART))
@@ -170,6 +173,31 @@ class MariaDBIntegration(unittest.TestCase):
                          f"REPLACE INTO {table} SELECT * FROM {table}", f"ALTER TABLE {table} ADD forbidden INT"):
                 with self.assertRaises(self.pymysql.MySQLError):
                     with s.connection() as conn,conn.cursor() as cur:cur.execute(stmt)
+
+    def test_model_shadow_append_only_and_exact_forecast_identity(self):
+        from ems_gpt_hp.model_shadow import ShadowStore, TABLE
+        from ems_gpt_hp.weather_shadow import WeatherSettings
+        import uuid
+        s=ShadowStore(self.store.config)
+        origin=START+timedelta(days=20)
+        batch={"forecast_id":str(uuid.uuid4()),"issued_at_utc":origin}
+        decision=origin+timedelta(minutes=1)
+        finish=decision+timedelta(seconds=5)
+        site=WeatherSettings().site_key
+        report={"status":"UNAVAILABLE","reason":"INSUFFICIENT_14D_HISTORY","steps":[
+            {"start_utc":(origin+i*timedelta(minutes=15)).isoformat(),"a_kwh":None,"weather_kwh":None}
+            for i in range(192)]}
+        self.assertTrue(s.append(batch,decision,finish,site,report))
+        self.assertFalse(s.append(batch,decision,finish,site,dict(report,reason="DIFFERENT")))
+        saved=s.latest(site)
+        self.assertEqual(saved["report"]["reason"],report["reason"])
+        self.assertEqual(saved["metadata"]["forecast_id"],batch["forecast_id"])
+        self.assertEqual(s.decisions(site,origin+timedelta(hours=1))[origin],(decision,None))
+        self.assertEqual(len(saved["report"]["steps"]),192)
+        for stmt in (f"UPDATE {TABLE} SET status='x'",f"DELETE FROM {TABLE}",
+                     f"REPLACE INTO {TABLE} SELECT * FROM {TABLE}",f"ALTER TABLE {TABLE} ADD forbidden INT"):
+            with self.assertRaises(self.pymysql.MySQLError):
+                with s.connection() as conn,conn.cursor() as cur:cur.execute(stmt)
 
     def test_outbox_recovers_from_real_table_lock(self):
         """Use ONLY the isolated CI DB. A blocked INSERT must not stall HA capture."""

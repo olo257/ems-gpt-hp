@@ -1,0 +1,262 @@
+"""Actual A/B/C comparison; separate worker, append-only MariaDB, no actuation.
+
+A is copied from its existing batch, not reissued; availability of historical
+measurements is conservative (never backdate recovered Recorder rows).
+"""
+from dataclasses import dataclass
+from datetime import timedelta
+from hashlib import sha256
+import json
+import logging
+from time import perf_counter
+from .hourly import Quarter, SLOT, HORIZON_SLOTS
+from .learning_data import aware, quarter_at
+from .learning_store import Store, reliable_live, reliable_history
+from .history_seed import LIVE_SOURCE, QUARTER_SOURCES
+from .weather_research import Observation, Weather, issue
+from .weather_shadow import PROVIDER, sql, dump, now
+
+TABLE="ems_gpt_hp_shadow_forecasts"
+LOG=logging.getLogger("ems-gpt-hp")
+DAYS=40
+
+
+def observations(rows):
+    """Native 5-min means are kW; live rollups additionally store kWh.
+    No unmeasured zero, incomplete quarter, or fabricated defrost duration.
+    """
+    result=[]
+    for r in rows:
+        t=aware(r["slot_start_utc"])
+        src=r.get("source")
+        if src==LIVE_SOURCE and reliable_live(r,"slot_start_utc"):
+            stamp=r.get("updated_at_utc")
+            energy=r.get("co_electric_kwh")
+            power=None if energy is None else float(energy)*4
+            duty=r.get("defrost_sample_minutes")
+        elif src in QUARTER_SOURCES and reliable_history(r,"slot_start_utc"):
+            stamp=r.get("imported_at_utc")
+            power=r.get("electric")
+            duty=None
+        else:continue
+        if stamp is None or power is None or r.get("outdoor") is None:continue
+        at=max(t+SLOT,aware(stamp))
+        # Persistence timestamps precede commit; historical cutoffs use a
+        # conservative additional minute, never a backdated availability.
+        at+=timedelta(minutes=1)
+        result.append(Observation(Quarter(t,float(power),float(r["outdoor"])),at,
+            humidity_pct=r.get("rh"),defrost_minutes=duty,
+            signed_water_proxy_kw=r.get("signed_water_proxy_kw")))
+    return result
+
+
+@dataclass(frozen=True)
+class LiveVintage:
+    digest: str # actual archived snapshot ID, not invented upstream issue
+    received_at: object
+
+
+class LiveArchive:
+    def __init__(self,weather,settings,decisions,pinned=None):
+        self.weather,self.settings,self.decisions=weather,settings,decisions
+        self.pinned=pinned or {}
+    def select(self,origin,provider,max_age_hours=12):
+        if provider!=PROVIDER or (origin in self.pinned and self.pinned[origin] is None):return None
+        found=self.weather.select_as_of(self.settings,origin,max_age_hours,
+                                         decision_at=self.decisions.get(origin,origin),snapshot_id=self.pinned.get(origin))
+        if found is None:return None
+        meta,rows=found
+        return LiveVintage(meta["snapshot_id"],aware(meta["received_at_utc"])),tuple(
+            Weather(aware(r["slot_start_utc"]),r["temperature_c"],r["humidity_pct"],
+                    r["irradiance_w_m2"],r["wind_m_s"]) for r in rows)
+
+
+def checked_payload(row):
+    raw=row["payload_json"]
+    if sha256(raw.encode()).hexdigest()!=row["payload_sha256"]:raise ValueError("shadow integrity")
+    return json.loads(raw)
+
+
+class ShadowStore(Store):
+    def exists(self,forecast_id):
+        with self.connection() as conn,conn.cursor() as cur:
+            cur.execute(f"SELECT forecast_id FROM {TABLE} WHERE forecast_id=%s",(forecast_id,))
+            return cur.fetchone() is not None
+
+    def decisions(self,site,end):
+        with self.connection() as conn,conn.cursor() as cur:
+            cur.execute(f"""SELECT origin_utc,decision_at_utc,weather_snapshot_id FROM {TABLE}
+                WHERE site_key=%s AND origin_utc>=%s AND origin_utc<%s ORDER BY origin_utc,decision_at_utc,forecast_id""",
+                (site,sql(end-timedelta(days=DAYS)),sql(end)))
+            result={}
+            for r in cur.fetchall():
+                result.setdefault(aware(r["origin_utc"]),(aware(r["decision_at_utc"]),r["weather_snapshot_id"]))
+            return result
+
+    def append(self,batch,decision,finished,site,report):
+        import pymysql
+        origin=aware(batch["issued_at_utc"])
+        if not origin<=decision<=finished<origin+SLOT or len(report["steps"])!=HORIZON_SLOTS:
+            raise ValueError("invalid shadow issuance")
+        if any(aware(s["start_utc"])!=origin+i*SLOT for i,s in enumerate(report["steps"])):
+            raise ValueError("invalid shadow horizon")
+        report={**report,"decision_at_utc":decision.isoformat(),"finished_at_utc":finished.isoformat()}
+        payload=dump(report)
+        with self.connection() as conn,conn.cursor() as cur:
+            try:
+                cur.execute(f"""INSERT INTO {TABLE} (forecast_id,origin_utc,decision_at_utc,finished_at_utc,
+                    site_key,weather_snapshot_id,status,reason,payload_sha256,payload_json)
+                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                    (batch["forecast_id"],sql(origin),sql(decision),sql(finished),site,report.get("weather_digest"),
+                     report["status"],report.get("reason"),sha256(payload.encode()).hexdigest(),payload))
+            except pymysql.err.IntegrityError as exc:
+                if not exc.args or exc.args[0]!=1062:raise
+                return False
+        return True
+
+    def latest(self,site,*,include_payload=True):
+        with self.connection() as conn,conn.cursor() as cur:
+            columns="*" if include_payload else "forecast_id,origin_utc,decision_at_utc,finished_at_utc,site_key,weather_snapshot_id,status,reason,payload_sha256"
+            cur.execute(f"SELECT {columns} FROM {TABLE} WHERE site_key=%s ORDER BY origin_utc DESC,finished_at_utc DESC LIMIT 1",(site,))
+            row=cur.fetchone()
+            if row:
+                if not include_payload:return {"metadata":row}
+                payload=checked_payload(row);del row["payload_json"]
+                return {"metadata":row,"report":payload}
+            return None
+
+    def first_origin(self,site):
+        with self.connection() as conn,conn.cursor() as cur:
+            cur.execute(f"SELECT MIN(origin_utc) AS origin FROM {TABLE} WHERE site_key=%s",(site,))
+            t=cur.fetchone()["origin"]
+            return aware(t) if t else None
+
+    def eligible_origins(self,end,start):
+        with self.connection() as conn,conn.cursor() as cur:
+            cur.execute("""SELECT DISTINCT issued_at_utc FROM ems_gpt_hp_forecast_batches
+                WHERE issued_at_utc>=%s AND issued_at_utc<=%s AND status='RESEARCH_COMPLETE'""",
+                (sql(start),sql(end-48*timedelta(hours=1))))
+            return {aware(r["issued_at_utc"]) for r in cur.fetchall()}
+
+    def batches(self,site,end):
+        with self.connection() as conn,conn.cursor() as cur:
+            cur.execute(f"""SELECT forecast_id,origin_utc,payload_json,payload_sha256 FROM {TABLE}
+                WHERE site_key=%s AND origin_utc>=%s AND origin_utc<%s
+                ORDER BY origin_utc,decision_at_utc,forecast_id LIMIT 3840""",
+                (site,sql(end-timedelta(days=DAYS)),sql(end)))
+            return [(aware(r["origin_utc"]),checked_payload(r)) for r in cur.fetchall()]
+
+
+def attach_a(report,view):
+    indexed={aware(s["slot_start_utc"]):s["candidate_kwh"] for s in view["steps"]}
+    for step in report["steps"]:
+        step["a_kwh"]=indexed.get(aware(step["start_utc"]))
+    report["a_forecast_id"]=view["batch"]["forecast_id"]
+    report["a_status"]=view["batch"]["status"]
+    return report
+
+
+def metrics(batches,obs,cutoff,eligible_origins=None,archive_started_at=None):
+    """Evaluate matured actual matched slots only; issue overlap is explicit."""
+    actual={r.quarter.start:r.quarter.electric_kw*.25 for r in obs
+            if r.available_at<=cutoff}
+    # One earliest actual recorded comparison per origin, no selection on quality.
+    unique={}
+    for origin,report in batches:unique.setdefault(origin,report)
+    bands={}
+    for name,lo,hi in (("0_6h",0,24),("6_24h",24,96),("24_48h",96,192),("all",0,192)):
+        row={}
+        for label,base,challenger in (("A_B","a_kwh","weather_kwh"),
+                                        ("B_C_matched","weather_matched_kwh","weather_defrost_kwh")):
+            n=0;ea=eb=ba=bb=total=0.
+            for report in unique.values():
+                for step in report["steps"][lo:hi]:
+                    t=aware(step["start_utc"])
+                    if report.get("finished_at_utc") and t<aware(report["finished_at_utc"]):continue
+                    y=actual.get(t);a=step.get(base);b=step.get(challenger)
+                    if y is None or a is None or b is None:continue
+                    n+=1;ea+=abs(a-y);eb+=abs(b-y);ba+=a-y;bb+=b-y;total+=y
+            row[label]={"paired_slots":n,"base_mae_kwh":ea/n if n else None,
+                        "challenger_mae_kwh":eb/n if n else None,
+                        "base_bias_kwh":ba/n if n else None,"challenger_bias_kwh":bb/n if n else None,
+                        "base_wape":ea/total if total else None,"challenger_wape":eb/total if total else None}
+        bands[name]=row
+    matured={t:r for t,r in unique.items() if t+HORIZON_SLOTS*SLOT<=cutoff}
+    if eligible_origins is None:
+        eligible_origins={t for t,r in matured.items() if all(s.get("a_kwh") is not None for s in r["steps"])}
+    eligible=len(eligible_origins)
+    full=sum(t in eligible_origins and all(s.get("a_kwh") is not None and s.get("weather_kwh") is not None for s in r["steps"])
+             for t,r in matured.items())
+    days=len({t.date() for t in matured})
+    availability=full/eligible if eligible else None
+    ab=bands["all"]["A_B"]
+    improvement=(1-ab["challenger_mae_kwh"]/ab["base_mae_kwh"]
+                 if ab["base_mae_kwh"] not in (0,None) else None)
+    first=archive_started_at or (min(unique) if unique else None)
+    observed_days=(cutoff-first).total_seconds()/86400 if first else 0
+    # 40-day evaluation window has at most 38 fully matured issue days.
+    screen=("COLLECTING" if observed_days<40 or days<38 or availability is None or improvement is None else
+            "OFFLINE_REVIEW_REQUIRED" if availability>=.95 and improvement>=.05 else "CRITERIA_NOT_MET")
+    return {"actual_only":True,"overlapping_issue_windows":True,"issues":len(unique),
+            "matured_issue_days":days,"observed_days":round(observed_days,2),"eligible_a_issues":eligible,"full_b_issues":full,
+            "b_availability":availability,"mae_improvement":improvement,"accuracy_screen":screen,"horizons":bands,
+            "promotion":"NOT_AUTHORIZED","economic_replay":"PENDING_ACTUAL_CORE_REPLAY"}
+
+
+class ShadowWorker:
+    def __init__(self,opts,store,weather,archive,status,stop,*,clock=now):
+        self.opts,self.store,self.weather,self.archive=opts,store,weather,archive
+        self.status,self.stop,self.clock=status,stop,clock
+        self.last_metrics=None;self.summary=None;self.last_id=None
+    def tick(self):
+        if not self.opts.weather.enabled:
+            self.status.update(model_shadow={"state":"DISABLED","actuation":False});return
+        if self.status.get()["database"]!="CONNECTED":return
+        try:
+            view=self.store.forecast_view();batch=view["batch"];at=self.clock()
+            site=self.opts.weather.site_key
+            # Check optional table before performing any historical workload.
+            latest=self.archive.latest(site,include_payload=False)
+            if batch and batch["forecast_id"]!=self.last_id:
+                origin=aware(batch["issued_at_utc"])
+                if origin==quarter_at(at) and not self.archive.exists(batch["forecast_id"]):
+                    # Wait until final quarter has a conservatively available timestamp.
+                    rows=self.store.quarters(origin,min(DAYS,self.opts.history_days))
+                    obs=observations(rows)
+                    decision=self.clock()
+                    if quarter_at(decision)!=origin:return
+                    if any(r.quarter.start==origin-SLOT and r.available_at>decision for r in obs):return
+                    prior=self.archive.decisions(site,origin)
+                    decisions={t:v[0] for t,v in prior.items()}
+                    pinned={t:v[1] for t,v in prior.items()}
+                    adapter=LiveArchive(self.weather,self.opts.weather,{**decisions,origin:decision},pinned)
+                    began=perf_counter()
+                    report=issue(obs,adapter,origin,PROVIDER,decision_at=decision,
+                                 historic_decisions=decisions)
+                    report["forecast_runtime_ms"]=round((perf_counter()-began)*1000,3)
+                    if self.stop.is_set():return
+                    finished=self.clock()
+                    if quarter_at(finished)!=origin:return
+                    self.archive.append(batch,decision,finished,site,attach_a(report,view))
+                    latest=self.archive.latest(site,include_payload=False)
+                self.last_id=batch["forecast_id"]
+            if self.last_metrics is None or at-self.last_metrics>=timedelta(hours=1):
+                obs=observations(self.store.quarters(quarter_at(at),min(DAYS,self.opts.history_days)))
+                batches=self.archive.batches(site,quarter_at(at))
+                first=self.archive.first_origin(site)
+                start=max(first,quarter_at(at)-timedelta(days=DAYS)) if first else quarter_at(at)
+                eligible=self.archive.eligible_origins(at,start)
+                self.summary=metrics(batches,obs,self.clock(),eligible,first)
+                self.last_metrics=at
+            meta=latest["metadata"] if latest else {}
+            self.status.update(model_shadow={"state":"IDLE","actuation":False,"latest":meta,
+                                              "metrics":self.summary})
+        except Exception:
+            previous=self.status.get().get("model_shadow",{})
+            self.status.update(model_shadow={"state":"UNAVAILABLE","actuation":False,
+                                              "error_code":"SHADOW_READ_OR_WRITE_FAILED"})
+            if previous.get("state")!="UNAVAILABLE":
+                LOG.warning("HP model shadow unavailable; collector and forecast A independent")
+    def loop(self):
+        while not self.stop.is_set():
+            self.tick();self.stop.wait(60)

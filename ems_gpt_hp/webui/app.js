@@ -64,10 +64,10 @@ function renderStatus(s){
   const rc=d.room_coverage||{},rcAlarm=$("roomCoverageAlarm");
   const covered=typeof rc.available_quarters==="number"&&typeof rc.expected_quarters==="number";
   rcAlarm.className="notice "+(!covered?"":rc.missing_quarters===0&&rc.schema_available?"ok":"warn");
-  rcAlarm.textContent=!covered?"Brak kontroli historii":!rc.schema_available?"Brak tabeli lub uprawnień odzysku salonu":rc.missing_quarters===0?"Historia temperatury kompletna":"Pozostały luki temperatury salonu";
+  rcAlarm.textContent=!covered?"Brak kontroli historii":!rc.schema_available?"Brak tabeli lub uprawnień odzysku salonu":rc.missing_quarters===0?"Historia temperatury kompletna":"Nie wszystkie kwadranse mają potwierdzoną temperaturę";
   put("roomCoverage",covered?rc.available_quarters+" / "+rc.expected_quarters:"—");
   put("roomCoverageLive",fmt(rc.live_quarters,0));put("roomCoverageRecorder",fmt(rc.recorder_quarters,0));
-  put("roomCoverageMissing",fmt(rc.missing_quarters,0));put("roomCoverageWindow",rc.start_utc&&rc.end_utc?date(rc.start_utc)+" – "+date(rc.end_utc):"—");
+  put("roomCoverageHeld",fmt(rc.held_quarters,0));put("roomCoverageMissing",fmt(rc.missing_quarters,0));put("roomCoverageWindow",rc.start_utc&&rc.end_utc?date(rc.start_utc)+" – "+date(rc.end_utc):"—");
   put("roomRecoveryState",s.room_recovery==="IDLE"?"Brak nowych luk":label(s.room_recovery));
   put("roomRecoveryQuarters",fmt(s.room_recovery_imported?.quarters,0));put("roomRecoveryHours",fmt(s.room_recovery_imported?.hours,0));
   put("roomRecoveryChecked",date(s.room_recovery_checked_utc));put("roomRecoveryError",s.room_recovery_error_code||"Brak");
@@ -109,6 +109,15 @@ function renderStatus(s){
   put("weatherCount",fmt(w.snapshots,0));put("weatherReceived",date(latest.received_at_utc));
   put("weatherValid",date(latest.valid_to_utc));put("weatherNext",date(w.next_attempt_utc));
   put("weatherError",w.error_code||"Brak");
+  const sh=s.model_shadow||{},sm=sh.metrics||{},sl=sh.latest||{},ab=sm.horizons?.all?.A_B||{},bc=sm.horizons?.all?.B_C_matched||{};
+  put("modelShadowState",sh.state==="IDLE"?"Archiwum badawcze działa":sh.state==="DISABLED"?"Wyłączone":sh.state==="UNAVAILABLE"?"Archiwum niedostępne — sprawdź schemat i uprawnienia":"Oczekiwanie");
+  put("modelShadowIssued",date(sl.origin_utc));
+  put("modelShadowReason",sl.reason||sl.status||"—");
+  put("modelShadowAvailability",sm.b_availability==null?"—":fmt(100*sm.b_availability,1)+"%");
+  put("modelShadowDays",fmt(sm.matured_issue_days,0));
+  put("modelShadowPairs",fmt(ab.paired_slots,0));put("modelShadowCPairs",fmt(bc.paired_slots,0));
+  put("modelShadowMae",fmt(ab.base_mae_kwh,3)+" / "+fmt(ab.challenger_mae_kwh,3));
+  put("modelShadowCMae",fmt(bc.base_mae_kwh,3)+" / "+fmt(bc.challenger_mae_kwh,3));
 }
 async function refresh(){
   const mine=++generation;
