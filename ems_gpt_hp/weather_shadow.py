@@ -158,7 +158,7 @@ class OpenMeteo:
 
     def fetch(self, settings):
         req = Request(ENDPOINT+"?"+urlencode(settings.params()),
-                      headers={"Accept":"application/json", "User-Agent":"EMS-GPT-HP/0.5.3"})
+                      headers={"Accept":"application/json", "User-Agent":"EMS-GPT-HP/0.5.4"})
         requested = self.clock()
         with self.opener(req, timeout=15) as response:
             # Do not accept redirects to a different origin, nor oversized replies.

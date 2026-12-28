@@ -1,3 +1,8 @@
+# 0.5.4
+- Opcjonalne archiwum oryginalnych opublikowanych śladów planera Core w MariaDB, kompresja gzip, SHA-256 i odrębny kolektor INSERT-only. Domyślnie wyłączone do zatwierdzonego przygotowania tabeli i grantów.
+- Kontrola obecności wejść ekonomicznych, siatki UTC oraz dowodów optymalizatora; pełny replay pozostaje NOT_VALIDATED. Status w WebUI, limit rozmiaru i przyrostowy backlog.
+- Żadnej zmiany modelu A/B/C/C+, poprzednich partii, planera ani sterowania. Bez nowych uprawnień automatycznych.
+
 # 0.5.3
 
 - Niezależny model C+ shadow: empiryczny profil defrostu i częstotliwości sprężarki CO/IDLE, kontekst 6 h oraz wyłącznie przyczynowe dane.

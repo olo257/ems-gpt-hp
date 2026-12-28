@@ -136,6 +136,14 @@ function renderStatus(s){
   put("modulationTraining",cp.c_plus_training_issue_days==null?"—":fmt(cp.c_plus_training_issue_days,0)+" / "+fmt(cp.c_plus_unique_training_targets,0));
   put("modulationPairs",fmt(cm.paired_slots,0));
   put("modulationMae",fmt(cm.base_mae_kwh,3)+" / "+fmt(cm.challenger_mae_kwh,3));
+  const cr=s.core_replay_archive||{},crn=$("coreReplayState");
+  const crLabels={DISABLED:"Wyłączone — wymagane przygotowanie MariaDB i zgoda operatora",IDLE:"Archiwum zebrane; replay niezwalidowany",BACKLOG:"Trwa uzupełnianie archiwum",OVERSIZED_PENDING:"Część śladów przekracza limit rozmiaru",RETRYING:"Ponawianie — sprawdź schemat i uprawnienia",COLLECTING:"Archiwizacja",WAITING:"Oczekiwanie"};
+  crn.className="notice "+(cr.state==="IDLE"?"ok":["RETRYING","OVERSIZED_PENDING"].includes(cr.state)?"warn":"");
+  crn.textContent=crLabels[cr.state]||"Oczekiwanie";
+  put("coreReplayArchived",fmt(cr.archived,0));put("coreReplayInputs",fmt(cr.inputs_present,0));
+  put("coreReplayPending",cr.pending==null?"—":fmt(cr.pending,0)+" / "+fmt(cr.oversized_pending,0));
+  put("coreReplaySize",cr.compressed_bytes==null?"—":fmt(cr.compressed_bytes/1048576,2)+" MiB");
+  put("coreReplayLast",date(cr.last_archived_utc));put("coreReplayError",cr.error_code||"Brak");
 }
 async function refresh(){
   const mine=++generation;

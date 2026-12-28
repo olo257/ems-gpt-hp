@@ -1,4 +1,4 @@
-# EMS-GPT HP 0.4.10 — Home Assistant, tryb uczenia
+# EMS-GPT HP 0.5.4 — Home Assistant, tryb uczenia
 
 **Wyłącznie odczyt i badania.** Panasonic Aquarea K, WH-SDC0309K3E5 +
 WH-UDZ07KE5 (KIT-WC07K3E5). Raspberry Pi 5 (aarch64) oraz amd64.
@@ -23,7 +23,7 @@ WH-UDZ07KE5 (KIT-WC07K3E5). Raspberry Pi 5 (aarch64) oraz amd64.
 4. W Home Assistant otwórz Ustawienia → Aplikacje (dodatki) → Sklep,
    wybierz menu ⋮ → Repozytoria i dodaj
    `https://github.com/olo257/ems-gpt-hp`.
-   Po odświeżeniu sklepu wybierz **EMS-GPT HP**, wersja 0.4.10, i zainstaluj.
+   Po odświeżeniu sklepu wybierz **EMS-GPT HP**, wersja 0.5.4, i zainstaluj.
    Instalacja bez poświadczeń Git wymaga publicznie dostępnego repozytorium.
    Alternatywa lokalna: rozpakuj paczkę tak, aby w HA OS istniał katalog
    `/addons/ems_gpt_hp/` z config.yaml, Dockerfile, plikami .py, sql i webui.
@@ -285,3 +285,15 @@ nadając wyłącznie SELECT, INSERT do nowej tabeli. Nie ma SQLite ani DDL
 w runtime. Porównanie kopiuje rzeczywisty A, używa tylko dostępnych wcześniej
 danych, zapisuje przyczynę niedostępności zamiast zera. B/C bez wpływu na
 Core i pompę. Wynik w zakładce prognozy i GET /api/shadow/forecast.
+
+
+## Opcjonalne archiwum dowodów Core (0.5.4)
+
+Domyślnie `core_replay_enabled: false`. Przed włączeniem DBA stosuje
+`sql/core_trace_archive.sql` i precyzyjne, ograniczone granty z
+`sql/core_trace_archive_grants.example.sql` na istniejących kontach
+hostowych. Nie wykonywać przykładu CREATE USER dla istniejącego konta.
+Archiwum jest INSERT-only, źródło SELECT-only. Dane źródłowe są zachowane
+jako skompresowany oryginalny JSON z SHA-256; w WebUI wyłącznie statystyki.
+Bez automatycznej migracji, retencji, replayu, wyliczania oszczędności lub
+sterowania. Szczegóły: [CORE_TRACE_ARCHIVE.md](../docs/CORE_TRACE_ARCHIVE.md).

@@ -1,5 +1,5 @@
 name: EMS-GPT HP
-version: "0.5.3"
+version: "0.5.4"
 slug: ems_gpt_hp
 description: Uczenie offline/shadow pompy ciepła bez sterowania
 url: https://github.com/olo257/ems-gpt-hp
@@ -29,6 +29,7 @@ options:
   history_days: 40
   learning_interval_hours: 24
   forecast_interval_hours: 6
+  core_replay_enabled: false
   weather_shadow_enabled: true
   weather_latitude: 52.23
   weather_longitude: 21.01
@@ -68,6 +69,7 @@ schema:
   history_days: int(14,90)
   learning_interval_hours: int(6,168)
   forecast_interval_hours: int(1,24)
+  core_replay_enabled: bool
   weather_shadow_enabled: bool
   weather_latitude: float(-90,90)
   weather_longitude: float(-180,180)

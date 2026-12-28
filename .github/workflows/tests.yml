@@ -51,6 +51,14 @@ jobs:
       - name: Modulation and defrost C vs C+ (synthetic)
         run: |
           python -m benchmarks.modulation_research --expect-arch "${{ matrix.arch }}" --output modulation.json
+      - name: Core trace archive compression (synthetic)
+        run: |
+          python -m benchmarks.core_trace_archive --expect-arch "${{ matrix.arch }}" --output core-trace-archive.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: core-trace-archive-${{ matrix.arch }}
+          path: core-trace-archive.json
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: modulation-${{ matrix.arch }}

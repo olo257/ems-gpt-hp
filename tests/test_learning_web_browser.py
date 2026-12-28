@@ -26,7 +26,9 @@ class BrowserSmoke(unittest.TestCase):
             room_recovery_unrecoverable=1,room_recovery_pending=0,
             research="LEARNING", weather_shadow=dict(state="IDLE",provider="open-meteo",model="icon_eu",
               interval_hours=3,snapshots=7,latest=dict(received_at_utc=START,valid_to_utc=START+timedelta(hours=60)),
-              next_attempt_utc=START+timedelta(hours=3)))
+              next_attempt_utc=START+timedelta(hours=3)),
+            core_replay_archive=dict(state="BACKLOG",archived=7,inputs_present=5,
+                pending=4,oversized_pending=None,compressed_bytes=1048576,last_archived_utc=START))
         store=Mock();sample=minutes(n=1)[0];sample.update(quality={"issues":{}})
         store.overview.return_value=dict(latest_sample=sample,latest_slot=aggregate_slot(minutes(),START),
           today=dict(known_co_electric_kwh=3.1,known_co_thermal_kwh=9.7,expected_slots=96,complete_slots=20),
@@ -59,6 +61,11 @@ class BrowserSmoke(unittest.TestCase):
                     self.assertEqual(page.locator("#weatherCount").inner_text(),"7")
                     self.assertIn("Archiwum aktualne",page.locator("#weatherNotice").inner_text())
                     self.assertIn("open-meteo / icon_eu",page.locator("#weatherProvider").inner_text())
+                    self.assertIn("uzupełnianie",page.locator("#coreReplayState").inner_text())
+                    self.assertEqual(page.locator("#coreReplayArchived").inner_text(),"7")
+                    self.assertEqual(page.locator("#coreReplayInputs").inner_text(),"5")
+                    self.assertEqual(page.locator("#coreReplayPending").inner_text(),"4 / —")
+                    self.assertIn("MiB",page.locator("#coreReplaySize").inner_text())
                     page.locator("[data-tab='data']").click()
                     self.assertIn("Luki",page.locator("#continuityAlarm").inner_text())
                     self.assertEqual(page.locator("#continuityWritten").inner_text(),"58 / 60")
