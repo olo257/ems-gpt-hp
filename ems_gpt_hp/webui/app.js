@@ -128,6 +128,14 @@ function renderStatus(s){
   put("modelShadowPairs",fmt(ab.paired_slots,0));put("modelShadowCPairs",fmt(bc.paired_slots,0));
   put("modelShadowMae",fmt(ab.base_mae_kwh,3)+" / "+fmt(ab.challenger_mae_kwh,3));
   put("modelShadowCMae",fmt(bc.base_mae_kwh,3)+" / "+fmt(bc.challenger_mae_kwh,3));
+  const cp=sh.c_plus||{},cq=sq.c_plus||{},cm=sm.horizons?.all?.C_C_PLUS_matched||{};
+  put("modulationState",cp.c_plus_reason||cp.c_plus_status||"Oczekiwanie na nową partię");
+  put("modulationCoverage",cp.c_plus_available_slots==null?"—":fmt(cp.c_plus_available_slots,0)+" / 192");
+  put("modulationFrequency",fmt(cq.known_co_frequency_slots,0));
+  put("modulationContext",cq.recent_co_frequency_slots==null?"—":fmt(cq.recent_co_frequency_slots,0)+" / "+fmt(cq.recent_defrost_slots,0)+" (z 24)");
+  put("modulationTraining",cp.c_plus_training_issue_days==null?"—":fmt(cp.c_plus_training_issue_days,0)+" / "+fmt(cp.c_plus_unique_training_targets,0));
+  put("modulationPairs",fmt(cm.paired_slots,0));
+  put("modulationMae",fmt(cm.base_mae_kwh,3)+" / "+fmt(cm.challenger_mae_kwh,3));
 }
 async function refresh(){
   const mine=++generation;

@@ -182,6 +182,7 @@ class MariaDBIntegration(unittest.TestCase):
     def test_model_shadow_append_only_and_exact_forecast_identity(self):
         from ems_gpt_hp.model_shadow import ShadowStore, TABLE
         from ems_gpt_hp.forecast_inputs import A_MODEL_KIND, INPUT_CONTRACT
+        from ems_gpt_hp.modulation_research import MODEL_KIND as C_PLUS_MODEL_KIND
         from ems_gpt_hp.weather_shadow import WeatherSettings
         import uuid
         s=ShadowStore(self.store.config)
@@ -206,11 +207,22 @@ class MariaDBIntegration(unittest.TestCase):
                 "candidate_kwh":.2,"core_proxy_kwh":None,"persistence_24h_mean_kwh":.2} for i in range(192)]
         fid=s.record_forecast({"status":"RESEARCH_COMPLETE","steps":steps},new_origin)
         new_batch={"forecast_id":fid,"issued_at_utc":new_origin}
-        report2=dict(report,input_contract=INPUT_CONTRACT,a_model_kind=A_MODEL_KIND,
-                     steps=[dict(step,a_kwh=.2,weather_kwh=None) for step in steps])
+        report2=dict(report,status="RESEARCH_FORECAST",reason=None,
+                     input_contract=INPUT_CONTRACT,a_model_kind=A_MODEL_KIND,
+                     c_plus_model_kind=C_PLUS_MODEL_KIND,c_plus_status="RESEARCH_PARTIAL",
+                     steps=[dict(step,a_kwh=.2,weather_kwh=.24,weather_defrost_kwh=.25,
+                                 c_plus_kwh=.23 if i==0 else None,
+                                 c_plus_c_matched_kwh=.25 if i==0 else None)
+                            for i,step in enumerate(steps)])
         self.assertTrue(s.append(new_batch,new_origin+timedelta(minutes=1),
                                 new_origin+timedelta(minutes=2),site,report2))
         self.assertEqual(s.first_origin(site),new_origin)
+        latest=s.latest(site)
+        self.assertEqual(latest["report"]["c_plus_model_kind"],C_PLUS_MODEL_KIND)
+        self.assertEqual(latest["report"]["steps"][0]["c_plus_kwh"],.23)
+        self.assertFalse(s.append(new_batch,new_origin+timedelta(minutes=1),
+                                 new_origin+timedelta(minutes=2),site,dict(report2,c_plus_status="CHANGED")))
+        self.assertEqual(s.latest(site)["report"]["c_plus_status"],"RESEARCH_PARTIAL")
         self.assertEqual(s.eligible_origins(new_origin+timedelta(days=2),origin),{new_origin})
         for stmt in (f"UPDATE {TABLE} SET status='x'",f"DELETE FROM {TABLE}",
                      f"REPLACE INTO {TABLE} SELECT * FROM {TABLE}",f"ALTER TABLE {TABLE} ADD forbidden INT"):
