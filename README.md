@@ -42,6 +42,7 @@ własne tabele w bazie EMS-GPT. Nie jest sterownikiem i nie optymalizuje harmono
 - Oddzielny wątek synchronizuje FIFO po powrocie SQL; potwierdzony zapis zwalnia plik. Restart nie usuwa oczekujących próbek.
 - Automatyczny odzysk zamkniętych okien z Recorder (domyślnie 24 h, opcjonalnie 12–168 h), co 15 min i po starcie: osobne tabele historyczne, tylko SELECT/INSERT.
 - Bez SQLite, nowej bazy i sterowania. Odzysk z Recorder nigdy nie udaje próbek minutowych.
+- 0.5.4: [Dowody do replayu ekonomicznego Core](docs/CORE_TRACE_ARCHIVE.md) — opcjonalne archiwum PUBLISHED SQL, bez replayu i sterowania.
 - 0.5.3: [C+ — defrost i modulacja sprężarki](docs/MODULATION_RESEARCH.md) w trybie shadow, bez zmian A/B/C.
 - 0.5.2: wspólne jednostki wejściowe CO, jakość danych A/B/C i benchmark [kontraktu](docs/FORECAST_INPUTS.md).
 - 0.5.1: potwierdzony stały stan salonu i rzeczywiste porównania CO A/B/C w shadow; [szczegóły](docs/MODEL_SHADOW.md).

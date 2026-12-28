@@ -22,6 +22,7 @@ from .forecast_inputs import A_MODEL_KIND
 from .recorder_recovery import RecoveryWorker,RoomRecoveryWorker,RecorderReader
 from .model_shadow import ShadowWorker, ShadowStore
 from .weather_shadow import WeatherSettings, WeatherStore, WeatherWorker, read_utc
+from .core_replay_archive import ReplayArchive, ReplayWorker
 
 EQUIPMENT="KIT-WC07K3E5"
 INGRESS_IP="172.30.32.2"
@@ -43,6 +44,7 @@ class Options:
     recorder_recovery_enabled:bool=True
     recorder_recovery_hours:int=24
     weather:WeatherSettings=WeatherSettings()
+    core_replay_enabled:bool=False
     @classmethod
     def load(cls,raw):
         if raw.get("mode")!="learning":
@@ -56,11 +58,13 @@ class Options:
         if type(cal) is not bool:raise ValueError("calendar flag must be boolean")
         recovery=raw.get("recorder_recovery_enabled",True)
         if type(recovery) is not bool:raise ValueError("recovery flag must be boolean")
+        replay=raw.get("core_replay_enabled",False)
+        if type(replay) is not bool:raise ValueError("Core replay flag must be boolean")
         return cls(DBConfig(raw["db_host"],bounded_int("db_port",1,65535),
                      raw["db_name"],raw["db_user"],raw["db_password"],cal),
                    ZoneInfo(raw["timezone"]),bounded_int("history_days",14,90),
                    bounded_int("learning_interval_hours",6,168),bounded_int("forecast_interval_hours",1,24),
-                   validate_entities(raw["entities"]),recovery,bounded_int("recorder_recovery_hours",12,168),WeatherSettings.load(raw))
+                   validate_entities(raw["entities"]),recovery,bounded_int("recorder_recovery_hours",12,168),WeatherSettings.load(raw),replay)
 
 class Status:
     def __init__(self,spool=None):
@@ -441,8 +445,9 @@ def main():
     weather=WeatherWorker(opts.weather,weather_store,status,stop)
     shadow_store=ShadowStore(opts.database)
     shadow=ShadowWorker(opts,store,weather_store,shadow_store,status,stop)
+    replay=ReplayWorker(opts.core_replay_enabled,ReplayArchive(opts.database),status,stop)
     threads=[threading.Thread(target=w.loop,daemon=True,name=name) for w,name in
-             ((collector,"hp-collector"),(writer,"hp-sql-writer"),(research,"hp-research"),(monitor,"hp-continuity"),(recovery,"hp-recorder-recovery"),(room_recovery,"hp-room-recovery"),(weather,"hp-weather-shadow"),(shadow,"hp-model-shadow"))]
+             ((collector,"hp-collector"),(writer,"hp-sql-writer"),(research,"hp-research"),(monitor,"hp-continuity"),(recovery,"hp-recorder-recovery"),(room_recovery,"hp-room-recovery"),(weather,"hp-weather-shadow"),(shadow,"hp-model-shadow"),(replay,"hp-core-replay-archive"))]
     server=ThreadingHTTPServer(("0.0.0.0",8099),make_handler(store,status,opts.timezone,weather_store=weather_store,shadow_store=shadow_store,weather_settings=opts.weather))
     def shutdown(*_):
         stop.set()

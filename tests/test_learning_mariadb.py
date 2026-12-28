@@ -16,17 +16,26 @@ class MariaDBIntegration(unittest.TestCase):
           password="test-root-only",database="ems_gpt_hp_ci",autocommit=True)
         root=Path(__file__).resolve().parents[1]/"ems_gpt_hp/sql"
         with cls.admin.cursor() as c:
+            c.execute("""CREATE TABLE ems_gpt_planner_traces (
+                attempt_id VARCHAR(36) PRIMARY KEY, run_id VARCHAR(36) NULL,
+                created_at DATETIME(6) NOT NULL, status VARCHAR(24) NOT NULL,
+                trace_json LONGTEXT NOT NULL, ungranted_sentinel VARCHAR(32) NULL,
+                INDEX ix_planner_traces_time(created_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""")
             c.execute("CREATE TABLE ems_gpt_hp_schedule (id INT PRIMARY KEY, sentinel INT)")
             c.execute("INSERT INTO ems_gpt_hp_schedule VALUES (1,123)")
             c.execute("CREATE TABLE ems_gpt_core_slot_calendar (slot_id VARCHAR(32) PRIMARY KEY, slot_start_utc DATETIME(6) UNIQUE)")
             c.execute("INSERT INTO ems_gpt_core_slot_calendar VALUES (%s,%s)",("core-quarter-test",START.replace(tzinfo=None)))
             for _ in range(2):
                 for statement in ((root/"schema.sql").read_text()+"\n"+(root/"history.sql").read_text()+"\n"+
-                                   (root/"history_recovery.sql").read_text()+"\n"+(root/"room_history.sql").read_text()+"\n"+(root/"weather_shadow.sql").read_text()+"\n"+(root/"shadow_forecasts.sql").read_text()).split(";"):
+                                   (root/"history_recovery.sql").read_text()+"\n"+(root/"room_history.sql").read_text()+"\n"+(root/"weather_shadow.sql").read_text()+"\n"+(root/"shadow_forecasts.sql").read_text()+"\n"+(root/"core_trace_archive.sql").read_text()).split(";"):
                     if statement.strip():c.execute(statement)
             spec=(root/"grants.example.sql").read_text().replace("REPLACE_APP_HOST","%").replace(
                "REPLACE_STRONG_PASSWORD","test-hp-only").replace("ON ems_gpt.","ON ems_gpt_hp_ci.")
             for statement in spec.split(";"):
+                if statement.strip():c.execute(statement)
+            replay_spec=(root/"core_trace_archive_grants.example.sql").read_text().replace(
+                "REPLACE_APP_HOST","%").replace("ON ems_gpt.","ON ems_gpt_hp_ci.")
+            for statement in replay_spec.split(";"):
                 if statement.strip():c.execute(statement)
         cls.store=Store(DBConfig("127.0.0.1",3306,"ems_gpt_hp_ci","ems_gpt_hp_app","test-hp-only",True))
 
@@ -342,3 +351,52 @@ class MariaDBIntegration(unittest.TestCase):
         self.assertEqual(s.overview(TZ,base+timedelta(hours=1))["flag_bridged_quarters_40d"],1)
         self.assertEqual(s.continuity(base+timedelta(hours=1,minutes=1))["written_minutes"],0)
         self.assertNotIn(base,s.recovery_targets(base,base+timedelta(hours=1))[base]["quarters"])
+
+    def test_core_trace_archive_exact_append_only_permissions(self):
+        from ems_gpt_hp.core_replay_archive import ReplayArchive,TABLE,SOURCE
+        from test_core_replay_archive import fixture,raw
+        from unittest.mock import patch
+        from uuid import uuid4
+        import hashlib
+        a,b,rejected,large=[str(uuid4()) for _ in range(4)]
+        run=str(uuid4())
+        p=fixture(8,a,run);p["note"]="Dane syntetyczne: żółć"
+        payload=raw(p)
+        plan_created=START.replace(tzinfo=None)
+        with self.admin.cursor() as c:
+            for aid,body,status in [(a,payload,"PUBLISHED"),(b,b"not json","PUBLISHED"),
+                    (rejected,raw(fixture(8,rejected,run)),"REJECTED"),(large,b"x"*150000,"PUBLISHED")]:
+                c.execute(f"INSERT INTO {SOURCE} (attempt_id,run_id,created_at,status,trace_json,ungranted_sentinel) VALUES (%s,%s,%s,%s,%s,%s)",
+                          (aid,run,plan_created,status,body.decode(),"private-test"))
+        archive=ReplayArchive(self.store.config)
+        # Lower the safety cap for this test, without changing SQL DDL.
+        with patch("ems_gpt_hp.core_replay_archive.MAX_RAW_BYTES",100000):
+            self.assertEqual(set(archive.pending()),{a,b})
+            self.assertEqual(archive.summary()["oversized_pending"],1)
+            self.assertEqual(archive.capture(a,lambda:START),"ARCHIVED")
+            self.assertEqual(archive.capture(a,lambda:START+timedelta(hours=1)),"ALREADY_ARCHIVED")
+            self.assertEqual(archive.capture(b,lambda:START),"ARCHIVED")
+            self.assertEqual(archive.capture(rejected,lambda:START),"SOURCE_UNAVAILABLE")
+            self.assertEqual(archive.capture(large,lambda:START),"SOURCE_UNAVAILABLE")
+            self.assertEqual(archive.read_verified(a),payload)
+            self.assertEqual(archive.read_verified(b),b"not json")
+            self.assertEqual(archive.summary()["archived"],2)
+            self.assertEqual(archive.summary()["inputs_present"],1)
+            self.assertEqual(archive.summary()["pending"],1)
+            self.assertEqual(archive.summary()["oversized_pending"],1)
+            self.assertEqual(archive.pending(),[])
+            with archive.connection() as conn,conn.cursor() as cur:
+                cur.execute(f"SELECT raw_sha256,archived_at_utc,source_created_at FROM {TABLE} WHERE attempt_id=%s",(a,))
+                saved=cur.fetchone()
+            self.assertEqual(saved["raw_sha256"],hashlib.sha256(payload).hexdigest())
+            self.assertEqual(saved["archived_at_utc"],START.replace(tzinfo=None))
+            self.assertEqual(saved["source_created_at"],plan_created)
+            for stmt in (f"UPDATE {SOURCE} SET status='x'",f"DELETE FROM {SOURCE}",
+                         f"SELECT ungranted_sentinel FROM {SOURCE}",f"SELECT * FROM {SOURCE}",
+                         f"UPDATE {TABLE} SET reason='x'",f"DELETE FROM {TABLE}",
+                         f"REPLACE INTO {TABLE} SELECT * FROM {TABLE}",f"ALTER TABLE {TABLE} ADD forbidden INT"):
+                with self.subTest(stmt=stmt),self.assertRaises(self.pymysql.MySQLError):
+                    with archive.connection() as conn,conn.cursor() as cur:cur.execute(stmt)
+            # DBA-only retention in disposable CI database, not an app action.
+            with self.admin.cursor() as c:c.execute(f"DELETE FROM {SOURCE} WHERE attempt_id=%s",(a,))
+            self.assertEqual(archive.read_verified(a),payload)
