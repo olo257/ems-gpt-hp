@@ -1,3 +1,9 @@
+## 0.5.10
+- Independent read-only 168-hour settlement analysis in a separate shadow worker, refreshed every 15 minutes using the existing immutable archive and bounded consistent reads.
+- Matched-quarter market-cost decomposition, actual-vs-forecast conditioning (heat/cooling excludes DHW), PV errors, sampled end-SOC error, and descriptive PPD groups.
+- Local-day coverage including partial boundary days and DST. Missing quarters are never silently zero or extrapolated.
+- Separate desktop/mobile Economics tab, per-process flags and explicit data age; schema, permissions, settlement collector and device control unchanged.
+
 ## 0.5.9
 - Optional append-only reconciliation of finalized Core 0.41.8 plan, PPD and 15 distinct minute samples.
 - Separate signed grid import/export before integration; use observed consistent PSE tariff, not invoice settlement.

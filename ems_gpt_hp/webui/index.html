@@ -23,6 +23,7 @@
       <button data-tab="monitor" class="active" aria-selected="true">Monitor</button>
       <button data-tab="model" aria-selected="false">Uczenie i COP</button>
       <button data-tab="forecast" aria-selected="false">Prognoza</button>
+      <button data-tab="economics" aria-selected="false">Ekonomika</button>
       <button data-tab="data" aria-selected="false">Jakość danych</button>
     </div>
 
@@ -222,6 +223,71 @@
         </dl>
         <p class="footnote">Kontrola fizyczna i kosztowa prób oraz weryfikacja znacznika wyboru od Core 0.41.7. Od Core 0.41.8 porównywane są także wybrane opublikowane pola SQL. Bez dowodu zgodności całego planu, PPD ani optymalności. Wyniki cyklu w pamięci, po restarcie ponowne sprawdzenie.</p>
         <p class="footnote">Archiwum oryginalnych śladów planera. Nie jest wynikiem walidacji ekonomicznej, nie wylicza oszczędności. Źródło przechowuje ślady 7 dni; bez nadpisywania i bez kasowania archiwum.</p>
+      </article>
+    </section>
+
+    <section id="economics" class="page hidden">
+      <article class="card analysis-head">
+        <h2>Rozliczenia shadow — ostatnie 7 × 24 h</h2>
+        <p id="settlementAnalysisState" class="notice" role="status">Oczekiwanie na archiwum.</p>
+        <div class="metrics analysis-metrics">
+          <div class="kpi"><span>Zweryfikowane kwadranse</span><strong id="analysisCoverage">—</strong><small id="analysisCoveragePct">—</small></div>
+          <div class="kpi"><span>Saldo pomiary / plan (zł)</span><strong id="analysisCosts">—</strong></div>
+          <div class="kpi"><span>Różnica saldo (zł)</span><strong id="analysisDelta">—</strong></div>
+          <div class="kpi"><span>Zużycie CO/chłodzenia (kWh)</span><strong id="analysisHP">—</strong></div>
+        </div>
+        <p class="footnote" id="analysisPeriod">—</p>
+        <p class="footnote">Wyłącznie wspólne zweryfikowane kwadranse. Braki nie są zerami ani ekstrapolacją. Saldo nie oznacza faktury, oszczędności ani wyniku optymalizacji przy identycznym SOC.</p>
+      </article>
+      <div class="layout">
+        <article class="card">
+          <h2>Odchylenia kosztu i pomiarów</h2>
+          <dl class="stats">
+            <div><dt>Import: wpływ różnicy ilości (zł)</dt><dd id="analysisImportDelta">—</dd></div>
+            <div><dt>Eksport: wpływ różnicy ilości (zł)</dt><dd id="analysisExportEffect">—</dd></div>
+            <div><dt>Import pomiary / plan (kWh)</dt><dd id="analysisImport">—</dd></div>
+            <div><dt>Eksport pomiary / plan (kWh)</dt><dd id="analysisExport">—</dd></div>
+            <div><dt>SOC końca kwadransa MAE / bias (p.p.)</dt><dd id="analysisSoc">—</dd></div>
+            <div><dt>Kwadranse z pochodzeniem ręcznym / zmiana ON-OFF</dt><dd id="analysisManual">—</dd></div>
+          </dl>
+          <p class="footnote">Oba składniki kosztu wykorzystują tę samą cenę zweryfikowaną dla planu i pomiaru. Nie przypisują przyczyny odchylenia do HP, PV ani baterii.</p>
+        </article>
+        <article class="card">
+          <h2>Dokładność prognoz Core</h2>
+          <dl class="stats">
+            <div><dt>CO/chłodzenie pomiary / prognoza (kWh)</dt><dd id="analysisConditioningPair">—</dd></div>
+            <div><dt>CO/chłodzenie MAE / bias (kWh/15 min)</dt><dd id="analysisConditioningError">—</dd></div>
+            <div><dt>CO/chłodzenie WAPE (%)</dt><dd id="analysisConditioningWape">—</dd></div>
+            <div><dt>CWU zmierzone oddzielnie (kWh)</dt><dd id="analysisDhw">—</dd></div>
+            <div><dt>PV pomiary / prognoza (kWh)</dt><dd id="analysisPvPair">—</dd></div>
+            <div><dt>PV MAE / bias (kWh/15 min)</dt><dd id="analysisPvError">—</dd></div>
+          </dl>
+          <p class="footnote">CWU jest już częścią prognozy obciążenia bazowego Core; nie dodajemy go do pomiarów porównywanych z prognozą CO/chłodzenia.</p>
+        </article>
+      </div>
+      <article class="card analysis-table-card">
+        <h2>Dni lokalne</h2>
+        <div class="analysis-table-wrap" tabindex="0" aria-label="Tabela rozliczeń dni lokalnych">
+          <table class="analysis-table">
+            <thead><tr><th>Dzień</th><th>Pokrycie</th><th>Pomiary (zł)</th><th>Plan (zł)</th><th>Różnica (zł)</th><th>CO/chł. pom. / prog. (kWh)</th></tr></thead>
+            <tbody id="analysisDays"></tbody>
+          </table>
+        </div>
+        <p class="footnote">* Dzień przecięty przez granicę 168-godzinnego okna. Liczba kwadransów pełnej doby zależy od czasu lokalnego (DST).</p>
+      </article>
+      <article class="card analysis-table-card">
+        <h2>Diagnostyka PPD</h2>
+        <dl class="stats">
+          <div><dt>Tylko AUTO: kwadranse / różnica salda (zł)</dt><dd id="analysisAutoGroup">—</dd></div>
+          <div><dt>Co najmniej jeden stan ręczny: kwadranse / różnica salda (zł)</dt><dd id="analysisManualGroup">—</dd></div>
+        </dl>
+        <div class="analysis-table-wrap" tabindex="0" aria-label="Tabela obserwacji PPD">
+          <table class="analysis-table">
+            <thead><tr><th>Proces</th><th>Ręczne</th><th>Zmiana decyzji</th><th>Brak obserwacji</th><th>OFF i praca</th></tr></thead>
+            <tbody id="analysisProcesses"></tbody>
+          </table>
+        </div>
+        <p class="footnote">Grupy opisowe, nie dowód wpływu ręcznych blokad na koszt. Ręczne pochodzenie może nie zmieniać pierwotnej decyzji ON/OFF.</p>
       </article>
     </section>
 

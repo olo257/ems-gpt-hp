@@ -61,6 +61,15 @@ jobs:
         run: |
           python -m benchmarks.core_economic_replay --expect-arch "${{ matrix.arch }}" --output core-economic-replay.json
           cat core-economic-replay.json >> "$GITHUB_STEP_SUMMARY"
+      - name: Settlement analysis 7-day workload (synthetic)
+        run: |
+          python -m benchmarks.settlement_analysis --expect-arch "${{ matrix.arch }}" --output settlement-analysis.json
+          cat settlement-analysis.json >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: settlement-analysis-${{ matrix.arch }}
+          path: settlement-analysis.json
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: core-economic-replay-${{ matrix.arch }}

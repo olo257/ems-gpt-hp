@@ -6,6 +6,9 @@ from datetime import timedelta
 import unittest
 
 from ems_gpt_hp.core_settlement import SettlementStore, reconcile, digest
+from ems_gpt_hp.core_settlement_analysis import SettlementAnalysisStore, WINDOW
+from zoneinfo import ZoneInfo
+from threading import Event
 from ems_gpt_hp.learning_store import DBConfig
 from test_core_settlement import fixture
 from test_core_economic_replay import payload
@@ -104,6 +107,13 @@ class SettlementMariaDB(unittest.TestCase):
         self.assertFalse(store.archive(e,end))
         self.assertEqual(store.candidates(start,end,end),[])
         self.assertEqual(store.summary(start,end)["accepted_slots"],1)
+        # 0.5.10 reads the existing archive through the same minimally scoped account.
+        analysis=SettlementAnalysisStore(conf).read_window(end-WINDOW,end,ZoneInfo("Europe/Warsaw"),Event())
+        self.assertEqual(analysis["accepted_slots"],1)
+        self.assertFalse(analysis["complete_window"])
+        self.assertAlmostEqual(analysis["net_delta_pln"],e["net_delta_pln"])
+        self.assertAlmostEqual(analysis["conditioning_actual_kwh"],.05)
+        self.assertEqual(analysis["ppd_processes"]["PV_EV"]["manual_observations"],0)
         # SQL user cannot read underlying telemetry or private fields, or mutate any evidence.
         for stmt in ("SELECT payload_json FROM ems_gpt_telemetry_snapshots",
                      "SELECT ungranted_sentinel FROM ems_gpt_slots",
