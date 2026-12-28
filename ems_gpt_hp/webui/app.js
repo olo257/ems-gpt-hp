@@ -101,6 +101,11 @@ function renderStatus(s){
   if(!problems.length){const li=document.createElement("li");li.textContent=sample.numeric_present===undefined?"Brak danych":"Brak zgłoszonych problemów w ostatnim odczycie";list.append(li)}
   for(const [k,v] of problems){const li=document.createElement("li");li.textContent=k+": "+v;list.append(li)}
   put("forecastStatus",label(s.forecast));
+  const iq=s.forecast_input_quality||{},src=iq.paired_by_source||{};
+  put("inputPairs",iq.paired_slots==null?"—":fmt(iq.paired_slots,0)+" / "+fmt(iq.expected_slots,0));
+  put("inputContext",iq.a?.context_paired_slots==null?"—":fmt(iq.a.context_paired_slots,0)+" / 96");
+  put("inputZeros",fmt(iq.zero_co_slots,0));
+  put("inputRecorder",iq.paired_slots==null?"—":fmt((src.HA_RECORDER_5MIN||0)+(src.HA_RECORDER_5MIN_FLAG_BRIDGED||0),0));
   const w=s.weather_shadow||{},latest=w.latest||{},wn=$("weatherNotice");
   const weatherLabels={IDLE:"Archiwum aktualne",FETCHING:"Pobieranie",RETRYING:"Ponawianie",DISABLED:"Wyłączone",STALE:"Archiwum nieświeże",WAITING:"Oczekiwanie"};
   wn.className="notice "+(w.state==="IDLE"?"ok":["RETRYING","STALE"].includes(w.state)?"warn":"");
@@ -115,6 +120,11 @@ function renderStatus(s){
   put("modelShadowReason",sl.reason||sl.status||"—");
   put("modelShadowAvailability",sm.b_availability==null?"—":fmt(100*sm.b_availability,1)+"%");
   put("modelShadowDays",fmt(sm.matured_issue_days,0));
+  put("modelShadowContract",sm.input_contract||"—");
+  const sq=sh.input_quality||{};
+  put("inputBContext",sq.b?.context_paired_slots==null?"—":fmt(sq.b.context_paired_slots,0)+" / 96");
+  put("inputBLabels",fmt(sq.b?.causal_co_label_slots,0));
+  put("inputCDuty",fmt(sq.c?.known_humidity_and_duty_slots,0));
   put("modelShadowPairs",fmt(ab.paired_slots,0));put("modelShadowCPairs",fmt(bc.paired_slots,0));
   put("modelShadowMae",fmt(ab.base_mae_kwh,3)+" / "+fmt(ab.challenger_mae_kwh,3));
   put("modelShadowCMae",fmt(bc.base_mae_kwh,3)+" / "+fmt(bc.challenger_mae_kwh,3));

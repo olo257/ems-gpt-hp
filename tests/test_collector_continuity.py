@@ -27,7 +27,7 @@ def research_store():
     s.latest_run.return_value={"finished_at_utc":START,"status":"INSUFFICIENT_HISTORY"}
     s.seed_counts.return_value={}
     s.latest_forecast_batch.return_value={"issued_at_utc":START,"status":"RESEARCH_COMPLETE",
-                                         "model_kind":"QUARTER_HOUR_CO_0.3"}
+                                         "model_kind":"QUARTER_HOUR_CO_0.5.2"}
     return s
 
 
@@ -84,7 +84,7 @@ class CollectorRegression(unittest.TestCase):
         self.collect()
         self.store.seed_counts.return_value={"quarters":672}
         self.store.latest_forecast_batch.return_value={"issued_at_utc":START,"status":"INSUFFICIENT_HISTORY",
-                                                       "model_kind":"QUARTER_HOUR_CO_0.3"}
+                                                       "model_kind":"QUARTER_HOUR_CO_0.5.2"}
         def learn(*_):
             self.clock.forward(minutes=15)
             return {"status":"INSUFFICIENT_HISTORY"},[]

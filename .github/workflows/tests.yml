@@ -45,6 +45,14 @@ jobs:
         run: |
           python benchmarks/performance.py --expect-arch "${{ matrix.arch }}" --output performance.json
           cat performance.json >> "$GITHUB_STEP_SUMMARY"
+      - name: Forecast input normalization 0.5.1 vs 0.5.2
+        run: |
+          python -m benchmarks.forecast_normalization --expect-arch "${{ matrix.arch }}" --output normalization.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: normalization-${{ matrix.arch }}
+          path: normalization.json
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: performance-${{ matrix.arch }}

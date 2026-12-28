@@ -14,6 +14,7 @@ from .learning_data import (aware, sqltime, minute_at, quarter_at, hour_at, day_
                             aggregate_slot, summarize, NUMERIC, FLAGS, ENERGY_KEYS, HOUR, MINUTE, UTC)
 from .data import SLOT, scalar
 from .history_seed import QUARTER_SOURCE,QUARTER_SOURCES,FLAG_BRIDGED_SOURCE,HOUR_SOURCE,LIVE_SOURCE,HOUR_FIELDS
+from .forecast_inputs import A_MODEL_KIND, select_rows
 from .telemetry import UNITS, MODES, LIMITS
 from .learning_data import HP_CHANNELS, ENTITY_PATTERN
 
@@ -449,6 +450,18 @@ class Store:
             backfill=self._room_history(cur,start,end,15) or []
             return augment_room_history(merged,live,seed,backfill,"slot_start_utc")
 
+    def forecast_quarters(self,end,days):
+        """Read the three original sources without room/physical quality gating."""
+        if not 1<=days<=90:raise ValueError("history range")
+        start=aware(end)-timedelta(days=days)
+        with self.connection() as conn,conn.cursor() as cur:
+            cur.execute("SELECT * FROM "+PREFIX+"slot_15 WHERE slot_start_utc >=%s AND slot_start_utc <%s ORDER BY slot_start_utc",
+                        (sqltime(start),sqltime(end)))
+            live=list(cur.fetchall())
+            seed=self._history(cur,"history_15","slot_start_utc",start,end,QUARTER_SOURCES)
+            recovered=self._history(cur,"history_15_recovery","slot_start_utc",start,end,QUARTER_SOURCES)
+            return select_rows(live,seed,recovered)
+
     def hourly(self,end,hours):
         if not 1<=hours<=2160:raise ValueError("history range")
         start=aware(end)-timedelta(hours=hours)
@@ -515,7 +528,7 @@ class Store:
         if len(steps) not in (0,192):raise ValueError("invalid quarter-hour research horizon")
         if any(aware(s["start_utc"])!=aware(origin)+i*SLOT for i,s in enumerate(steps)):
             raise ValueError("forecast alignment")
-        batch={"forecast_id":forecast_id,"issued_at_utc":origin,"model_kind":"QUARTER_HOUR_CO_0.3",
+        batch={"forecast_id":forecast_id,"issued_at_utc":origin,"model_kind":A_MODEL_KIND,
                "source":report.get("source","PAST_MEASUREMENTS_ONLY"),"status":report["status"],
                "training_examples":report.get("training_examples",0),"horizon_hours":48}
         with self.connection() as conn,conn.cursor() as cur:

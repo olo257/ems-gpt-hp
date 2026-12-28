@@ -188,10 +188,10 @@ class FlagBridgeLearningScheduler(unittest.TestCase):
                  recovery_imported={"quarters":1,"hours":0})
         store=Mock();store.materialize.return_value={"caught_up":True}
         store.latest_run.return_value={"finished_at_utc":NOW,"status":"RESEARCH_COMPLETE"}
-        store.latest_forecast_batch.return_value={"issued_at_utc":NOW,"status":"RESEARCH_COMPLETE","model_kind":"QUARTER_HOUR_CO_0.3"}
+        store.latest_forecast_batch.return_value={"issued_at_utc":NOW,"status":"RESEARCH_COMPLETE","model_kind":"QUARTER_HOUR_CO_0.5.2"}
         store.seed_counts.return_value={"quarters":1,"hours":0}
         d,e=fixture(12);interval(e,FLAG);q,_=rows(d,e)
-        store.quarters.return_value=[q[START]]
+        store.quarters.return_value=[q[START]];store.forecast_quarters.return_value=[q[START]]
         worker=ResearchWorker(options(),store,s,stop,clock=lambda:NOW)
         store.record_learning.side_effect=[RuntimeError("test SQL failure"),None]
         worker.tick();self.assertEqual(worker.recovery_quarters,0)

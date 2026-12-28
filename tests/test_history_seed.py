@@ -92,8 +92,8 @@ class TestSeed(unittest.TestCase):
         s=Mock();s.seed_counts.return_value={"quarters":672,"hours":960}
         s.materialize.return_value={"caught_up":True}
         s.latest_run.return_value={"finished_at_utc":START,"status":"INSUFFICIENT_HISTORY"}
-        s.latest_forecast_batch.return_value={"issued_at_utc":START,"status":"INSUFFICIENT_HISTORY","model_kind":"QUARTER_HOUR_CO_0.3"}
-        s.quarters.return_value=[];s.hourly.return_value=[]
+        s.latest_forecast_batch.return_value={"issued_at_utc":START,"status":"INSUFFICIENT_HISTORY","model_kind":"QUARTER_HOUR_CO_0.5.2"}
+        s.quarters.return_value=[];s.forecast_quarters.return_value=[];s.hourly.return_value=[]
         tmp=tempfile.TemporaryDirectory();self.addCleanup(tmp.cleanup);spool=FileSpool(tmp.name)
         status=Status(spool);stop=threading.Event()
         collector=Collector(options(),spool,status,stop,token="test",state_reader=lambda *_:states(START),clock=lambda:START)

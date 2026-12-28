@@ -55,10 +55,11 @@ class TestRecoveryForecastPolicy(unittest.TestCase):
         }
         store.latest_forecast_batch.return_value = {
             "issued_at_utc": ORIGIN - timedelta(minutes=15),
-            "model_kind": "QUARTER_HOUR_CO_0.3",
+            "model_kind": "QUARTER_HOUR_CO_0.5.2",
             "status": "RESEARCH_COMPLETE",
         }
         store.quarters.return_value = []
+        store.forecast_quarters.return_value = []
         status = Status()
         status.update(
             database="CONNECTED",

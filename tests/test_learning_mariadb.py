@@ -102,6 +102,10 @@ class MariaDBIntegration(unittest.TestCase):
         recovered=s.quarters(START+timedelta(minutes=30),1)[1]
         self.assertEqual(recovered["source"],QUARTER_SOURCE)
         self.assertIsNotNone(recovered["electric"])
+        from ems_gpt_hp.forecast_inputs import normalize, A_MODEL_KIND
+        q=s.forecast_quarters(START+timedelta(minutes=30),1)
+        self.assertAlmostEqual(normalize(q[0]).quarter.electric_kw,1.2)
+        self.assertEqual(normalize(q[1]).quarter.electric_kw,recovered["electric"])
         self.assertEqual(s.continuity(START+timedelta(minutes=31))["missing_minutes"],45)
         # Native hourly append in a different isolated test window.
         later=START+timedelta(hours=1)
@@ -125,6 +129,7 @@ class MariaDBIntegration(unittest.TestCase):
              "candidate_kwh":0.25,"core_proxy_kwh":None,"persistence_24h_mean_kwh":.225} for i in range(192)]},origin)
         self.assertEqual(len(s.forecast_view()["steps"]),192)
         self.assertEqual(s.forecast_view()["resolution_minutes"],15)
+        self.assertEqual(s.forecast_view()["batch"]["model_kind"],A_MODEL_KIND)
         for statement in ("UPDATE ems_gpt_hp_schedule SET sentinel=0",
                           "UPDATE ems_gpt_core_slot_calendar SET slot_id='changed'",
                           "DELETE FROM ems_gpt_hp_samples","CREATE TABLE forbidden (id INT)",
@@ -176,6 +181,7 @@ class MariaDBIntegration(unittest.TestCase):
 
     def test_model_shadow_append_only_and_exact_forecast_identity(self):
         from ems_gpt_hp.model_shadow import ShadowStore, TABLE
+        from ems_gpt_hp.forecast_inputs import A_MODEL_KIND, INPUT_CONTRACT
         from ems_gpt_hp.weather_shadow import WeatherSettings
         import uuid
         s=ShadowStore(self.store.config)
@@ -194,6 +200,18 @@ class MariaDBIntegration(unittest.TestCase):
         self.assertEqual(saved["metadata"]["forecast_id"],batch["forecast_id"])
         self.assertEqual(s.decisions(site,origin+timedelta(hours=1))[origin],(decision,None))
         self.assertEqual(len(saved["report"]["steps"]),192)
+        self.assertIsNone(s.first_origin(site)) # old payload is not this regime
+        new_origin=origin+timedelta(hours=6)
+        steps=[{"start_utc":(new_origin+i*timedelta(minutes=15)).isoformat(),
+                "candidate_kwh":.2,"core_proxy_kwh":None,"persistence_24h_mean_kwh":.2} for i in range(192)]
+        fid=s.record_forecast({"status":"RESEARCH_COMPLETE","steps":steps},new_origin)
+        new_batch={"forecast_id":fid,"issued_at_utc":new_origin}
+        report2=dict(report,input_contract=INPUT_CONTRACT,a_model_kind=A_MODEL_KIND,
+                     steps=[dict(step,a_kwh=.2,weather_kwh=None) for step in steps])
+        self.assertTrue(s.append(new_batch,new_origin+timedelta(minutes=1),
+                                new_origin+timedelta(minutes=2),site,report2))
+        self.assertEqual(s.first_origin(site),new_origin)
+        self.assertEqual(s.eligible_origins(new_origin+timedelta(days=2),origin),{new_origin})
         for stmt in (f"UPDATE {TABLE} SET status='x'",f"DELETE FROM {TABLE}",
                      f"REPLACE INTO {TABLE} SELECT * FROM {TABLE}",f"ALTER TABLE {TABLE} ADD forbidden INT"):
             with self.assertRaises(self.pymysql.MySQLError):

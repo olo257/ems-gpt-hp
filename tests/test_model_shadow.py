@@ -30,7 +30,7 @@ class ModelShadow(TestCase):
         live=aggregate_slot(minutes(),START);live.update(source=LIVE_SOURCE,updated_at_utc=START+SLOT)
         self.assertEqual(observations([dict(live,sample_count=14)]),[])
         self.assertEqual(observations([dict(live,co_electric_kwh=None)]),[])
-        self.assertEqual(observations([dict(live,co_electric_kwh=0)])[0].quarter.electric_kw,0)
+        self.assertEqual(observations([dict(live,co_electric_kwh=0,electric=0)])[0].quarter.electric_kw,0)
     def test_causal_live_decision_and_late_observation(self):
         from dataclasses import replace
         rows,archive=fixture(days=18)
@@ -80,7 +80,7 @@ class ModelShadow(TestCase):
         store,weather,archive,status=Mock(),Mock(),Mock(),Mock()
         status.get.return_value={"database":"CONNECTED"}
         store.forecast_view.return_value={"batch":{"forecast_id":"old","issued_at_utc":START-SLOT},"steps":[]}
-        store.quarters.return_value=[]
+        store.quarters.return_value=[];store.forecast_quarters.return_value=[]
         archive.batches.return_value=[];archive.eligible_origins.return_value=set();archive.latest.return_value=None;archive.first_origin.return_value=None
         opts=SimpleNamespace(weather=WeatherSettings(),history_days=40)
         worker=ShadowWorker(opts,store,weather,archive,status,Event(),clock=lambda:START)

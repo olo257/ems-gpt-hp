@@ -219,6 +219,7 @@ class TestLearning(unittest.TestCase):
         self.assertIsNone(r["hybrid"]["model_parameters"])
     def test_quarter_sql_naive_utc_conversion(self):
         rows = [dict(slot_start_utc=(START-timedelta(minutes=15*i)).replace(tzinfo=None),
+            source="HA_MINUTE_SNAPSHOT",sample_count=15,expected_samples=15,
             co_electric_kwh=0.275,outdoor=-3,co_thermal_kwh=1.0,
             inlet=28,outlet=32,dhw_electric_kwh=0,cool_electric_kwh=0)
             for i in range(14*96,0,-1)]
@@ -280,7 +281,7 @@ class TestWorker(unittest.TestCase):
     def test_tick_deduplicates_poll_and_gates_learning(self):
         store=Mock();store.seed_counts.return_value={};store.materialize.return_value={"caught_up":True,"processed":0}
         store.latest_run.return_value={"finished_at_utc":START,"status":"INSUFFICIENT_HISTORY"}
-        store.latest_forecast_batch.return_value={"issued_at_utc":START,"status":"INSUFFICIENT_HISTORY","model_kind":"QUARTER_HOUR_CO_0.3"}
+        store.latest_forecast_batch.return_value={"issued_at_utc":START,"status":"INSUFFICIENT_HISTORY","model_kind":"QUARTER_HOUR_CO_0.5.2"}
         reader=Mock(return_value=states(START));status=Status()
         w=Collector(options(),self.spool,status,threading.Event(),token="test",state_reader=reader,clock=lambda:START)
         w.tick();w.tick();SQLWriter(options(),store,self.spool,status,threading.Event(),clock=lambda:START).tick()
