@@ -40,6 +40,21 @@ class BrowserSmoke(unittest.TestCase):
                 override_observations=2,unknown_observations=1,off_running_observations=0,
                 reasons={"MINUTE_COVERAGE":8},latest={"slot_start_utc":START,
                     "actual":{"first_soc_pct":50,"last_soc_pct":49},"plan":{"first_soc_pct":50,"last_soc_pct":50}}),
+            core_settlement_analysis=dict(state="PARTIAL",checked_at_utc=START,window_start_utc=START-timedelta(days=7),
+                window_end_utc=START,elapsed_ms=120,expected_slots=672,accepted_slots=88,coverage_pct=88*100/672,
+                observed_net_pln=8.4,planned_net_pln=8.0,net_delta_pln=.4,conditioning_actual_kwh=4.2,
+                conditioning_forecast_kwh=4.0,dhw_actual_kwh=.8,import_delta_pln=.5,export_effect_pln=-.1,
+                observed_import_kwh=12,planned_import_kwh=10,observed_export_kwh=2,planned_export_kwh=1,
+                conditioning_error={"mae_kwh":.05,"bias_kwh":.02,"wape_pct":9.2},pv_actual_kwh=2.1,pv_forecast_kwh=2,
+                pv_error={"mae_kwh":.06,"bias_kwh":.01},soc_end_mae_pct=1.5,soc_end_bias_pct=-.5,
+                manual_slots=4,changed_effective_slots=1,
+                groups={"auto_origin_only":{"accepted_slots":84,"net_delta_pln":.3},
+                        "any_manual_origin":{"accepted_slots":4,"net_delta_pln":.1}},
+                days=[{"local_day":"2026-01-01","partial_local_day":True,"accepted_slots":88,"expected_slots":90,
+                       "observed_net_pln":8.4,"planned_net_pln":8.0,"net_delta_pln":.4,
+                       "conditioning_actual_kwh":4.2,"conditioning_forecast_kwh":4.0}],
+                ppd_processes={"PV_EV":{"manual_observations":4,"effective_changes":1,
+                                       "unknown_observations":1,"off_running_observations":0}}),
             core_trace_audit=dict(state="SCANNING",checked=4,expected=7,
                 outcomes={"CHECKS_PASSED":2,"VIOLATION":1,"INCOMPLETE_EVIDENCE":1},
                 calls={"CHECKS_PASSED":6,"VIOLATION":2,"INCOMPLETE_EVIDENCE":1},
@@ -104,6 +119,14 @@ class BrowserSmoke(unittest.TestCase):
                     self.assertEqual(page.locator("#settlementCoverage").inner_text(),"88 / 96")
                     self.assertIn("8",page.locator("#settlementCosts").inner_text())
                     self.assertIn("MINUTE_COVERAGE",page.locator("#settlementReasons").inner_text())
+                    page.locator("[data-tab='economics']").click()
+                    self.assertIn("Raport częściowy",page.locator("#settlementAnalysisState").inner_text())
+                    self.assertEqual(page.locator("#analysisCoverage").inner_text(),"88 / 672")
+                    self.assertEqual(page.locator("#analysisDays tr").count(),1)
+                    self.assertIn("2026-01-01 *",page.locator("#analysisDays").inner_text())
+                    self.assertIn("PV_EV",page.locator("#analysisProcesses").inner_text())
+                    self.assertIn("0,800",page.locator("#analysisDhw").inner_text())
+                    self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
                     page.locator("[data-tab='data']").click()
                     self.assertIn("Luki",page.locator("#continuityAlarm").inner_text())
                     self.assertEqual(page.locator("#continuityWritten").inner_text(),"58 / 60")

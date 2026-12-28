@@ -383,3 +383,42 @@ Nie jest to faktura (brak liczników rozliczeniowych i faktur), wycena
 degradacji, ciągły audyt poleceń, optymalizacja z pełną wiedzą o przyszłości
 ani dowód oszczędności. Różnice SOC, przewidywania i odbiory elastyczne
 uniemożliwiają traktowanie różnicy salda jako oszczędności. Core bez zmian.
+
+
+### Analiza rozliczeń 0.5.10 — 7 × 24 h shadow
+
+Gdy `core_settlement_enabled: true`, drugi, niezależny wątek czyta wyłącznie
+istniejącą tabelę archiwum rozliczeń. Brak nowych opcji, DDL, uprawnień,
+INSERT/UPDATE i zmian w kolektorze rozliczeń. Odczyt co 15 minut:
+jedna migawka REPEATABLE READ, strony po 96 kwadransów, najwyżej 672 poprawne
+kwadranse, 64 KiB na wiersz, 16 MiB łącznie, kontrola budżetu 12 s pomiędzy
+odczytami i rekordami (nie jest to twardy limit czasu oczekiwania na MariaDB).
+Weryfikacja SHA-256, tożsamości slotu i partii, metody rozliczenia, 15
+minut, energii, ceny i sum kosztów. Niewiarygodny rekord lub błąd odczytu
+unieważnia raport, nie modyfikuje kolektora ani archiwum.
+Status `core_settlement_analysis` w GET /api/status; wyniki w RAM,
+po restarcie odczyt od nowa, po 30 minutach od ostatniej kontroli
+stan STALE bez prezentowania poprzednich sum.
+
+Okno ma 168 h UTC. Dni lokalne mają jawne mianowniki (również 92/100
+kwadransów podczas DST), graniczne dni częściowe są oznaczone. Brak
+danych = brak wartości, bez sum pozornych i ekstrapolacji. Różnica
+rzeczywistego salda minus plan dzieli się dokładnie na
+(energia importu pomiar − plan) × cena zakupu oraz
+−(energia eksportu pomiar − plan) × cena sprzedaży. Są to różnice
+ilościowe przy tych samych cenach, nie przyczyny ekonomiczne.
+
+Core 0.41.8 prognozuje dodatkowe CO/chłodzenie osobno od obciążenia
+bazowego, w którym uwzględnia CWU (planner_service.py, HP_DHW).
+Dlatego do forecast_heat_pump_load_kwh porównujemy wyłącznie sumę
+minutowych hp_heat_consumption_w i hp_cool_consumption_w; dhw_power_w
+jest raportowany oddzielnie. MAE/bias i WAPE dotyczą tylko wspólnych
+kwadransów; WAPE pozostaje nieznane przy zerowej sumie pomiarów.
+Analogicznie diagnostyka PV. Różnica SOC końca slotu to pomiar z
+ostatniej minuty minus plan, w p.p., nie porównanie przy identycznym SOC.
+
+Grupy PPD „tylko AUTO” i „co najmniej stan ręczny” są opisowe, bez
+wniosków przyczynowych. Osobno liczba ręcznych pochodzeń i rzeczywistych
+zmian decyzji ON/OFF, brak obserwacji i OFF/praca. Raport nie jest
+fakturą, dowodem oszczędności, kalibracją modelu HP ani pełną
+optymalizacją z wiedzą o przyszłości. Core i sterowanie bez zmian.

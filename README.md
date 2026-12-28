@@ -42,6 +42,7 @@ własne tabele w bazie EMS-GPT. Nie jest sterownikiem i nie optymalizuje harmono
 - Oddzielny wątek synchronizuje FIFO po powrocie SQL; potwierdzony zapis zwalnia plik. Restart nie usuwa oczekujących próbek.
 - Automatyczny odzysk zamkniętych okien z Recorder (domyślnie 24 h, opcjonalnie 12–168 h), co 15 min i po starcie: osobne tabele historyczne, tylko SELECT/INSERT.
 - Bez SQLite, nowej bazy i sterowania. Odzysk z Recorder nigdy nie udaje próbek minutowych.
+- 0.5.10: Ekonomika shadow 7 × 24 h — pokrycie, rozkład różnic kosztu import/eksport, CO i chłodzenie bez CWU, PV, końcowy SOC i diagnostyka PPD. Tylko odczyt istniejącego archiwum.
 - 0.5.9: Opcjonalny replay rozliczeniowy — finalny PPD, pomiary minutowe, koszt na cenach PSE; bez faktury, oszczędności i sterowania.
 - 0.5.8: Niezależny replay ekonomiki wybranego wyniku Core 0.41.8 na zapisanych prognozach (shadow; bez PPD i rozliczenia rzeczywistego).
 - 0.5.7: Priorytetowy audyt najnowszego śladu i porównanie opublikowanych przepływów/SOC z wybranym wynikiem.

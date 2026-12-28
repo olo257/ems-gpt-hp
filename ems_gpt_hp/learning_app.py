@@ -26,6 +26,7 @@ from .core_replay_archive import ReplayArchive, ReplayWorker
 from .core_trace_audit import AuditWorker
 from .core_economic_replay import EconomicReplayWorker
 from .core_settlement import SettlementWorker, SettlementStore
+from .core_settlement_analysis import SettlementAnalysisStore, SettlementAnalysisWorker, INTERVAL as SETTLEMENT_ANALYSIS_INTERVAL
 
 EQUIPMENT="Inverter heat pump"
 # Standard fixed ingress peer specified in public HA developer documentation.
@@ -105,6 +106,14 @@ class Status:
             age=aware(at)-read_utc(weather["latest"]["received_at_utc"])
             if age>timedelta(hours=weather["interval_hours"]+1):
                 s["weather_shadow"]=dict(weather,state="STALE")
+        analysis=s.get("core_settlement_analysis")
+        if analysis and analysis.get("checked_at_utc") is not None:
+            checked=aware(analysis["checked_at_utc"])
+            if (aware(at)-checked).total_seconds()>2*SETTLEMENT_ANALYSIS_INTERVAL:
+                s["core_settlement_analysis"]={k:analysis[k] for k in
+                    ("contract","research_only","actuation","checked_at_utc","invoice","savings","comparison","state")
+                    if k in analysis}
+                s["core_settlement_analysis"]["state"]="STALE"
         return s
 
 def due(last,key,at,hours):
@@ -458,8 +467,9 @@ def main():
     audit=AuditWorker(opts.core_replay_enabled,ReplayArchive(opts.database),status,stop)
     economic_replay=EconomicReplayWorker(opts.core_replay_enabled,ReplayArchive(opts.database),status,stop)
     settlement=SettlementWorker(opts.core_settlement_enabled,SettlementStore(opts.database),status,stop)
+    settlement_analysis=SettlementAnalysisWorker(opts.core_settlement_enabled,SettlementAnalysisStore(opts.database),status,stop,opts.timezone)
     threads=[threading.Thread(target=w.loop,daemon=True,name=name) for w,name in
-             ((collector,"hp-collector"),(writer,"hp-sql-writer"),(research,"hp-research"),(monitor,"hp-continuity"),(recovery,"hp-recorder-recovery"),(room_recovery,"hp-room-recovery"),(weather,"hp-weather-shadow"),(shadow,"hp-model-shadow"),(replay,"hp-core-replay-archive"),(audit,"hp-core-trace-audit"),(economic_replay,"hp-core-economic-replay"),(settlement,"hp-core-settlement"))]
+             ((collector,"hp-collector"),(writer,"hp-sql-writer"),(research,"hp-research"),(monitor,"hp-continuity"),(recovery,"hp-recorder-recovery"),(room_recovery,"hp-room-recovery"),(weather,"hp-weather-shadow"),(shadow,"hp-model-shadow"),(replay,"hp-core-replay-archive"),(audit,"hp-core-trace-audit"),(economic_replay,"hp-core-economic-replay"),(settlement,"hp-core-settlement"),(settlement_analysis,"hp-settlement-analysis"))]
     server=ThreadingHTTPServer(("0.0.0.0",8099),make_handler(store,status,opts.timezone,weather_store=weather_store,shadow_store=shadow_store,weather_settings=opts.weather))
     def shutdown(*_):
         stop.set()

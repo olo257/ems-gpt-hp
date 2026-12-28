@@ -30,6 +30,40 @@ function draw(){plot("energyChart",history,[{key:"co_thermal_kwh",color:"--teal"
   plot("forecastChart",forecast,[{key:"candidate_kwh",color:"--teal"},{key:"core_proxy_kwh",color:"--amber"},{key:"persistence_kwh",color:"--blue"}],"slot_start_utc")}
 function clearData(){history=[];forecast=[];draw();put("historyEmpty","Brak dostępnej historii.");put("forecastEmpty","Brak dostępnej prognozy.")}
 // Installation-specific entity mappings remain in local HA options, not in this UI.
+function renderAnalysis(a){
+  const n=$("settlementAnalysisState"),states={DISABLED:"Wyłączony — włącz kolektor rozliczeń shadow",WAITING:"Oczekiwanie na pierwszy raport",PARTIAL:"Raport częściowy — wyłącznie dostępne kwadranse",COMPLETE:"Pełne pokrycie okna",NO_DATA:"Brak rozliczonych kwadransów",UNAVAILABLE:"Raport niedostępny",RETRYING:"Ponawianie odczytu",STALE:"Raport nieaktualny"};
+  n.className="notice "+(a.state==="COMPLETE"?"ok":["PARTIAL","NO_DATA","UNAVAILABLE","RETRYING","STALE"].includes(a.state)?"warn":"");
+  n.textContent=(states[a.state]||"Oczekiwanie")+(a.reason?" · "+a.reason:"");
+  const pair=(x,y,n=3)=>fmt(x,n)+" / "+fmt(y,n);
+  const cov=d=>d.expected_slots==null?"—":pair(d.accepted_slots,d.expected_slots,0);
+  put("analysisCoverage",cov(a));
+  put("analysisCoveragePct",fmt(a.coverage_pct,1,"%"));
+  put("analysisCosts",pair(a.observed_net_pln,a.planned_net_pln,3));
+  put("analysisDelta",fmt(a.net_delta_pln,3));
+  put("analysisHP",fmt(a.conditioning_actual_kwh,2));
+  put("analysisPeriod",a.window_start_utc?date(a.window_start_utc)+" – "+date(a.window_end_utc)+" · raport "+date(a.checked_at_utc)+" · "+fmt(a.elapsed_ms,0,"ms"):"—");
+  put("analysisImportDelta",fmt(a.import_delta_pln,3));put("analysisExportEffect",fmt(a.export_effect_pln,3));
+  put("analysisImport",pair(a.observed_import_kwh,a.planned_import_kwh));
+  put("analysisExport",pair(a.observed_export_kwh,a.planned_export_kwh));
+  put("analysisSoc",pair(a.soc_end_mae_pct,a.soc_end_bias_pct,2));
+  put("analysisManual",pair(a.manual_slots,a.changed_effective_slots,0));
+  put("analysisConditioningPair",pair(a.conditioning_actual_kwh,a.conditioning_forecast_kwh));
+  put("analysisConditioningError",pair(a.conditioning_error?.mae_kwh,a.conditioning_error?.bias_kwh));
+  put("analysisConditioningWape",fmt(a.conditioning_error?.wape_pct,1));
+  put("analysisDhw",fmt(a.dhw_actual_kwh,3));put("analysisPvPair",pair(a.pv_actual_kwh,a.pv_forecast_kwh));
+  put("analysisPvError",pair(a.pv_error?.mae_kwh,a.pv_error?.bias_kwh));
+  const group=g=>g?fmt(g.accepted_slots,0)+" / "+fmt(g.net_delta_pln,3):"—";
+  put("analysisAutoGroup",group(a.groups?.auto_origin_only));
+  put("analysisManualGroup",group(a.groups?.any_manual_origin));
+  function rows(id,data){
+    const body=$(id);body.replaceChildren();
+    for(const cells of data){
+      const tr=document.createElement("tr");for(const value of cells){const td=document.createElement("td");td.textContent=value;tr.appendChild(td)}body.appendChild(tr);
+    }
+  }
+  rows("analysisDays",(a.days||[]).map(d=>[d.local_day+(d.partial_local_day?" *":""),cov(d),fmt(d.observed_net_pln,3),fmt(d.planned_net_pln,3),fmt(d.net_delta_pln,3),pair(d.conditioning_actual_kwh,d.conditioning_forecast_kwh)]));
+  rows("analysisProcesses",Object.entries(a.ppd_processes||{}).map(([name,d])=>[name,fmt(d.manual_observations,0),fmt(d.effective_changes,0),fmt(d.unknown_observations,0),fmt(d.off_running_observations,0)]));
+}
 function renderStatus(s){
   if(s.timezone)uiTimezone=s.timezone;
   put("version","v"+s.version);connected=s.database==="CONNECTED";const n=$("notice");n.className="notice "+(connected?"ok":"warn");
@@ -200,6 +234,7 @@ function renderStatus(s){
   const soc=a=>a?fmt(a.first_soc_pct,1)+" → "+fmt(a.last_soc_pct,1)+"%":"—";
   put("settlementSoc",soc(settleLatest.actual)+" / "+soc(settleLatest.plan));
   put("settlementReasons",Object.entries(se.reasons||{}).map(([k,v])=>k+": "+v).join(" · ")||"—");
+  renderAnalysis(s.core_settlement_analysis||{});
 
 }
 async function refresh(){
