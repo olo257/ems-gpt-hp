@@ -31,7 +31,9 @@ class BrowserSmoke(unittest.TestCase):
                 pending=4,oversized_pending=None,compressed_bytes=1048576,last_archived_utc=START),
             core_trace_audit=dict(state="SCANNING",checked=4,expected=7,
                 outcomes={"CHECKS_PASSED":2,"VIOLATION":1,"INCOMPLETE_EVIDENCE":1},
-                calls={"CHECKS_PASSED":6,"VIOLATION":2,"INCOMPLETE_EVIDENCE":1},checked_at_utc=START))
+                calls={"CHECKS_PASSED":6,"VIOLATION":2,"INCOMPLETE_EVIDENCE":1},
+                publications={"LINKED_CHECKS_PASSED":1,"LINKED_VIOLATION":1,"LEGACY_UNBOUND":2},
+                runtimes={"DECLARED_FINGERPRINT":2,"LEGACY_MISSING":2},checked_at_utc=START))
         store=Mock();sample=minutes(n=1)[0];sample.update(quality={"issues":{}})
         store.overview.return_value=dict(latest_sample=sample,latest_slot=aggregate_slot(minutes(),START),
           today=dict(known_co_electric_kwh=3.1,known_co_thermal_kwh=9.7,expected_slots=96,complete_slots=20),
@@ -73,6 +75,9 @@ class BrowserSmoke(unittest.TestCase):
                     self.assertEqual(page.locator("#coreAuditChecked").inner_text(),"4 / 7")
                     self.assertEqual(page.locator("#coreAuditIssues").inner_text(),"1 / 1 / 0")
                     self.assertEqual(page.locator("#coreAuditCalls").inner_text(),"9")
+                    self.assertEqual(page.locator("#coreAuditLinked").inner_text(),"1 / 1 / 0")
+                    self.assertEqual(page.locator("#coreAuditLinkMissing").inner_text(),"2 / 0 / 0")
+                    self.assertEqual(page.locator("#coreAuditRuntime").inner_text(),"2 / 4")
                     page.locator("[data-tab='data']").click()
                     self.assertIn("Luki",page.locator("#continuityAlarm").inner_text())
                     self.assertEqual(page.locator("#continuityWritten").inner_text(),"58 / 60")

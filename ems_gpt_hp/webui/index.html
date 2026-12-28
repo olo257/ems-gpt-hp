@@ -175,9 +175,12 @@
           <div><dt>Zgodne z zakresem kontroli</dt><dd id="coreAuditPassed">—</dd></div>
           <div><dt>Naruszenia / niepełne dowody / integralność</dt><dd id="coreAuditIssues">—</dd></div>
           <div><dt>Sprawdzone próby optymalizacji</dt><dd id="coreAuditCalls">—</dd></div>
+          <div><dt>Wybrana próba: zgodna / naruszenie / niepełna</dt><dd id="coreAuditLinked">—</dd></div>
+          <div><dt>Brak historycznego znacznika / nieweryfikowalny / nieprawidłowy</dt><dd id="coreAuditLinkMissing">—</dd></div>
+          <div><dt>Zadeklarowany fingerprint uruchomionego kodu</dt><dd id="coreAuditRuntime">—</dd></div>
           <div><dt>Ostatni odczyt</dt><dd id="coreAuditLast">—</dd></div>
         </dl>
-        <p class="footnote">Kontrola fizyczna i kosztowa poszczególnych prób, nie dowód wyboru ostatecznego planu ani jego optymalności. Wyniki cyklu w pamięci, po restarcie ponowne sprawdzenie.</p>
+        <p class="footnote">Kontrola fizyczna i kosztowa prób oraz weryfikacja znacznika wyboru od Core 0.41.7. Bez dowodu zgodności końcowych pól SQL, PPD ani optymalności. Wyniki cyklu w pamięci, po restarcie ponowne sprawdzenie.</p>
         <p class="footnote">Archiwum oryginalnych śladów planera. Nie jest wynikiem walidacji ekonomicznej, nie wylicza oszczędności. Źródło przechowuje ślady 7 dni; bez nadpisywania i bez kasowania archiwum.</p>
       </article>
     </section>

@@ -50,7 +50,7 @@ class AuditTests(unittest.TestCase):
     def audit(self,p):return audit_trace(raw(p),ATTEMPT,RUN)
     def test_valid_physics_and_objective(self):
         r=self.audit(audited_fixture())
-        self.assertEqual(r,dict(outcome="CHECKS_PASSED",calls={"CHECKS_PASSED":1},reasons={}))
+        self.assertEqual(r,dict(outcome="CHECKS_PASSED",calls={"CHECKS_PASSED":1},reasons={},publication="LEGACY_UNBOUND",runtime="LEGACY_MISSING"))
     def test_strings_for_decimal(self):
         p=audited_fixture()
         p["stages"][2]["optimizer_inputs"]["eta_c"]="0.9"

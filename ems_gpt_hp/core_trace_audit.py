@@ -12,8 +12,9 @@ import zlib
 
 from .core_replay_archive import _finite, _grid, _strict_json, _stage, inspect_trace
 from .weather_shadow import now, utc
+from .core_publication_evidence import linked_entry, runtime_status
 
-CONTRACT = "CORE_V1_FLOW_AUDIT_1"
+CONTRACT = "CORE_V1_FLOW_AUDIT_2"
 EPS = 1e-5
 PAGE = 2
 INTERVAL = 60
@@ -148,21 +149,28 @@ def audit_call(entry, corrected, stamps):
 def audit_trace(raw, attempt, run):
     quality = inspect_trace(raw, attempt, run)
     if quality["trace_quality"] != "INPUT_EVIDENCE_PRESENT":
-        return {"outcome": "INCOMPLETE_EVIDENCE", "calls": {}, "reasons": {quality["reason"]: 1}}
+        return {"outcome": "INCOMPLETE_EVIDENCE", "calls": {}, "reasons": {quality["reason"]: 1},
+                "publication": "TRACE_INCOMPLETE", "runtime": "TRACE_INCOMPLETE"}
     p = _strict_json(raw)
     corrected = _stage(p["stages"], "HP_ENERGY_INPUT")["rows"]
     stamps = _grid(corrected)
     states, reasons = Counter(), Counter()
-    for entry in p["stages"]:
+    link, selected = linked_entry(p,len(stamps))
+    selected_outcome = None
+    for index,entry in enumerate(p["stages"]):
         if entry.get("status") != "OK" or not ("optimizer_inputs" in entry or "optimizer_result" in entry):
             continue
         outcome, codes = audit_call(entry, corrected, stamps)
         states[outcome] += 1
         reasons.update(codes)
+        if index == selected: selected_outcome = outcome
     outcome = ("VIOLATION" if states["VIOLATION"] else
                "INCOMPLETE_EVIDENCE" if states["INCOMPLETE_EVIDENCE"] or not states["CHECKS_PASSED"] else
                "CHECKS_PASSED")
-    return {"outcome": outcome, "calls": dict(states), "reasons": dict(reasons)}
+    if link == "LINKED":
+        link = "LINKED_"+(selected_outcome or "INCOMPLETE_EVIDENCE")
+    return {"outcome": outcome, "calls": dict(states), "reasons": dict(reasons),
+            "publication": link, "runtime": runtime_status(p)}
 
 
 class AuditWorker:
@@ -173,10 +181,11 @@ class AuditWorker:
         self.next = None
         self.upper = self.cursor = None
         self.trace_states, self.call_states, self.reasons = Counter(), Counter(), Counter()
+        self.publications, self.runtimes = Counter(), Counter()
         self.info = dict(state="WAITING" if enabled else "DISABLED", contract=CONTRACT,
-            scope="OPTIMIZER_CALLS_ONLY", full_replay_status="NOT_VALIDATED", actuation=False,
+            scope="OPTIMIZER_CALLS_AND_PUBLICATION_LINK", full_replay_status="NOT_VALIDATED", actuation=False,
             checked=0, expected=None, checked_at_utc=None, started_at_utc=None,
-            outcomes={}, calls={}, reasons={}, error_code=None)
+            outcomes={}, calls={}, reasons={}, publications={}, runtimes={}, error_code=None)
         self.publish()
 
     def publish(self, **kw):
@@ -196,7 +205,8 @@ class AuditWorker:
                 self.upper, expected = self.store.audit_window()
                 self.cursor = None
                 self.trace_states.clear(); self.call_states.clear(); self.reasons.clear()
-                self.publish(state="SCANNING", expected=expected, checked=0, outcomes={}, calls={}, reasons={},
+                self.publications.clear(); self.runtimes.clear()
+                self.publish(state="SCANNING", expected=expected, checked=0, outcomes={}, calls={}, reasons={}, publications={}, runtimes={},
                              started_at_utc=t, error_code=None)
             candidates = self.store.audit_page(self.upper, self.cursor, PAGE) if self.upper else []
             done = True
@@ -210,10 +220,13 @@ class AuditWorker:
                         raise ValueError("archive unavailable or invalid envelope")
                     report = audit_trace(raw, attempt, run)
                 except (ValueError, EOFError, OSError, zlib.error, RecursionError):
-                    report = dict(outcome="INTEGRITY_ERROR", calls={}, reasons={"ARCHIVE_INTEGRITY": 1})
+                    report = dict(outcome="INTEGRITY_ERROR", calls={}, reasons={"ARCHIVE_INTEGRITY": 1},
+                                  publication="INTEGRITY_ERROR",runtime="INTEGRITY_ERROR")
                 self.trace_states[report["outcome"]] += 1
                 self.call_states.update(report["calls"])
                 self.reasons.update(report["reasons"])
+                self.publications[report["publication"]] += 1
+                self.runtimes[report["runtime"]] += 1
                 self.cursor = key
             checked = sum(self.trace_states.values())
             complete = done and len(candidates) < PAGE
@@ -226,12 +239,12 @@ class AuditWorker:
                     state = "EMPTY"
                     self.next = utc(self.clock())+timedelta(seconds=INTERVAL)
             self.publish(state=state, checked=checked, outcomes=dict(self.trace_states), calls=dict(self.call_states),
-                         reasons=dict(self.reasons), checked_at_utc=utc(self.clock()), error_code=None)
+                         reasons=dict(self.reasons), publications=dict(self.publications),runtimes=dict(self.runtimes), checked_at_utc=utc(self.clock()), error_code=None)
         except Exception:
             # Retry same cursor; no raw data, exceptions or addresses in status.
             self.publish(state="RETRYING", checked=sum(self.trace_states.values()),
                 outcomes=dict(self.trace_states), calls=dict(self.call_states), reasons=dict(self.reasons),
-                error_code="CORE_AUDIT_SQL_OR_DATA_ERROR")
+                publications=dict(self.publications), runtimes=dict(self.runtimes), error_code="CORE_AUDIT_SQL_OR_DATA_ERROR")
 
     def loop(self):
         while not self.stop.is_set():

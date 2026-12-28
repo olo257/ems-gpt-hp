@@ -1,3 +1,9 @@
+# 0.5.6
+
+- Opcjonalna weryfikacja znacznika wybranej próby od EMS-GPT Core 0.41.7: SHA-256, tożsamość publikacji, sekwencja, etap, liczba kwadransów.
+- Osobne liczniki audytu wybranej próby, dowodów historycznych bez powiązania i zadeklarowanych fingerprintów uruchomionego kodu. Bez zgadywania ani zmieniania śladów.
+- Bez dodatkowego SQL, migracji, uprawnień i sterowania. Pełny replay, PPD i rzeczywista ekonomika nadal niezwalidowane.
+
 # 0.5.5
 
 - Niezależny audyt zapisanych prób Core: bilanse PV/obciążenia, SOC, sprawność, limity mocy, okna i przeliczenie celu kosztowego.

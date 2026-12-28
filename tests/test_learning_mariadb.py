@@ -361,7 +361,9 @@ class MariaDBIntegration(unittest.TestCase):
         import hashlib
         a,b,rejected,large=[str(uuid4()) for _ in range(4)]
         run=str(uuid4())
-        p=fixture(8,a,run);p["note"]="Dane syntetyczne: żółć"
+        from test_core_publication_evidence import linked_fixture
+        p=linked_fixture();p.update(attempt_id=a,run_id=run);p["result"]["run_id"]=run
+        p["publication_evidence"]["run_id"]=run;p["note"]="Dane syntetyczne: żółć"
         payload=raw(p)
         plan_created=START.replace(tzinfo=None)
         with self.admin.cursor() as c:
@@ -393,7 +395,7 @@ class MariaDBIntegration(unittest.TestCase):
             self.assertEqual({first[0][1],second[0][1]},{a,b})
             self.assertEqual(archive.audit_page(upper,second[0][0],1),[])
             from ems_gpt_hp.core_trace_audit import audit_trace
-            self.assertEqual(audit_trace(archive.read_verified(a),a,run)["outcome"],"INCOMPLETE_EVIDENCE")
+            self.assertEqual(audit_trace(archive.read_verified(a),a,run)["publication"],"LINKED_CHECKS_PASSED")
 
             with archive.connection() as conn,conn.cursor() as cur:
                 cur.execute(f"SELECT raw_sha256,archived_at_utc,source_created_at FROM {TABLE} WHERE attempt_id=%s",(a,))

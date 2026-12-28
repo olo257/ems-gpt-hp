@@ -1,4 +1,4 @@
-# EMS-GPT HP 0.5.5 — Home Assistant, tryb uczenia
+# EMS-GPT HP 0.5.6 — Home Assistant, tryb uczenia
 
 **Wyłącznie odczyt i badania.** Panasonic Aquarea K, WH-SDC0309K3E5 +
 WH-UDZ07KE5 (KIT-WC07K3E5). Raspberry Pi 5 (aarch64) oraz amd64.
@@ -23,7 +23,7 @@ WH-UDZ07KE5 (KIT-WC07K3E5). Raspberry Pi 5 (aarch64) oraz amd64.
 4. W Home Assistant otwórz Ustawienia → Aplikacje (dodatki) → Sklep,
    wybierz menu ⋮ → Repozytoria i dodaj
    `https://github.com/olo257/ems-gpt-hp`.
-   Po odświeżeniu sklepu wybierz **EMS-GPT HP**, wersja 0.5.5, i zainstaluj.
+   Po odświeżeniu sklepu wybierz **EMS-GPT HP**, wersja 0.5.6, i zainstaluj.
    Instalacja bez poświadczeń Git wymaga publicznie dostępnego repozytorium.
    Alternatywa lokalna: rozpakuj paczkę tak, aby w HA OS istniał katalog
    `/addons/ems_gpt_hp/` z config.yaml, Dockerfile, plikami .py, sql i webui.
@@ -302,3 +302,8 @@ sterowania. Szczegóły: [CORE_TRACE_ARCHIVE.md](../docs/CORE_TRACE_ARCHIVE.md).
 ## Audyt śladów Core (0.5.5)
 
 Włączone `core_replay_enabled` uruchamia również audyt kontrolny istniejącego archiwum (wyłącznie SELECT). Sprawdzane są zapisane udane próby solvera na ich własnych wejściach: bilans energii, SOC, sprawność, limity mocy, okna BUY/SELL i cel kosztowy. Licznik w WebUI pokazuje zakres bieżącego cyklu; maksymalnie 2 wpisy na minutę, wyniki w RAM, ponowienie po restarcie. Brak danych nie jest zerem. Nie identyfikujemy finalnej wybranej próby, nie oceniamy wykonania PPD, nie obliczamy rzeczywistych oszczędności. Nie wymaga nowych tabel, uprawnień, zmiany Core ani aktualizacji istniejących danych. DDL nowego archiwum ma jawne `utf8mb4_unicode_ci`; istniejącego poprawnie skonfigurowanego archiwum nie modyfikować.
+
+
+## Identyfikacja opublikowanej próby (0.5.6)
+
+Od Core 0.41.7 nowy ślad może zawierać opcjonalny znacznik wybranej próby solvera i zadeklarowany fingerprint kodu. EMS-GPT HP niezależnie sprawdza jego SHA-256, sekwencję, etap, identyfikator publikacji oraz liczby kwadransów i udaną walidację Core. Następnie odróżnia kontrolę wybranej próby od kontroli pozostałych alternatyw. Starsze ślady bez znacznika pozostają LEGACY_UNBOUND; nie są błędami ani nie otrzymują sztucznego powiązania. Fingerprint jest deklaracją Core, nie niezależnym podpisem całego obrazu. Bez nowych uprawnień, tabel i sterowania; pełny replay nadal NOT_VALIDATED.
