@@ -1,3 +1,8 @@
+# 0.4.12
+
+- Prognoza CO jest ponownie przeliczana po odzyskaniu co najmniej 4 nowych kwadransów; harmonogram sześciogodzinny pozostaje aktywny.
+- Nowa prognoza jest dopisywana jako osobna partia; wcześniejsze partie nie są modyfikowane.
+
 # 0.4.10
 
 - Częściowy rekord historyczny nie blokuje już odzysku Recorder. Kompletne rekordy trafiają do osobnych tabel append-only; istniejące rekordy i tabele pozostają niezmienione.
