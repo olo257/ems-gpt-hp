@@ -1,3 +1,9 @@
+## 0.5.9
+- Optional append-only reconciliation of finalized Core 0.41.8 plan, PPD and 15 distinct minute samples.
+- Separate signed grid import/export before integration; use observed consistent PSE tariff, not invoice settlement.
+- Narrow DBA-provisioned views; fail closed on ambiguous time, missing data, changed plan, tariff or duplicate PPD.
+- WebUI coverage, observed/planned market cost and PPD diagnostics; no counterfactual savings or control.
+
 ## 0.5.8
 - Read-only, bounded independent selected Core 0.41.8 forecast-objective replay over the archived SOC grid.
 - Compare objective and reference at identical terminal SOC; show separate market costs, degradation and margin penalty.

@@ -34,6 +34,12 @@ class BrowserSmoke(unittest.TestCase):
                 gap_equal_soc_pln=0.,gap_policy_pln=0.,archived_terminal_soc_pct=40.,reference_terminal_soc_pct=40.,
                 archived_breakdown={"market_net_pln":8.0},reference_equal_soc_breakdown={"market_net_pln":8.0},
                 elapsed_ms=1200,checked_at_utc=START,actuation=False),
+            core_settlement=dict(state="SCANNING",expected_slots=96,accepted_slots=88,missing_slots=8,
+                observed_import_kwh=12.,observed_export_kwh=2.,observed_net_pln=8.40,
+                planned_net_pln=8.0,net_delta_pln=.4,observed_hp_kwh=5.0,
+                override_observations=2,unknown_observations=1,off_running_observations=0,
+                reasons={"MINUTE_COVERAGE":8},latest={"slot_start_utc":START,
+                    "actual":{"first_soc_pct":50,"last_soc_pct":49},"plan":{"first_soc_pct":50,"last_soc_pct":50}}),
             core_trace_audit=dict(state="SCANNING",checked=4,expected=7,
                 outcomes={"CHECKS_PASSED":2,"VIOLATION":1,"INCOMPLETE_EVIDENCE":1},
                 calls={"CHECKS_PASSED":6,"VIOLATION":2,"INCOMPLETE_EVIDENCE":1},
@@ -95,6 +101,9 @@ class BrowserSmoke(unittest.TestCase):
                     self.assertIn("Cel kosztowy zgodny",page.locator("#economicReplayState").inner_text())
                     self.assertIn("0.41.8",page.locator("#economicReplayScope").inner_text())
                     self.assertIn("8",page.locator("#economicReplayObjectives").inner_text())
+                    self.assertEqual(page.locator("#settlementCoverage").inner_text(),"88 / 96")
+                    self.assertIn("8",page.locator("#settlementCosts").inner_text())
+                    self.assertIn("MINUTE_COVERAGE",page.locator("#settlementReasons").inner_text())
                     page.locator("[data-tab='data']").click()
                     self.assertIn("Luki",page.locator("#continuityAlarm").inner_text())
                     self.assertEqual(page.locator("#continuityWritten").inner_text(),"58 / 60")

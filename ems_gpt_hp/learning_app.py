@@ -25,8 +25,11 @@ from .weather_shadow import WeatherSettings, WeatherStore, WeatherWorker, read_u
 from .core_replay_archive import ReplayArchive, ReplayWorker
 from .core_trace_audit import AuditWorker
 from .core_economic_replay import EconomicReplayWorker
+from .core_settlement import SettlementWorker, SettlementStore
 
 EQUIPMENT="Inverter heat pump"
+# Standard fixed ingress peer specified in public HA developer documentation.
+# https://developers.home-assistant.io/docs/apps/presentation/#ingress
 INGRESS_IP="172.30.32.2"
 WEB=Path(__file__).with_name("webui")
 LOG=logging.getLogger("ems-gpt-hp")
@@ -47,6 +50,7 @@ class Options:
     recorder_recovery_hours:int=24
     weather:WeatherSettings=WeatherSettings()
     core_replay_enabled:bool=False
+    core_settlement_enabled:bool=False
     @classmethod
     def load(cls,raw):
         if raw.get("mode")!="learning":
@@ -62,11 +66,14 @@ class Options:
         if type(recovery) is not bool:raise ValueError("recovery flag must be boolean")
         replay=raw.get("core_replay_enabled",False)
         if type(replay) is not bool:raise ValueError("Core replay flag must be boolean")
+        settlement=raw.get("core_settlement_enabled",False)
+        if type(settlement) is not bool:raise ValueError("Core settlement flag must be boolean")
+        if settlement and not replay:raise ValueError("Settlement requires Core trace archive")
         return cls(DBConfig(raw["db_host"],bounded_int("db_port",1,65535),
                      raw["db_name"],raw["db_user"],raw["db_password"],cal),
                    ZoneInfo(raw["timezone"]),bounded_int("history_days",14,90),
                    bounded_int("learning_interval_hours",6,168),bounded_int("forecast_interval_hours",1,24),
-                   validate_entities(raw["entities"]),recovery,bounded_int("recorder_recovery_hours",12,168),WeatherSettings.load(raw),replay)
+                   validate_entities(raw["entities"]),recovery,bounded_int("recorder_recovery_hours",12,168),WeatherSettings.load(raw),replay,settlement)
 
 class Status:
     def __init__(self,spool=None):
@@ -450,8 +457,9 @@ def main():
     replay=ReplayWorker(opts.core_replay_enabled,ReplayArchive(opts.database),status,stop)
     audit=AuditWorker(opts.core_replay_enabled,ReplayArchive(opts.database),status,stop)
     economic_replay=EconomicReplayWorker(opts.core_replay_enabled,ReplayArchive(opts.database),status,stop)
+    settlement=SettlementWorker(opts.core_settlement_enabled,SettlementStore(opts.database),status,stop)
     threads=[threading.Thread(target=w.loop,daemon=True,name=name) for w,name in
-             ((collector,"hp-collector"),(writer,"hp-sql-writer"),(research,"hp-research"),(monitor,"hp-continuity"),(recovery,"hp-recorder-recovery"),(room_recovery,"hp-room-recovery"),(weather,"hp-weather-shadow"),(shadow,"hp-model-shadow"),(replay,"hp-core-replay-archive"),(audit,"hp-core-trace-audit"),(economic_replay,"hp-core-economic-replay"))]
+             ((collector,"hp-collector"),(writer,"hp-sql-writer"),(research,"hp-research"),(monitor,"hp-continuity"),(recovery,"hp-recorder-recovery"),(room_recovery,"hp-room-recovery"),(weather,"hp-weather-shadow"),(shadow,"hp-model-shadow"),(replay,"hp-core-replay-archive"),(audit,"hp-core-trace-audit"),(economic_replay,"hp-core-economic-replay"),(settlement,"hp-core-settlement"))]
     server=ThreadingHTTPServer(("0.0.0.0",8099),make_handler(store,status,opts.timezone,weather_store=weather_store,shadow_store=shadow_store,weather_settings=opts.weather))
     def shutdown(*_):
         stop.set()

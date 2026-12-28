@@ -347,3 +347,39 @@ planistycznego (alternatywy polityki, decyzje PPD, wykonanie urządzeń
 i późniejsze rzeczywiste ceny/pomiary wymagają osobnych dowodów).
 Nie promujemy żadnego modelu HP ani nie wyliczamy oszczędności
 rzeczywistych z prognoz. Core zachowuje pełne sterowanie.
+
+
+### Replay rozliczeniowy 0.5.9 — shadow
+
+Domyślnie wyłączony (`core_settlement_enabled: false`). Wymaga
+`core_replay_enabled: true`, Core 0.41.8 oraz ręcznie przygotowanych
+trzech widoków i nowej tabeli w MariaDB: `sql/core_settlement.sql`.
+DBA przegląda definera; nie przyznaje HP bezpośredniego SELECT na tabele
+telemetrii czy PPD. Przykład minimalnych uprawnień jest w
+`sql/core_settlement_grants.example.sql`: SELECT na widoki,
+SELECT/INSERT na archiwum, bez UPDATE/DELETE. Nie modyfikować istniejących
+obiektów; `IF NOT EXISTS` nie weryfikuje tożsamości definicji, więc DBA
+musi sprawdzić SHOW CREATE VIEW/TABLE po instalacji. Żadne DDL w runtime.
+
+UTC slot, dokładny plan_run_id, hash archiwalnego śladu i wybrana próba
+są weryfikowane przed dopasowaniem finalnego PPD oraz sześciu obserwacji.
+Plan, PPD i zakończony moduł muszą istnieć przed początkiem kwadransa.
+Wykluczamy niejednoznaczne lokalne kwadranse zmiany czasu oraz replany
+w trakcie kwadransa; starsze ślady bez powiązania pozostają nieznane.
+Nie przyjmujemy danych bez 15 różnych minut i wszystkich wymaganych
+kanałów, zgodnych cen PSE oraz zgodności siedmiu pól opublikowanego planu.
+Nie utożsamiamy PPD ON z wykonaniem polecenia. Rzeczywista energia
+PV, odbiorów, HP i baterii jest estymowana z minut; SOC to pierwsza/ostatnia
+próbka, nie dokładna wartość na granicy. Koszt zakupu minus sprzedaż
+obliczamy osobno dla dodatniej i ujemnej mocy sieci (bez kwadransowego
+netowania), a plan uwzględnia finalną alokację PV przez PPD. Ceny
+muszą odpowiadać wszystkim minutom; brak ceny nie jest zerem.
+
+Co minutę najwyżej cztery kwadranse z ostatnich 48 h (od najnowszych); tylko poprawne
+dowody INSERT-only z kanonicznym JSON i SHA-256, brakujące ponawiane.
+Podsumowanie ostatnich 24 h zawiera tylko wspólne zweryfikowane kwadranse,
+licznik pokrycia i przyczyny odrzuceń. Brak danych nie jest sumą zero.
+Nie jest to faktura (brak liczników rozliczeniowych i faktur), wycena
+degradacji, ciągły audyt poleceń, optymalizacja z pełną wiedzą o przyszłości
+ani dowód oszczędności. Różnice SOC, przewidywania i odbiory elastyczne
+uniemożliwiają traktowanie różnicy salda jako oszczędności. Core bez zmian.

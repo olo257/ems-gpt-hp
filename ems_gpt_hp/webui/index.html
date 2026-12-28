@@ -193,6 +193,20 @@
           <div><dt>Czas obliczeń / sprawdzono</dt><dd id="economicReplayTime">—</dd></div>
         </dl>
         <p class="footnote">To koszt na zapisanych prognozach i dokładnie związanej próbie solvera, nie rozliczenie rzeczywiste. PPD, pomiary, pełny proces planowania i oszczędności pozostają niezwalidowane. Brak wejść = brak wyniku.</p>
+        <h3>Replay rozliczeniowy — pomiary i finalny PPD</h3>
+        <p id="settlementState" class="notice" role="status">Oczekiwanie.</p>
+        <dl class="stats">
+          <div><dt>Pokrycie ostatnich 24 h</dt><dd id="settlementCoverage">—</dd></div>
+          <div><dt>Import / eksport (kWh)</dt><dd id="settlementEnergy">—</dd></div>
+          <div><dt>Saldo pomiary / plan (PLN, tylko wspólne kwadranse)</dt><dd id="settlementCosts">—</dd></div>
+          <div><dt>Odchylenie saldo pomiary minus plan (PLN)</dt><dd id="settlementDelta">—</dd></div>
+          <div><dt>Pomiary HP (kWh)</dt><dd id="settlementHP">—</dd></div>
+          <div><dt>PPD: ręczne / brak obserwacji / OFF i praca</dt><dd id="settlementPPD">—</dd></div>
+          <div><dt>Ostatni zweryfikowany kwadrans</dt><dd id="settlementLatest">—</dd></div>
+          <div><dt>SOC ostatni kwadrans, pomiar / plan (początek → koniec)</dt><dd id="settlementSoc">—</dd></div>
+          <div><dt>Przyczyny odrzuceń w cyklu</dt><dd id="settlementReasons">—</dd></div>
+        </dl>
+        <p class="footnote">Estymacja z 15 różnych minut, oddzielny import i eksport, ceny PSE zapisane w kwadransie. Nie jest fakturą, wyceną degradacji ani oszczędnością; plan i pomiar mogą mieć różne SOC. OFF i praca to wskazówka diagnostyczna, nie dowód naruszenia.</p>
         <h3>Kontrola zapisanych prób optymalizacji</h3>
         <p id="coreAuditState" class="notice" role="status">Oczekiwanie na audyt.</p>
         <dl class="stats">

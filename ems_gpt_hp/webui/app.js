@@ -186,6 +186,20 @@ function renderStatus(s){
   put("economicReplaySoc",fmt(er.archived_terminal_soc_pct,2)+"% / "+fmt(er.reference_terminal_soc_pct,2)+"%");
   put("economicReplayMarket",fmt(er.archived_breakdown?.market_net_pln,4)+" / "+fmt(er.reference_equal_soc_breakdown?.market_net_pln,4));
   put("economicReplayTime",fmt(er.elapsed_ms,0)+" ms / "+date(er.checked_at_utc));
+  const se=s.core_settlement||{},sn=$("settlementState"),settleLatest=se.latest||{};
+  const seLabels={DISABLED:"Wyłączony — wymagane widoki MariaDB i zgoda operatora",WAITING:"Oczekiwanie",IDLE:"Cykl zakończony",SCANNING:"Weryfikacja zamkniętych kwadransów",RETRYING:"Ponawianie — sprawdź schemat i uprawnienia"};
+  sn.className="notice "+(se.state==="RETRYING"||se.missing_slots>0?"warn":se.complete_window?"ok":"");
+  sn.textContent=(seLabels[se.state]||"Oczekiwanie")+(se.reason?" · "+se.reason:"");
+  put("settlementCoverage",se.expected_slots==null?"—":fmt(se.accepted_slots,0)+" / "+fmt(se.expected_slots,0));
+  put("settlementEnergy",fmt(se.observed_import_kwh,3)+" / "+fmt(se.observed_export_kwh,3));
+  put("settlementCosts",fmt(se.observed_net_pln,4)+" / "+fmt(se.planned_net_pln,4));
+  put("settlementDelta",fmt(se.net_delta_pln,4));
+  put("settlementHP",fmt(se.observed_hp_kwh,3));
+  put("settlementPPD",[se.override_observations,se.unknown_observations,se.off_running_observations].map(x=>fmt(x,0)).join(" / "));
+  put("settlementLatest",date(settleLatest.slot_start_utc));
+  const soc=a=>a?fmt(a.first_soc_pct,1)+" → "+fmt(a.last_soc_pct,1)+"%":"—";
+  put("settlementSoc",soc(settleLatest.actual)+" / "+soc(settleLatest.plan));
+  put("settlementReasons",Object.entries(se.reasons||{}).map(([k,v])=>k+": "+v).join(" · ")||"—");
 
 }
 async function refresh(){
