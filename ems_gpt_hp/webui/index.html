@@ -112,6 +112,19 @@
         <p class="empty" id="forecastEmpty">Wymagane co najmniej 14 dni historii i poprawne dane.</p>
         <p id="forecastIssued" class="footnote">—</p>
       </article>
+      <article class="card">
+        <h2>Archiwum pogody · shadow</h2>
+        <p id="weatherNotice" class="notice" role="status">Oczekiwanie na kolektor Open-Meteo.</p>
+        <dl class="stats">
+          <div><dt>Źródło i model</dt><dd id="weatherProvider">—</dd></div>
+          <div><dt>Partie zapisane w MariaDB</dt><dd id="weatherCount">—</dd></div>
+          <div><dt>Ostatni rzeczywisty odbiór</dt><dd id="weatherReceived">—</dd></div>
+          <div><dt>Prognoza ważna do (wyłącznie)</dt><dd id="weatherValid">—</dd></div>
+          <div><dt>Kolejna próba</dt><dd id="weatherNext">—</dd></div>
+          <div><dt>Błąd kolektora</dt><dd id="weatherError">—</dd></div>
+        </dl>
+        <p class="footnote">Tylko badawcze gromadzenie danych. Czas publikacji modelu nieznany; zachowany rzeczywisty czas odbioru. Bez wpływu na prognozę CO, Core ani pompę.</p>
+      </article>
     </section>
 
     <section id="data" class="page hidden">

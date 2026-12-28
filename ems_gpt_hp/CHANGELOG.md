@@ -1,3 +1,10 @@
+# 0.5.0
+
+- Niezależny kolektor Open-Meteo w trybie shadow: co 3 h, 60 h prognozy w kwadransach UTC, pełna odpowiedź źródłowa z SHA-256 i rzeczywisty moment odbioru. Bez zmian prognozy CO, Core i sterowania.
+- MariaDB: dwie nowe tabele INSERT-only, atomowa partia z 240 kwadransami. DBA: `sql/weather_shadow.sql`, wyłącznie SELECT/INSERT dla konta aplikacji. Brak automatycznej migracji i SQLite.
+- Osobny status archiwizacji i ponawianie, odporny na restart ograniczony plik przekazania niezapisanej partii. Brak udawanych prognoz historycznych; model run/publikacja nieznane.
+- Badawcze modele B/C i warunkowy COP D pozostają offline, bez aktywacji w produkcyjnym modelu A.
+
 # 0.4.12
 
 - Prognoza CO jest ponownie przeliczana po odzyskaniu co najmniej 4 nowych kwadransów; harmonogram sześciogodzinny pozostaje aktywny.

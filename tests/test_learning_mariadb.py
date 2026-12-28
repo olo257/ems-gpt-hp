@@ -22,7 +22,7 @@ class MariaDBIntegration(unittest.TestCase):
             c.execute("INSERT INTO ems_gpt_core_slot_calendar VALUES (%s,%s)",("core-quarter-test",START.replace(tzinfo=None)))
             for _ in range(2):
                 for statement in ((root/"schema.sql").read_text()+"\n"+(root/"history.sql").read_text()+"\n"+
-                                   (root/"history_recovery.sql").read_text()+"\n"+(root/"room_history.sql").read_text()).split(";"):
+                                   (root/"history_recovery.sql").read_text()+"\n"+(root/"room_history.sql").read_text()+"\n"+(root/"weather_shadow.sql").read_text()).split(";"):
                     if statement.strip():c.execute(statement)
             spec=(root/"grants.example.sql").read_text().replace("REPLACE_APP_HOST","%").replace(
                "REPLACE_STRONG_PASSWORD","test-hp-only").replace("ON ems_gpt.","ON ems_gpt_hp_ci.")
@@ -134,6 +134,42 @@ class MariaDBIntegration(unittest.TestCase):
         with self.admin.cursor() as cur:
             cur.execute("SELECT sentinel FROM ems_gpt_hp_schedule WHERE id=1")
             self.assertEqual(cur.fetchone()[0],123)
+
+    def test_weather_archive_atomic_causal_and_insert_only(self):
+        import base64
+        from dataclasses import replace
+        from ems_gpt_hp.weather_shadow import WeatherStore
+        from test_weather_shadow import START as WSTART, SETTINGS, snapshot
+        from ems_gpt_hp.weather_shadow import SLOT, SLOTS
+        s=WeatherStore(self.store.config)
+        a=snapshot(WSTART);b=snapshot(WSTART+SLOT,delta=2)
+        self.assertEqual(s.summary(SETTINGS),(0,None))
+        self.assertTrue(s.append(a));self.assertFalse(s.append(a))
+        # Later weather may never be used for earlier origin; no mixed snapshots.
+        self.assertTrue(s.append(b))
+        n,latest=s.summary(SETTINGS);self.assertEqual(n,2)
+        self.assertEqual(latest["snapshot_id"],b.id)
+        self.assertIsNone(latest["model_run_at_utc"]);self.assertIsNone(latest["provider_issued_at_utc"])
+        first,rows=s.select_as_of(SETTINGS,WSTART)
+        self.assertEqual(first["snapshot_id"],a.id);self.assertEqual(len(rows),192)
+        self.assertEqual(s.select_as_of(SETTINGS,WSTART+SLOT)[0]["snapshot_id"],b.id)
+        self.assertIsNone(s.select_as_of(SETTINGS,WSTART-SLOT))
+        self.assertIsNone(s.select_as_of(SETTINGS,WSTART+timedelta(hours=13)))
+        self.assertIsNone(s.select_as_of(replace(SETTINGS,latitude=52.4),WSTART))
+        export=s.snapshot(a.id);self.assertEqual(base64.b64decode(export["raw_response_base64"]),a.raw)
+        self.assertEqual(len(export["slots"]),SLOTS)
+        # Conflicting same receipt cannot silently replace a previous vintage.
+        with self.assertRaises(self.pymysql.MySQLError):s.append(snapshot(WSTART,delta=5))
+        # Force invalid last row to verify the whole batch rolls back atomically.
+        bad=snapshot(WSTART+2*SLOT)
+        bad=replace(bad,rows=bad.rows[:-1]+((bad.rows[-1][0],1000,80,0,1),))
+        with self.assertRaises(self.pymysql.MySQLError):s.append(bad)
+        self.assertIsNone(s.snapshot(bad.id));self.assertEqual(s.summary(SETTINGS)[0],2)
+        for table in ("ems_gpt_hp_weather_batches","ems_gpt_hp_weather_slots"):
+            for stmt in (f"UPDATE {table} SET snapshot_id=snapshot_id", f"DELETE FROM {table}",
+                         f"REPLACE INTO {table} SELECT * FROM {table}", f"ALTER TABLE {table} ADD forbidden INT"):
+                with self.assertRaises(self.pymysql.MySQLError):
+                    with s.connection() as conn,conn.cursor() as cur:cur.execute(stmt)
 
     def test_outbox_recovers_from_real_table_lock(self):
         """Use ONLY the isolated CI DB. A blocked INSERT must not stall HA capture."""

@@ -19,6 +19,7 @@ from .learning_store import DBConfig, Store
 from .learning_spool import FileSpool, SpoolFull
 from .learning_service import evaluate_learning,evaluate_quarterly
 from .recorder_recovery import RecoveryWorker,RoomRecoveryWorker,RecorderReader
+from .weather_shadow import WeatherSettings, WeatherStore, WeatherWorker, read_utc
 
 EQUIPMENT="KIT-WC07K3E5"
 INGRESS_IP="172.30.32.2"
@@ -39,6 +40,7 @@ class Options:
     entities:dict
     recorder_recovery_enabled:bool=True
     recorder_recovery_hours:int=24
+    weather:WeatherSettings=WeatherSettings()
     @classmethod
     def load(cls,raw):
         if raw.get("mode")!="learning":
@@ -56,7 +58,7 @@ class Options:
                      raw["db_name"],raw["db_user"],raw["db_password"],cal),
                    ZoneInfo(raw["timezone"]),bounded_int("history_days",14,90),
                    bounded_int("learning_interval_hours",6,168),bounded_int("forecast_interval_hours",1,24),
-                   validate_entities(raw["entities"]),recovery,bounded_int("recorder_recovery_hours",12,168))
+                   validate_entities(raw["entities"]),recovery,bounded_int("recorder_recovery_hours",12,168),WeatherSettings.load(raw))
 
 class Status:
     def __init__(self,spool=None):
@@ -83,6 +85,11 @@ class Status:
         checked=s["continuity_checked_utc"] or s["monitor_started_utc"]
         if checked is not None and (aware(at)-aware(checked)).total_seconds()>180:
             s.update(continuity_status="MONITOR_STALE",continuity=None)
+        weather=s.get("weather_shadow")
+        if weather and weather.get("state")=="IDLE" and weather.get("latest"):
+            age=aware(at)-read_utc(weather["latest"]["received_at_utc"])
+            if age>timedelta(hours=weather["interval_hours"]+1):
+                s["weather_shadow"]=dict(weather,state="STALE")
         return s
 
 def due(last,key,at,hours):
@@ -322,7 +329,7 @@ def json_default(obj):
     if isinstance(obj,Decimal):return float(obj)
     raise TypeError("not JSON serializable")
 
-def make_handler(store,status,tz,*,allowed_ip=INGRESS_IP,clock=now):
+def make_handler(store,status,tz,*,allowed_ip=INGRESS_IP,clock=now,weather_store=None):
     class Handler(BaseHTTPRequestHandler):
         server_version="EMS-GPT-HP"
         sys_version=""
@@ -371,6 +378,16 @@ def make_handler(store,status,tz,*,allowed_ip=INGRESS_IP,clock=now):
                     try:s["data"]=store.overview(tz,clock())
                     except Exception:s["database"]="READ_UNAVAILABLE"
                 self._json(s);return
+            if path=="/api/weather/snapshot" and weather_store is not None:
+                q=parse_qs(url.query,keep_blank_values=True)
+                import re
+                if set(q)!={"id"} or len(q["id"])!=1 or not re.fullmatch(r"[a-f0-9]{64}",q["id"][0]):
+                    self._json({"error":"INVALID_SNAPSHOT_ID"},400);return
+                try:
+                    data=weather_store.snapshot(q["id"][0])
+                    self._json(data if data is not None else {"error":"NOT_FOUND"},200 if data is not None else 404)
+                except Exception:self._json({"error":"WEATHER_READ_UNAVAILABLE"},503)
+                return
             if path not in {"/api/history","/api/forecast"}:
                 self._json({"error":"NOT_FOUND"},404);return
             if status.get()["database"]!="CONNECTED":
@@ -412,9 +429,11 @@ def main():
     recovery=RecoveryWorker(opts,Store(opts.database),status,stop,reader=RecorderReader(os.environ.get("SUPERVISOR_TOKEN",""),opts.entities),clock=now)
     room_recovery=RoomRecoveryWorker(opts,Store(opts.database,opts.entities["room"]),status,stop,
         reader=RecorderReader(os.environ.get("SUPERVISOR_TOKEN",""),opts.entities),clock=now)
+    weather_store=WeatherStore(opts.database)
+    weather=WeatherWorker(opts.weather,weather_store,status,stop)
     threads=[threading.Thread(target=w.loop,daemon=True,name=name) for w,name in
-             ((collector,"hp-collector"),(writer,"hp-sql-writer"),(research,"hp-research"),(monitor,"hp-continuity"),(recovery,"hp-recorder-recovery"),(room_recovery,"hp-room-recovery"))]
-    server=ThreadingHTTPServer(("0.0.0.0",8099),make_handler(store,status,opts.timezone))
+             ((collector,"hp-collector"),(writer,"hp-sql-writer"),(research,"hp-research"),(monitor,"hp-continuity"),(recovery,"hp-recorder-recovery"),(room_recovery,"hp-room-recovery"),(weather,"hp-weather-shadow"))]
+    server=ThreadingHTTPServer(("0.0.0.0",8099),make_handler(store,status,opts.timezone,weather_store=weather_store))
     def shutdown(*_):
         stop.set()
         threading.Thread(target=server.shutdown,daemon=True).start()

@@ -101,6 +101,14 @@ function renderStatus(s){
   if(!problems.length){const li=document.createElement("li");li.textContent=sample.numeric_present===undefined?"Brak danych":"Brak zgłoszonych problemów w ostatnim odczycie";list.append(li)}
   for(const [k,v] of problems){const li=document.createElement("li");li.textContent=k+": "+v;list.append(li)}
   put("forecastStatus",label(s.forecast));
+  const w=s.weather_shadow||{},latest=w.latest||{},wn=$("weatherNotice");
+  const weatherLabels={IDLE:"Archiwum aktualne",FETCHING:"Pobieranie",RETRYING:"Ponawianie",DISABLED:"Wyłączone",STALE:"Archiwum nieświeże",WAITING:"Oczekiwanie"};
+  wn.className="notice "+(w.state==="IDLE"?"ok":["RETRYING","STALE"].includes(w.state)?"warn":"");
+  wn.textContent=weatherLabels[w.state]||"Oczekiwanie";
+  put("weatherProvider",w.provider&&w.model?w.provider+" / "+w.model:"—");
+  put("weatherCount",fmt(w.snapshots,0));put("weatherReceived",date(latest.received_at_utc));
+  put("weatherValid",date(latest.valid_to_utc));put("weatherNext",date(w.next_attempt_utc));
+  put("weatherError",w.error_code||"Brak");
 }
 async function refresh(){
   const mine=++generation;
@@ -113,7 +121,7 @@ async function refresh(){
     put("historyEmpty",history.some(r=>r.co_electric_kwh!==null||r.co_thermal_kwh!==null)?"":"Brak pełnych godzin z pomiarami.");
     put("forecastEmpty",forecast.some(r=>r.candidate_kwh!==null)?"":"Brak wiarygodnej prognozy — aplikacja gromadzi historię.");
     put("forecastIssued",f.batch?"Wydano: "+date(f.batch.issued_at_utc)+" · "+label(f.batch.status)+(f.batch.source==="PAST_MEASUREMENTS_WITH_HA_RECORDER"?" · historia Recorder":""):"—");draw();
-  }catch(e){if(mine!==generation)return;connected=false;renderStatus({version:"0.4.9",database:"READ_UNAVAILABLE",continuity_status:"READ_ERROR"});clearData()}
+  }catch(e){if(mine!==generation)return;connected=false;renderStatus({version:"?",database:"READ_UNAVAILABLE",continuity_status:"READ_ERROR"});clearData()}
 }
 for(const button of document.querySelectorAll("[data-tab]"))button.addEventListener("click",()=>{for(const other of document.querySelectorAll("[data-tab]")){const selected=other===button;other.classList.toggle("active",selected);other.setAttribute("aria-selected",String(selected));$(other.dataset.tab).classList.toggle("hidden",!selected)}draw()});
 for(const button of document.querySelectorAll("[data-hours]"))button.addEventListener("click",()=>{hours=Number(button.dataset.hours);for(const b of document.querySelectorAll("[data-hours]"))b.classList.toggle("active",b===button);refresh()});

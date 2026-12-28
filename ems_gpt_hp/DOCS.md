@@ -259,3 +259,15 @@ pozostają bez zmian. Model badawczy ponawia uczenie po odzyskaniu kwadransów.
 Pokrycie salonu w panelu to liczba kwadransów z poprawną temperaturą w 24
 zamkniętych godzinach, osobno live i Recorder; nie oznacza kompletności CO
 ani gotowości do kalibracji. Historia 40 dni i limit 12 h odczytu bieżącego bez zmian.
+
+## Open-Meteo — archiwum shadow (0.5.0)
+
+Kolektor Open-Meteo działa niezależnie od prognozy CO. Przed uruchomieniem
+administrator bazy `ems_gpt` musi wykonać `sql/weather_shadow.sql` i nadać
+istniejącemu kontu aplikacji tylko SELECT, INSERT na obu nowych tabelach.
+Co 3h pobierana jest rzeczywista prognoza Open-Meteo ICON-EU dla publicznej
+siatki Warszawy (52.23, 21.01, konfigurowalna); dokładne bajty odpowiedzi,
+czas odbioru UTC oraz 240 kwadransów (60h) są dopisywane atomowo do MariaDB.
+Czas wydania modelu nieznany. Status i błędy: zakładka Prognoza. Opcje:
+`weather_shadow_enabled`, `weather_latitude`, `weather_longitude`,
+`weather_interval_hours` (1–6h). Nie zmienia prognoz CO ani sterowania.

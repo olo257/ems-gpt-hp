@@ -305,11 +305,11 @@ class TestWorker(unittest.TestCase):
         self.assertEqual(s.get()["collector"],"MISSED_DEADLINE")
 
 class TestWeb(unittest.TestCase):
-    def request(self,path,method="GET",allowed="127.0.0.1",db=True,spool=None):
+    def request(self,path,method="GET",allowed="127.0.0.1",db=True,spool=None,weather_store=None):
         s=Status(spool);store=Mock();store.overview.return_value={};store.hourly.return_value=[]
         store.forecast_view.return_value={"batch":None,"steps":[],"resolution_minutes":15}
         if db:s.update(database="CONNECTED")
-        server=ThreadingHTTPServer(("127.0.0.1",0),make_handler(store,s,TZ,allowed_ip=allowed,clock=lambda:START))
+        server=ThreadingHTTPServer(("127.0.0.1",0),make_handler(store,s,TZ,allowed_ip=allowed,clock=lambda:START,weather_store=weather_store))
         thread=threading.Thread(target=server.serve_forever,args=(.01,),daemon=True);thread.start()
         try:
             url=f"http://127.0.0.1:{server.server_port}"+path
@@ -345,6 +345,22 @@ class TestWeb(unittest.TestCase):
             self.assertEqual(self.request("/api/status",m)[0],405)
         self.assertEqual(self.request("/api/status",allowed="172.30.32.2")[0],403)
         self.assertEqual(self.request("/../config.yaml")[0],404)
+    def test_weather_archive_endpoint_ingress_read_only(self):
+        weather=Mock();sid="a"*64
+        weather.snapshot.return_value={"metadata":{"snapshot_id":sid},"raw_response_base64":"YWJj","slots":[]}
+        p="/api/weather/snapshot?id="+sid
+        code,body,_=self.request(p,weather_store=weather,db=False)
+        self.assertEqual(code,200);self.assertEqual(json.loads(body)["metadata"]["snapshot_id"],sid)
+        weather.snapshot.assert_called_once_with(sid)
+        for path in ("/api/weather/snapshot",p+"&id="+sid,"/api/weather/snapshot?id=../../config.yaml"):
+            self.assertEqual(self.request(path,weather_store=weather)[0],400)
+        self.assertEqual(self.request(p,"POST",weather_store=weather)[0],405)
+        self.assertEqual(self.request(p,allowed="172.30.32.2",weather_store=weather)[0],403)
+        weather.snapshot.return_value=None
+        self.assertEqual(self.request(p,weather_store=weather)[0],404)
+        weather.snapshot.side_effect=RuntimeError("private error")
+        c,b,_=self.request(p,weather_store=weather);self.assertEqual(c,503);self.assertNotIn(b"private error",b)
+
     def test_api_query_validation_and_db_state(self):
         self.assertEqual(self.request("/api/history?hours=1")[0],400)
         self.assertEqual(self.request("/api/history?hours=24&hours=48")[0],400)

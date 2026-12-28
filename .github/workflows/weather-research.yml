@@ -1,0 +1,83 @@
+name: Weather research benchmark
+on:
+  push:
+    branches:
+      - research/weather-forecast-0.5.0
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    name: Research replay (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install research environment
+        run: python -m pip install . scipy
+      - name: Native architecture and causal model tests
+        run: |
+          test "$(uname -m)" = "${{ matrix.arch }}"
+          python -m unittest discover -s tests -p test_weather_research.py -v
+      - name: Run prediction and battery replay (synthetic only)
+        run: |
+          python -m benchmarks.weather_research --output weather_results.json
+          python -m benchmarks.weather_economics --output economics_results.json
+      - name: Validate benchmark completeness and invariants
+        run: |
+          python - <<'PY'
+          import json, math
+          with open("weather_results.json") as f:
+              w=json.load(f)
+          with open("economics_results.json") as f:
+              e=json.load(f)
+          assert w["research_only"] and not w["actuation"]
+          assert w["data_source"]=="SYNTHETIC_40D"
+          assert len(w["scenarios"])==3
+          assert {(s["seed"],s["weather_error_scale"],s["missing_data"]) for s in w["scenarios"]}=={(19,1.,False),(43,2.5,False),(19,1.,True)}
+          for s in w["scenarios"]:
+              assert len(s["issues"])==len(s["timings"])==6
+              m=s["ablation_A_B"]
+              if not s["missing_data"]:
+                  assert m["actual_slots"]==m["common_slots"]==1152
+                  assert all(math.isfinite(x["mae_kwh"]) for x in m["metrics"].values())
+              else:
+                  assert m["common_slots"]==0 and m["actual_slots"]>0
+              assert all(t["baseline_s"]>=0 and t["weather_s"]>=0 for t in s["timings"])
+          assert e["scope"]=="SYNTHETIC_LP_NOT_EMS_GPT_CORE"
+          assert not e["actuation"] and e["rce_is_synthetic"]
+          assert e["capacity_kwh"]==15 and e["power_kw"]==5
+          assert len(e["cases"])==2
+          for case in e["cases"]:
+              assert len(case["windows"])==6
+              for window in case["windows"]:
+                  metrics=window["metrics"]
+                  assert set(metrics)=={"A_0.4.12","B_weather","oracle_actual_HP"}
+                  for v in metrics.values():
+                      assert all(math.isfinite(x) for x in v.values())
+                      assert 15-1e-6<=v["min_soc_pct"]<=v["max_soc_pct"]<=100+1e-6
+                      assert abs(v["end_soc_pct"]-50)<1e-6
+                      assert v["import_kwh"]>=0 and v["export_kwh"]>=0
+                  assert metrics["oracle_actual_HP"]["cost_pln"]<=min(metrics[k]["cost_pln"] for k in ("A_0.4.12","B_weather"))+1e-5
+          print("Complete synthetic weather scenarios and independent battery replay; no production promotion.")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: weather-research-${{ matrix.arch }}
+          path: |
+            weather_results.json
+            economics_results.json
+          if-no-files-found: error
