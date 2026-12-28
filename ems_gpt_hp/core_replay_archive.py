@@ -242,6 +242,15 @@ class ReplayArchive(Store):
             raise ValueError("archive integrity mismatch")
         return raw
 
+    def audit_latest(self):
+        """One most recently archived record; separate from historical scan."""
+        with self.connection() as conn, conn.cursor() as cur:
+            cur.execute(f"""SELECT archived_at_utc,attempt_id,run_id FROM {TABLE}
+                ORDER BY archived_at_utc DESC,attempt_id DESC LIMIT 1""")
+            row = cur.fetchone()
+        return ((row["archived_at_utc"], row["attempt_id"]), row["attempt_id"],
+                row["run_id"]) if row else None
+
     def audit_window(self):
         """Bounded keyset scan of the current immutable archive, never raw SQL writes."""
         with self.connection() as conn,conn.cursor() as cur:
