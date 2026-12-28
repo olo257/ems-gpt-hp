@@ -144,6 +144,16 @@ function renderStatus(s){
   put("coreReplayPending",cr.pending==null?"—":fmt(cr.pending,0)+" / "+fmt(cr.oversized_pending,0));
   put("coreReplaySize",cr.compressed_bytes==null?"—":fmt(cr.compressed_bytes/1048576,2)+" MiB");
   put("coreReplayLast",date(cr.last_archived_utc));put("coreReplayError",cr.error_code||"Brak");
+  const ca=s.core_trace_audit||{},ao=ca.outcomes||{},ac=ca.calls||{},an=$("coreAuditState");
+  const al={WAITING:"Oczekiwanie",DISABLED:"Wyłączony",SCANNING:"Audyt w toku",CYCLE_COMPLETE:"Cykl zakończony — replay nadal niezwalidowany",COVERAGE_CHANGED:"Zakres zmienił się — ponowienie",EMPTY:"Brak śladów",RETRYING:"Ponawianie odczytu"};
+  const issues=(ao.VIOLATION||0)+(ao.INCOMPLETE_EVIDENCE||0)+(ao.INTEGRITY_ERROR||0);
+  an.className="notice "+(issues||["RETRYING","COVERAGE_CHANGED"].includes(ca.state)?"warn":ca.state==="CYCLE_COMPLETE"&&ca.checked>0?"ok":"");
+  an.textContent=al[ca.state]||"Oczekiwanie";
+  put("coreAuditChecked",ca.expected==null?"—":fmt(ca.checked,0)+" / "+fmt(ca.expected,0));
+  put("coreAuditPassed",ca.expected==null?"—":fmt(ao.CHECKS_PASSED||0,0));
+  put("coreAuditIssues",ca.expected==null?"—":[ao.VIOLATION||0,ao.INCOMPLETE_EVIDENCE||0,ao.INTEGRITY_ERROR||0].map(x=>fmt(x,0)).join(" / "));
+  put("coreAuditCalls",ca.expected==null?"—":fmt(Object.values(ac).reduce((a,b)=>a+b,0),0));
+  put("coreAuditLast",date(ca.checked_at_utc));
 }
 async function refresh(){
   const mine=++generation;

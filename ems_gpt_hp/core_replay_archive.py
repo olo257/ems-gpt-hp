@@ -242,6 +242,30 @@ class ReplayArchive(Store):
             raise ValueError("archive integrity mismatch")
         return raw
 
+    def audit_window(self):
+        """Bounded keyset scan of the current immutable archive, never raw SQL writes."""
+        with self.connection() as conn,conn.cursor() as cur:
+            cur.execute(f"SELECT archived_at_utc,attempt_id FROM {TABLE} "
+                        "ORDER BY archived_at_utc DESC,attempt_id DESC LIMIT 1")
+            row=cur.fetchone()
+            if row is None:return None,0
+            upper=(row["archived_at_utc"],row["attempt_id"])
+            cur.execute(f"SELECT COUNT(*) AS n FROM {TABLE} WHERE archived_at_utc<%s "
+                        "OR (archived_at_utc=%s AND attempt_id<=%s)",(upper[0],*upper))
+            return upper,int(cur.fetchone()["n"])
+
+    def audit_page(self,upper,after,limit):
+        if not 1<=limit<=8:raise ValueError("audit page limit")
+        where="(archived_at_utc<%s OR (archived_at_utc=%s AND attempt_id<=%s))"
+        params=[upper[0],*upper]
+        if after is not None:
+            where+=" AND (archived_at_utc>%s OR (archived_at_utc=%s AND attempt_id>%s))"
+            params += [after[0],*after]
+        with self.connection() as conn,conn.cursor() as cur:
+            cur.execute(f"SELECT archived_at_utc,attempt_id,run_id FROM {TABLE} WHERE {where} "
+                        "ORDER BY archived_at_utc,attempt_id LIMIT %s",(*params,limit))
+            return [((r["archived_at_utc"],r["attempt_id"]),r["attempt_id"],r["run_id"]) for r in cur.fetchall()]
+
     def summary(self,*,check_sizes=True):
         with self.connection() as conn,conn.cursor() as cur:
             cur.execute(f"""SELECT COUNT(*) AS archived,COALESCE(SUM(trace_quality='INPUT_EVIDENCE_PRESENT'),0) AS inputs_present,

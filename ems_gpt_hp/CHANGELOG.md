@@ -1,3 +1,9 @@
+# 0.5.5
+
+- Niezależny audyt zapisanych prób Core: bilanse PV/obciążenia, SOC, sprawność, limity mocy, okna i przeliczenie celu kosztowego.
+- Audyt tylko SELECT, porcjowany, bez danych surowych w WebUI; wyniki w pamięci. Nie identyfikuje ostatecznie wybranego planu ani nie potwierdza oszczędności.
+- DDL archiwum jawnie stosuje `utf8mb4_unicode_ci`, zgodnie ze źródłem Core. Bez automatycznej migracji.
+
 # 0.5.4
 - Opcjonalne archiwum oryginalnych opublikowanych śladów planera Core w MariaDB, kompresja gzip, SHA-256 i odrębny kolektor INSERT-only. Domyślnie wyłączone do zatwierdzonego przygotowania tabeli i grantów.
 - Kontrola obecności wejść ekonomicznych, siatki UTC oraz dowodów optymalizatora; pełny replay pozostaje NOT_VALIDATED. Status w WebUI, limit rozmiaru i przyrostowy backlog.

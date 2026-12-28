@@ -16,11 +16,12 @@ class MariaDBIntegration(unittest.TestCase):
           password="test-root-only",database="ems_gpt_hp_ci",autocommit=True)
         root=Path(__file__).resolve().parents[1]/"ems_gpt_hp/sql"
         with cls.admin.cursor() as c:
+            c.execute("ALTER DATABASE ems_gpt_hp_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_uca1400_ai_ci")
             c.execute("""CREATE TABLE ems_gpt_planner_traces (
                 attempt_id VARCHAR(36) PRIMARY KEY, run_id VARCHAR(36) NULL,
                 created_at DATETIME(6) NOT NULL, status VARCHAR(24) NOT NULL,
                 trace_json LONGTEXT NOT NULL, ungranted_sentinel VARCHAR(32) NULL,
-                INDEX ix_planner_traces_time(created_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""")
+                INDEX ix_planner_traces_time(created_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci""")
             c.execute("CREATE TABLE ems_gpt_hp_schedule (id INT PRIMARY KEY, sentinel INT)")
             c.execute("INSERT INTO ems_gpt_hp_schedule VALUES (1,123)")
             c.execute("CREATE TABLE ems_gpt_core_slot_calendar (slot_id VARCHAR(32) PRIMARY KEY, slot_start_utc DATETIME(6) UNIQUE)")
@@ -385,6 +386,15 @@ class MariaDBIntegration(unittest.TestCase):
             self.assertEqual(archive.summary()["pending"],1)
             self.assertEqual(archive.summary()["oversized_pending"],1)
             self.assertEqual(archive.pending(),[])
+            upper,count=archive.audit_window()
+            self.assertEqual(count,2)
+            first=archive.audit_page(upper,None,1)
+            second=archive.audit_page(upper,first[0][0],1)
+            self.assertEqual({first[0][1],second[0][1]},{a,b})
+            self.assertEqual(archive.audit_page(upper,second[0][0],1),[])
+            from ems_gpt_hp.core_trace_audit import audit_trace
+            self.assertEqual(audit_trace(archive.read_verified(a),a,run)["outcome"],"INCOMPLETE_EVIDENCE")
+
             with archive.connection() as conn,conn.cursor() as cur:
                 cur.execute(f"SELECT raw_sha256,archived_at_utc,source_created_at FROM {TABLE} WHERE attempt_id=%s",(a,))
                 saved=cur.fetchone()

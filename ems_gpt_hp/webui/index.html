@@ -168,6 +168,16 @@
           <div><dt>Ostatni zapis UTC (czas lokalny)</dt><dd id="coreReplayLast">—</dd></div>
           <div><dt>Ostatni błąd</dt><dd id="coreReplayError">—</dd></div>
         </dl>
+        <h3>Kontrola zapisanych prób optymalizacji</h3>
+        <p id="coreAuditState" class="notice" role="status">Oczekiwanie na audyt.</p>
+        <dl class="stats">
+          <div><dt>Sprawdzone ślady / zakres cyklu</dt><dd id="coreAuditChecked">—</dd></div>
+          <div><dt>Zgodne z zakresem kontroli</dt><dd id="coreAuditPassed">—</dd></div>
+          <div><dt>Naruszenia / niepełne dowody / integralność</dt><dd id="coreAuditIssues">—</dd></div>
+          <div><dt>Sprawdzone próby optymalizacji</dt><dd id="coreAuditCalls">—</dd></div>
+          <div><dt>Ostatni odczyt</dt><dd id="coreAuditLast">—</dd></div>
+        </dl>
+        <p class="footnote">Kontrola fizyczna i kosztowa poszczególnych prób, nie dowód wyboru ostatecznego planu ani jego optymalności. Wyniki cyklu w pamięci, po restarcie ponowne sprawdzenie.</p>
         <p class="footnote">Archiwum oryginalnych śladów planera. Nie jest wynikiem walidacji ekonomicznej, nie wylicza oszczędności. Źródło przechowuje ślady 7 dni; bez nadpisywania i bez kasowania archiwum.</p>
       </article>
     </section>
