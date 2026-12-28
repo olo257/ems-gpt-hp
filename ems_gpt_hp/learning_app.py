@@ -24,6 +24,7 @@ from .model_shadow import ShadowWorker, ShadowStore
 from .weather_shadow import WeatherSettings, WeatherStore, WeatherWorker, read_utc
 from .core_replay_archive import ReplayArchive, ReplayWorker
 from .core_trace_audit import AuditWorker
+from .core_economic_replay import EconomicReplayWorker
 
 EQUIPMENT="Inverter heat pump"
 INGRESS_IP="172.30.32.2"
@@ -448,8 +449,9 @@ def main():
     shadow=ShadowWorker(opts,store,weather_store,shadow_store,status,stop)
     replay=ReplayWorker(opts.core_replay_enabled,ReplayArchive(opts.database),status,stop)
     audit=AuditWorker(opts.core_replay_enabled,ReplayArchive(opts.database),status,stop)
+    economic_replay=EconomicReplayWorker(opts.core_replay_enabled,ReplayArchive(opts.database),status,stop)
     threads=[threading.Thread(target=w.loop,daemon=True,name=name) for w,name in
-             ((collector,"hp-collector"),(writer,"hp-sql-writer"),(research,"hp-research"),(monitor,"hp-continuity"),(recovery,"hp-recorder-recovery"),(room_recovery,"hp-room-recovery"),(weather,"hp-weather-shadow"),(shadow,"hp-model-shadow"),(replay,"hp-core-replay-archive"),(audit,"hp-core-trace-audit"))]
+             ((collector,"hp-collector"),(writer,"hp-sql-writer"),(research,"hp-research"),(monitor,"hp-continuity"),(recovery,"hp-recorder-recovery"),(room_recovery,"hp-room-recovery"),(weather,"hp-weather-shadow"),(shadow,"hp-model-shadow"),(replay,"hp-core-replay-archive"),(audit,"hp-core-trace-audit"),(economic_replay,"hp-core-economic-replay"))]
     server=ThreadingHTTPServer(("0.0.0.0",8099),make_handler(store,status,opts.timezone,weather_store=weather_store,shadow_store=shadow_store,weather_settings=opts.weather))
     def shutdown(*_):
         stop.set()

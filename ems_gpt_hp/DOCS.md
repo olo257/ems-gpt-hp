@@ -321,3 +321,29 @@ Brak nowych tabel, GRANT, zmian wcześniejszych rekordów lub sterowania.
 ### Konfiguracja instalacji
 
 Domyślne encje przykładowe należy zastąpić lokalnym mapowaniem HA. Dla nowej instalacji archiwizacja pogody jest wyłączona do chwili ustawienia właściwej lokalizacji i jej jawnego włączenia. Istniejące zapisane opcje dodatku zachowują pierwszeństwo.
+
+
+### Replay ekonomiczny 0.5.8 — tylko shadow
+
+Dla najnowszego niezmiennego archiwum Core 0.41.8 niezależny solver
+NumPy wylicza optimum na zapisanym horyzoncie i siatce SOC, używając
+pełnego zestawu związanych argumentów solvera. Porównujemy wynik celu,
+końcowy SOC oraz cel przy IDENTYCZNYM końcowym SOC (nie jest to suma
+oszczędności). Przeliczenie kontroluje okna, limity, rezerwę, wymagany
+SOC, pełną objętość BUY, cele i fallback, priorytet PV i fizyczne
+dostawy do obciążenia. Oddzielnie saldo zakupu/sprzedaży, degradacja
+i kara marży. Różnice wymagają analizy; brak dowodów nie oznacza zera.
+
+Wymagany unikalny znacznik publikacji, zgodny odczyt 7 pól SQL,
+poprawny audyt wybranego wywołania, wersja Core i deklarowane
+fingerprinty. Rejestrowane w `GET /api/status` jako
+`core_economic_replay`; schema SQL i uprawnienia bez zmian. Wyłącznie
+SELECT istniejącego archiwum, jeden nowy ślad co minutę, wyniki w RAM.
+Limit 12 s i 110 mln potencjalnych przejść, porcje do 100 tys. komórek;
+przekroczenie budżetu oznacza UNAVAILABLE, bez zmian planu.
+
+Scope SELECTED_FORECAST_OPTIMIZER — nie replay całego procesu
+planistycznego (alternatywy polityki, decyzje PPD, wykonanie urządzeń
+i późniejsze rzeczywiste ceny/pomiary wymagają osobnych dowodów).
+Nie promujemy żadnego modelu HP ani nie wyliczamy oszczędności
+rzeczywistych z prognoz. Core zachowuje pełne sterowanie.
