@@ -73,7 +73,7 @@ rzeczywistych zdarzeń między odczytami.
 
 ## WebUI oraz tryb uczenia
 
-Temperatura salonu z lokalnie skonfigurowanego `sensor.example_room_temperature`: panel pokazuje ostatnią poprawną wartość HA z faktycznym czasem raportu. Przy zdarzeniowym raportowaniu ZHA poprawny stan HA pozostaje dopuszczony do uczenia do 12 godzin od ostatniego raportu (włącznie); panel pokazuje czas faktycznego raportu i stan utrzymany bez nowego raportu Zigbee. W jakości próbki zachowujemy wiek, limit i dowód pochodzenia stanu. Dopiero po przekroczeniu 12 godzin ostatnia znana wartość jest widoczna wyłącznie na panelu, z wykluczeniem z uczenia. Każdy odczyt musi pochodzić z bieżącego zapytania do HA; brak encji lub stan niedostępny nie jest uzupełniany cache'em. Nie przeliczamy ani nie nadpisujemy wcześniejszych próbek. Braki, błędna jednostka, niepoprawne wartości i przyszły timestamp nadal są odrzucane. Nie zmieniono progu świeżości pozostałych kanałów ani schematu SQL.
+Temperatura salonu z lokalnie skonfigurowanego `sensor.example_room_temperature`: poprawny stan HA może być utrzymany bez zmiany przez wiele dni i nadal jest dopuszczony do uczenia. Zachowujemy faktyczny czas ostatniego raportu oraz oznaczenie stanu utrzymanego; nie traktujemy go jako nowego pomiaru Zigbee. Odrzucamy brak encji, stan `unknown`/`unavailable`, błędną jednostkę, niepoprawną wartość i timestamp z przyszłości. W odzysku Recorder stała wartość obowiązuje do zarejestrowanej zmiany lub stanu niepoprawnego; nie ma limitu wieku. Progi świeżości pozostałych kanałów i schemat SQL nie zmieniają się.
 
 - Monitor: temperatury, moc cieplna/elektryczna, częstotliwość sprężarki,
   przepływ, tryb, energia CO i CWU, pokrycie doby; wykresy godzinowe.
@@ -179,7 +179,7 @@ zdarzeń zapisanych w Recorder. Defrost i grzałki zachowują własne tryby.
 Taki kwadrans ma trwałe źródło `HA_RECORDER_5MIN_FLAG_BRIDGED` (istniejąca
 kolumna source; bez DDL/GRANT). Oznaczenie nie potwierdza świeżości Zigbee:
 kanał salonu pozostaje pusty w takim rekordzie, a widok uczenia wykorzystuje
-oryginalny poprawny pomiar albo niezależny odzysk salonu z regułą 12 h. WebUI pokazuje liczbę takich rekordów w
+oryginalny poprawny pomiar albo niezależny odzysk salonu z potwierdzeniem ciągłego stanu. WebUI pokazuje liczbę takich rekordów w
 40-dniowym oknie. Pełne oryginalne odczyty nadal mają pierwszeństwo, a
 przyrost odzyskanej historii ponawia uczenie. Prognoza zachowuje dotychczasowe
 zasady i interwały. Przy cofnięciu do 0.4.8 nowe rekordy pozostają w bazie,
@@ -244,10 +244,11 @@ Odzysk niezależny od odzysku CO, co 15 min, maksymalnie sześć pełnych godzin
 cykl; to samo ustawienie zakresu (domyślnie 24 pełne zamknięte godziny z buforem
 15 min dla Recordera) i przełącznik odzysku. Każdy kwadrans wymaga trzech
 natywnych 5-minutowych średnich HA, a godzina dodatkowo natywnej średniej
-godzinowej i dwunastu średnich 5-min. W całym przedziale musi istnieć udokumentowany
-poprawny stan salonu bez przerw unavailable/unknown i wieku przekraczającego
-12 h względem rzeczywistego zdarzenia Recorder. Syntetyczny stan początkowy
-API historii nie odświeża wieku. Jeśli Recorder nie przechował potwierdzenia
+godzinowej i dwunastu średnich 5-min. W całym przedziale Recorder musi potwierdzać poprawny stan salonu bez
+przejść do unavailable/unknown. Niezmienność stanu przez wiele dni jest
+dopuszczalna; nie stosujemy limitu wieku. Stan początkowy zwrócony na
+granicy zapytania służy wyłącznie jako bazowa wartość utrzymana, nie jako
+nowy raport urządzenia. Jeśli Recorder nie przechował potwierdzenia
 nowego raportu bez zmiany wartości, odzysk jest konserwatywnie odrzucany.
 
 Oryginalny poprawny pokój ma pierwszeństwo, uzupełniamy tylko brak w kopii
@@ -257,7 +258,7 @@ Dane CO/CWU, licznik próbek, jakość oryginalnego wiersza i wskaźnik ciągło
 pozostają bez zmian. Model badawczy ponawia uczenie po odzyskaniu kwadransów.
 Pokrycie salonu w panelu to liczba kwadransów z poprawną temperaturą w 24
 zamkniętych godzinach, osobno live i Recorder; nie oznacza kompletności CO
-ani gotowości do kalibracji. Historia 40 dni i limit 12 h odczytu bieżącego bez zmian.
+ani gotowości do kalibracji. Historia 40 dni pozostaje bez zmian; stały poprawny stan salonu nie wygasa czasowo.
 
 ## Open-Meteo — archiwum shadow (0.5.0)
 
@@ -275,7 +276,7 @@ Czas wydania modelu nieznany. Status i błędy: zakładka Prognoza. Opcje:
 ## 0.5.1 — porównania CO i stały stan salonu
 
 Jeżeli brakuje statystyk 5-min, lecz Recorder potwierdza ciągły identyczny
-stan temperatury bez błędów i w granicy 12 h, odzysk zapisuje osobne
+stan temperatury bez błędów i bez limitu czasu, odzysk zapisuje osobne
 pochodzenie HA_ROOM_RECORDER_HELD. Nie oznacza to nowego odczytu czujnika.
 Oryginalne pomiary są nadrzędne.
 
