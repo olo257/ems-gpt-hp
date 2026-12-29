@@ -26,11 +26,11 @@ własne tabele w bazie EMS-GPT. Nie jest sterownikiem i nie optymalizuje harmono
 
 - Niezależny odzysk brakującej temperatury salonu z Recordera, nawet gdy pomiary CO są kompletne.
 - Osobna, append-only tabela `ems_gpt_hp_room_history` (DBA: `sql/room_history.sql`, SELECT + INSERT). Bez zmian oryginalnych próbek, energii, Core i sterowania.
-- W WebUI osobna kompletność temperatury w 24 zamkniętych godzinach, źródło historyczne odróżnione od live. Odczyt bieżący nadal ważny do 12 h; odzysk wymaga rzeczywistych zdarzeń HA i pełnych statystyk 5-minutowych.
+- W WebUI osobna kompletność temperatury w 24 zamkniętych godzinach, źródło historyczne odróżnione od live. Niezmienny poprawny stan salonu nie wygasa czasowo; odzysk wymaga potwierdzenia ciągłego stanu i pełnych statystyk 5-minutowych albo jawnego źródła held-state.
 
 ## Nowość 0.4.7
 
-- Limit ważności temperatury salonu wydłużony z 6 do 12 h (włącznie); pozostałe zasady bez zmian.
+- Stała temperatura salonu pozostaje ważna bez limitu wieku; pozostałe kanały zachowują własne progi.
 
 ## Nowość 0.4.6
 
