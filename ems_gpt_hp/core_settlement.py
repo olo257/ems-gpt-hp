@@ -30,7 +30,7 @@ NUMERIC = ("grid_power_w", "pv_power_w", "load_power_w", "battery_charge_power_w
            "battery_discharge_power_w", "soc_pct", "hp_heat_consumption_w",
            "dhw_power_w", "hp_cool_consumption_w", "rce_buy_pln_kwh", "rce_sell_pln_kwh")
 PAGE = 4
-LOOKBACK = timedelta(hours=48)
+LOOKBACK = timedelta(hours=168)
 LAG = timedelta(minutes=5)
 INTERVAL = 60
 MAX_SECONDS = 12
