@@ -161,7 +161,7 @@ class BrowserSmoke(unittest.TestCase):
                     self.assertIn("420 min temu",page.locator("#roomStatus").inner_text())
                     self.assertNotIn("nie do uczenia",page.locator("#roomStatus").inner_text())
                     self.assertFalse(page.locator("#roomStatus").evaluate("el=>el.classList.contains('stale')"))
-                    # Above twelve hours it remains visible, display-only.
+                    # A multi-day held room state remains a valid learning input.
                     store.overview.return_value["latest_sample"]={**sample,"room":21.5,"numeric_present":14,
                          "quality":{"issues":{},"room_report":{
                            "entity_id":"sensor.room","value_c":21.5,
