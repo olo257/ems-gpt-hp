@@ -1,3 +1,9 @@
+## 0.5.13
+- Usunięcie limitu 12 h poprawnego bieżącego stanu salonu i historii Recorder. Wiek raportu ma wyłącznie znaczenie diagnostyczne.
+- Uznawanie potwierdzonego stanu początkowego HA (także syntetycznej granicy historii) bez udawania nowego raportu czujnika.
+- Odzysk pozostaje INSERT-only, bez zastępowania oryginałów i bez mostkowania rzeczywistych stanów unknown/unavailable. Pozostałe kanały i zakres skanowania bez zmian.
+- Testy wielodniowej stałości, granic przedziału, nieprawidłowych danych, agregacji i WebUI.
+
 ## 0.5.10
 - Independent read-only 168-hour settlement analysis in a separate shadow worker, refreshed every 15 minutes using the existing immutable archive and bounded consistent reads.
 - Matched-quarter market-cost decomposition, actual-vs-forecast conditioning (heat/cooling excludes DHW), PV errors, sampled end-SOC error, and descriptive PPD groups.

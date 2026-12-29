@@ -21,7 +21,6 @@ NUMERIC=tuple(UNITS)
 FLAGS=EVENT_KEYS
 ALLOWED_KEYS=NUMERIC+FLAGS
 HP_CHANNELS={"outdoor","inlet","outlet","flow","freq","heat","electric","dhw","cool"}
-ROOM_MAX_REPORT_AGE_SECONDS=12*3600
 ENTITY_PATTERN=re.compile(r"^(sensor|binary_sensor|switch)\.[a-z0-9_]+$")
 
 def aware(value):
@@ -130,19 +129,19 @@ def decode_snapshot(states,mapping,captured):
                     if ts.tzinfo is None:
                         raise ValueError("timestamp without timezone")
                     age=(captured-ts.astimezone(UTC)).total_seconds()
-                    # ZHA reports may be event-driven: the current, valid HA
-                    # room state can be held for up to twelve hours. It is not a
-                    # fresh physical Zigbee report each minute. Keep the actual
-                    # report timestamp and explicit evidence in quality_json.
-                    max_age=ROOM_MAX_REPORT_AGE_SECONDS if key=="room" else 300 if key in HP_CHANNELS else 3600
+                    # ZHA is event-driven. A valid current room state from HA
+                    # remains valid regardless of report age. Age is diagnostic,
+                    # not a freshness gate or a manufactured Zigbee report.
+                    # All other channels retain their existing age limits.
+                    max_age=None if key=="room" else 300 if key in HP_CHANNELS else 3600
                     if key=="room" and age>=-30:
                         room_report={"entity_id":mapping[key],"value_c":v,
                                      "reported_at_utc":ts.astimezone(UTC).isoformat(),
                                      "age_seconds":max(0,age),
-                                     "fresh_for_learning":age<=max_age,
+                                     "fresh_for_learning":True,
                                      "max_age_seconds":max_age,
                                      "state_evidence":"RECENT_HA_REPORT" if age<60 else "HELD_HA_STATE"}
-                    if age < -30 or age > max_age:
+                    if age < -30 or (max_age is not None and age > max_age):
                         reason="STALE_OR_FUTURE";v=None
                 except (ValueError,TypeError,AttributeError):
                     if reason is None: reason="INVALID_OR_UNAVAILABLE"
