@@ -6,7 +6,7 @@ The directory lives in the add-on's persistent /data, never in the image layer.
 """
 from collections import deque
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timedelta
 import json
 import os
 import tempfile
@@ -16,6 +16,7 @@ from .learning_store import FIELDS
 
 SPOOL_PATH = '/data/hp-outbox-v1'
 MAX_PENDING = 14 * 24 * 60  # cap, never evict unacknowledged observations
+ACK_RETENTION = timedelta(days=14)  # restore window for a DB backup older than /data
 
 class SpoolFull(RuntimeError):
     pass
@@ -66,6 +67,8 @@ class FileSpool:
         if not isinstance(capacity,int) or capacity<1:raise ValueError('outbox capacity')
         self.path=Path(path);self.capacity=capacity;self.lock=threading.RLock()
         self.path.mkdir(mode=0o700,parents=True,exist_ok=True)
+        self.archive=self.path/'acknowledged'
+        self.archive.mkdir(mode=0o700,exist_ok=True)
         _sync_dir(self.path.parent)
         self.checkpoint=self.path/'settled.json';self.settled=None;self.broken=False
         if self.checkpoint.exists():
@@ -86,6 +89,32 @@ class FileSpool:
         for p in self.path.glob('.tmp-*'):p.unlink()
         _sync_dir(self.path)
         self.pending=deque(sorted(entries));self.sample_count=sum(e[2] for e in entries)
+        self._prune_archive()
+
+    def _prune_archive(self):
+        files=sorted(self.archive.glob('*-sample.json'))
+        if not files:return
+        newest=max(aware(datetime.strptime(p.stem[:-7],'%Y%m%dT%H%MZ')) for p in files)
+        cutoff=newest-ACK_RETENTION
+        changed=False
+        for p in files:
+            minute=aware(datetime.strptime(p.stem[:-7],'%Y%m%dT%H%MZ'))
+            if minute<cutoff:
+                p.unlink();changed=True
+        if changed:_sync_dir(self.archive)
+
+    def acknowledged_samples(self):
+        """Return retained committed payloads for reconciliation after DB restore."""
+        with self.lock:
+            rows=[]
+            for path in sorted(self.archive.glob('*-sample.json')):
+                stamp=path.stem[:-7]
+                minute=aware(datetime.strptime(stamp,'%Y%m%dT%H%MZ'))
+                entry=json.loads(path.read_text(encoding='utf-8'))
+                if aware(entry['minute'])!=minute or entry['sample'] is None:
+                    raise ValueError('acknowledged outbox record mismatch')
+                rows.append((minute,_sample(entry['sample'],minute)))
+            return rows
 
     def last_attempted(self):
         with self.lock:return self.pending[-1][0] if self.pending else self.settled
@@ -137,7 +166,16 @@ class FileSpool:
             except OSError:
                 self.broken=True;raise
             self.settled=minute;self.pending.popleft();self.sample_count-=int(is_sample)
-            # After the durable checkpoint the file may safely survive a crash.
-            # Leaving it on an unlink failure is safe; startup cleans it up.
-            try:path.unlink();_sync_dir(self.path)
-            except OSError:pass
+            # Retain committed payloads so a restored older MariaDB snapshot can
+            # be repaired from /data. Gap markers need no DB replay.
+            try:
+                if is_sample:
+                    os.replace(path,self.archive/path.name)
+                    _sync_dir(self.path);_sync_dir(self.archive)
+                    self._prune_archive()
+                else:
+                    path.unlink();_sync_dir(self.path)
+            except OSError:
+                # The durable SQL commit and checkpoint remain authoritative.
+                # Startup reconciliation can replay the archive if move completed.
+                pass
