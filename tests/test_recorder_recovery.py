@@ -5,7 +5,8 @@ from contextlib import nullcontext
 from datetime import timedelta,datetime
 from types import SimpleNamespace
 from unittest.mock import Mock,patch
-from ems_gpt_hp.recorder_recovery import RecorderReader, RecoveryWorker, recover_rows, STATS, MAX_HOURS, request_json
+from ems_gpt_hp.recorder_recovery import (RecorderReader, RecoveryWorker, recover_rows, STATS,
+                                         MAX_HOURS, request_json, room_window_valid, held_room_value)
 from ems_gpt_hp.learning_app import Status
 from ems_gpt_hp.learning_store import Store,DBConfig,RecoverySchemaMissing,merge_history
 from ems_gpt_hp.learning_data import aggregate_slot
@@ -35,6 +36,22 @@ def reader(request=read_reply):
     return RecorderReader("test",MAPPING,request=request,state_reader=lambda *_:states(START))
 
 class RecoveryRows(unittest.TestCase):
+    def test_unchanged_room_state_is_valid_for_days_but_invalid_states_break_it(self):
+        start_ms=int(START.timestamp()*1000)
+        old=[(start_ms-3*24*3600*1000,21.0)]
+        self.assertTrue(room_window_valid(old,start_ms,start_ms+3600000))
+        self.assertEqual(held_room_value(old,start_ms,start_ms+3600000),21.0)
+        interrupted=old+[(start_ms+1800000,None)]
+        self.assertFalse(room_window_valid(interrupted,start_ms,start_ms+3600000))
+        self.assertIsNone(held_room_value(interrupted,start_ms,start_ms+3600000))
+
+    def test_room_reader_uses_requested_start_as_held_state_boundary(self):
+        five,hourly,events=reader().room_window(START)
+        self.assertTrue(events)
+        room=events[0]
+        self.assertEqual(room[0][0],int(START.timestamp()*1000))
+        self.assertEqual(room[0][1],21.0)
+
     def test_native_service_contract_and_whitelist(self):
         req=Mock(side_effect=read_reply)
         d,e=reader(req).window(START)
