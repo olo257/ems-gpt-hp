@@ -87,7 +87,7 @@ class TestSnapshot(unittest.TestCase):
             self.assertTrue(meta["fresh_for_learning"])
             self.assertIsNone(meta["max_age_seconds"])
             self.assertEqual(meta["age_seconds"],age)
-    def test_room_stable_full_quarter_and_expiration_midquarter(self):
+    def test_room_stable_full_quarter_through_multi_day_hold(self):
         # The HP channels remain fresh; room keeps the same original report.
         for start_age,expected in ((11*3600,21),(43200-14*60,21),(43200-13*60,21),(3*86400,21)):
             rows=[self._room_at_age(start_age+60*i,at=START+i*timedelta(minutes=1)) for i in range(15)]
