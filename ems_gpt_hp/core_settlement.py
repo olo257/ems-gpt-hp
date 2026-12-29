@@ -299,8 +299,9 @@ def summarize(rows,start,end):
 
 
 class SettlementWorker:
-    def __init__(self,enabled,store,status,stop,*,clock=now,monotonic=time.monotonic):
+    def __init__(self,enabled,store,status,stop,*,lookback=LOOKBACK,clock=now,monotonic=time.monotonic):
         self.enabled,self.store,self.status,self.stop=enabled,store,status,stop
+        self.lookback=lookback
         self.clock,self.monotonic=clock,monotonic
         self.next=self.cursor=None
         self.reasons=Counter()
@@ -315,7 +316,7 @@ class SettlementWorker:
         if not self.enabled or self.stop.is_set() or self.next is not None and t<self.next:return
         self.next=t+timedelta(seconds=INTERVAL)
         end=(t-LAG).replace(minute=((t-LAG).minute//15)*15,second=0,microsecond=0)
-        start=end-LOOKBACK
+        start=end-self.lookback
         if self.cursor is None or self.cursor<start:
             self.cursor=end
             self.reasons.clear()
