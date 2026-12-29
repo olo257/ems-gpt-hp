@@ -50,18 +50,28 @@ class OutboxTests(unittest.TestCase):
         with self.assertRaises(ValueError):self.spool.append(START,None)
         self.assertIsNotNone(self.spool.peek()[1])
 
-    def test_crash_after_checkpoint_before_unlink_is_idempotent(self):
-        self.spool.append(START,minutes(n=1)[0])
-        original=Path.unlink
-        def fail_only_sample(path,*args,**kwargs):
-            if path.name.endswith('-sample.json'):raise OSError('simulated crash before unlink')
-            return original(path,*args,**kwargs)
-        with patch.object(Path,'unlink',fail_only_sample):self.spool.acknowledge(START)
+    def test_acknowledged_samples_are_retained_for_restore_reconciliation(self):
+        sample=minutes(n=1)[0]
+        self.spool.append(START,sample)
+        self.spool.acknowledge(START)
         self.assertEqual(self.spool.view()['pending_minutes'],0)
-        self.assertEqual(len(list(self.path.glob('*-sample.json'))),1)
-        restored=FileSpool(self.path)
-        self.assertEqual(restored.last_attempted(),START);self.assertIsNone(restored.peek())
-        self.assertEqual(len(list(self.path.glob('*-sample.json'))),0)
+        self.assertEqual(list(self.path.glob('*-sample.json')),[])
+        self.assertEqual(FileSpool(self.path).acknowledged_samples(),[(START,sample)])
+
+    def test_checkpointed_sample_survives_restart_before_archive_move(self):
+        sample=minutes(n=1)[0]
+        self.spool.append(START,sample)
+        original=Path.unlink
+        def fail_checkpoint_cleanup(path,*args,**kwargs):
+            if path.name.endswith('-sample.json'):raise OSError('simulated interruption')
+            return original(path,*args,**kwargs)
+        # Simulate the legacy checkpoint plus a sample file left at the root.
+        from ems_gpt_hp.learning_spool import _atomic_json
+        _atomic_json(self.spool.checkpoint,{'minute':START.isoformat()})
+        with patch.object(Path,'unlink',fail_checkpoint_cleanup):
+            restored=FileSpool(self.path)
+        self.assertEqual(restored.view()['pending_minutes'],0)
+        self.assertEqual(restored.acknowledged_samples(),[(START,sample)])
 
     def test_restart_cleans_only_unpublished_temporary(self):
         self.spool.append(START,minutes(n=1)[0]);(self.path/'.tmp-unpublished').write_text('{')
