@@ -204,9 +204,13 @@ class SQLWriter:
         if not self.options.database.password:
             self._error("DB_PASSWORD","WAITING_DB_PASSWORD");return
         if not self.schema_ready:
-            try:self.store.check_schema()
+            try:
+                self.store.check_schema()
+                restored=self.store.reconcile_archived_samples(self.spool.acknowledged_samples())
             except Exception:
                 self._error("SCHEMA_OR_CONNECTION_ERROR","SCHEMA_OR_CONNECTION_ERROR");return
+            if isinstance(restored,int) and restored:
+                LOG.warning("HP SQL restore reconciliation inserted missing archived samples count=%d",restored)
             self.schema_ready=True
             settled=self.spool.view()["settled_minute_utc"]
             self.status.update(database="CONNECTED",finalized_minute_utc=settled.isoformat() if settled else None)
