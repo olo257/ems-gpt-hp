@@ -30,7 +30,7 @@ NUMERIC = ("grid_power_w", "pv_power_w", "load_power_w", "battery_charge_power_w
            "battery_discharge_power_w", "soc_pct", "hp_heat_consumption_w",
            "dhw_power_w", "hp_cool_consumption_w", "rce_buy_pln_kwh", "rce_sell_pln_kwh")
 PAGE = 4
-LOOKBACK = timedelta(hours=48)
+LOOKBACK = timedelta(hours=168)
 LAG = timedelta(minutes=5)
 INTERVAL = 60
 MAX_SECONDS = 12
@@ -299,8 +299,9 @@ def summarize(rows,start,end):
 
 
 class SettlementWorker:
-    def __init__(self,enabled,store,status,stop,*,clock=now,monotonic=time.monotonic):
+    def __init__(self,enabled,store,status,stop,*,lookback=LOOKBACK,clock=now,monotonic=time.monotonic):
         self.enabled,self.store,self.status,self.stop=enabled,store,status,stop
+        self.lookback=lookback
         self.clock,self.monotonic=clock,monotonic
         self.next=self.cursor=None
         self.reasons=Counter()
@@ -315,7 +316,7 @@ class SettlementWorker:
         if not self.enabled or self.stop.is_set() or self.next is not None and t<self.next:return
         self.next=t+timedelta(seconds=INTERVAL)
         end=(t-LAG).replace(minute=((t-LAG).minute//15)*15,second=0,microsecond=0)
-        start=end-LOOKBACK
+        start=end-self.lookback
         if self.cursor is None or self.cursor<start:
             self.cursor=end
             self.reasons.clear()

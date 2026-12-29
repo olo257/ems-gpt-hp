@@ -377,7 +377,7 @@ obliczamy osobno dla dodatniej i ujemnej mocy sieci (bez kwadransowego
 netowania), a plan uwzględnia finalną alokację PV przez PPD. Ceny
 muszą odpowiadać wszystkim minutom; brak ceny nie jest zerem.
 
-Co minutę najwyżej cztery kwadranse z ostatnich 48 h (od najnowszych); tylko poprawne
+Co minutę najwyżej cztery kwadranse z ostatnich 168 h (od najnowszych); tylko poprawne
 dowody INSERT-only z kanonicznym JSON i SHA-256, brakujące ponawiane.
 Podsumowanie ostatnich 24 h zawiera tylko wspólne zweryfikowane kwadranse,
 licznik pokrycia i przyczyny odrzuceń. Brak danych nie jest sumą zero.
