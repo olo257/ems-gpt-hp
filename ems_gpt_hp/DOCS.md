@@ -112,7 +112,9 @@ poświadczenia ani token. Kolejka nie jest drugą bazą danych i nie wymaga SQLi
 Cztery wątki: odczyt, niezależny zapis SQL FIFO, prace badawcze i kontrola ciągłości SQL.
 Writer ponawia błędy co 15 s, w zdrowym stanie sprawdza kolejkę co 2 s i przetwarza do 120 minut na cykl.
 Po zatwierdzeniu transakcji niezmienny klucz UTC pozwala bezpiecznie powtórzyć zapis po utracie odpowiedzi.
-Writer dopiero wtedy utrwala lokalne potwierdzenie i usuwa plik; restart wznawia kolejkę w tej samej kolejności.
+Writer utrwala lokalne potwierdzenie; próbki zachowuje dodatkowo w katalogu `acknowledged` przez 14 dni,
+a znaczniki braków usuwa. Po starcie sprawdza próbki archiwalne względem MariaDB i dopisuje brakujące
+wyłącznie przez istniejący INSERT-only. To pozwala odtworzyć bazę cofniętą w czasie względem `/data`.
 Brak odczytu HA lub opóźniona próba daje znacznik braku (bez fałszywych danych).
 Watermark przesuwa się dopiero po rozliczeniu starszych wpisów; zamykanie kwadransów czeka na writer.
 Nie powielamy pomiaru, nie zmieniamy progu świeżości, zasad 15/15 ani źródeł historii.
