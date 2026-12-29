@@ -209,7 +209,7 @@ class SQLWriter:
                 restored=self.store.reconcile_archived_samples(self.spool.acknowledged_samples())
             except Exception:
                 self._error("SCHEMA_OR_CONNECTION_ERROR","SCHEMA_OR_CONNECTION_ERROR");return
-            if restored:
+            if isinstance(restored,int) and restored:
                 LOG.warning("HP SQL restore reconciliation inserted missing archived samples count=%d",restored)
             self.schema_ready=True
             settled=self.spool.view()["settled_minute_utc"]
