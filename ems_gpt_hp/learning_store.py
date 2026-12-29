@@ -194,6 +194,27 @@ class Store:
             _insert(cur,"samples",row,immutable=True)
             return cur.rowcount
 
+    def reconcile_archived_samples(self,archived):
+        """Restore retained /data samples absent from a rolled-back DB backup.
+
+        One bounded SELECT checks the archive range; only missing rows are
+        inserted with the existing immutable INSERT-only contract.
+        """
+        rows=list(archived)
+        if not rows:return 0
+        rows.sort(key=lambda item:item[0])
+        start=rows[0][0];end=rows[-1][0]+MINUTE
+        with self.connection() as conn,conn.cursor() as cur:
+            cur.execute("SELECT minute_start_utc FROM "+PREFIX+"samples WHERE minute_start_utc >=%s AND minute_start_utc <%s",
+                        (sqltime(start),sqltime(end)))
+            present={aware(r["minute_start_utc"]) for r in cur.fetchall()}
+            restored=0
+            for minute,row in rows:
+                if minute in present:continue
+                _insert(cur,"samples",row,immutable=True)
+                restored+=cur.rowcount
+        return restored
+
     def continuity(self,now):
         """Read only committed live samples; one-minute grace for an in-flight write.
 
