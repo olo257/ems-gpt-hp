@@ -25,8 +25,17 @@ function plot(id,rows,series,timeKey){
   for(const s of series){ctx.strokeStyle=style.getPropertyValue(s.color).trim();ctx.lineWidth=2;ctx.beginPath();let drawing=false;
     rows.forEach((r,i)=>{const value=r[s.key];if(typeof value!=="number"||!Number.isFinite(value)){drawing=false;return}if(!drawing){ctx.moveTo(x(i),y(value));drawing=true}else ctx.lineTo(x(i),y(value))});ctx.stroke()}
 }
+function temperatureHistory(rows){
+  if(!rows.length)return [];
+  const hours=new Map(rows.filter(r=>Number.isFinite(Date.parse(r.hour_start_utc))).map(r=>[Date.parse(r.hour_start_utc),r]));
+  if(!hours.size)return [];
+  const start=Math.min(...hours.keys()),end=Math.max(...hours.keys()),padded=[];
+  if(end-start>720*3600000)return rows;
+  for(let t=start;t<=end;t+=3600000)padded.push(hours.get(t)||{hour_start_utc:new Date(t).toISOString()});
+  return padded;
+}
 function draw(){plot("energyChart",history,[{key:"co_thermal_kwh",color:"--teal"},{key:"co_electric_kwh",color:"--blue"}],"hour_start_utc");
-  plot("temperatureChart",history,[{key:"room_c",color:"--teal"},{key:"supply_c",color:"--blue"},{key:"outdoor_c",color:"--amber"}],"hour_start_utc");
+  plot("temperatureChart",temperatureHistory(history),[{key:"room_c",color:"--teal"},{key:"supply_c",color:"--blue"},{key:"outdoor_c",color:"--amber"}],"hour_start_utc");
   plot("forecastChart",forecast,[{key:"candidate_kwh",color:"--teal"},{key:"core_proxy_kwh",color:"--amber"},{key:"persistence_kwh",color:"--blue"}],"slot_start_utc")}
 function clearData(){history=[];forecast=[];draw();put("historyEmpty","Brak dostępnej historii.");put("forecastEmpty","Brak dostępnej prognozy.")}
 // Installation-specific entity mappings remain in local HA options, not in this UI.
@@ -107,8 +116,8 @@ function renderStatus(s){
   put("roomRecoveryQuarters",fmt(s.room_recovery_imported?.quarters,0));put("roomRecoveryHours",fmt(s.room_recovery_imported?.hours,0));
   put("roomRecoveryChecked",date(s.room_recovery_checked_utc));put("roomRecoveryError",s.room_recovery_error_code||"Brak");
   put("roomRecoveryMissing",fmt(s.room_recovery_unrecoverable,0));put("roomRecoveryPending",fmt(s.room_recovery_pending,0));
-  const deferred=sample.quality?.deferred_channels||[],shared=d.shared_temperature_latest||{};
-  for(const k of ["outdoor","heat","electric"])put(k,fmt(deferred.includes(k)?shared[k]?.value:sample[k],k==="heat"||k==="electric"?2:1));
+  const deferred=sample.quality?.deferred_channels||[];
+  for(const k of ["outdoor","heat","electric"])put(k,fmt(deferred.includes(k)?null:sample[k],k==="heat"||k==="electric"?2:1));
   // A held valid HA room state can be learning input without a new Zigbee report.
   const room=sample.quality?.room_report;
   const validRoom=room&&typeof room.value_c==="number"&&Number.isFinite(room.value_c)&&
@@ -116,10 +125,10 @@ function renderStatus(s){
     typeof room.reported_at_utc==="string"&&Number.isFinite(Date.parse(room.reported_at_utc));
   const expired=Boolean(validRoom&&(!room.fresh_for_learning||sample.room==null));
   const held=Boolean(validRoom&&!expired&&room.age_seconds>=60);
-  put("room",fmt(deferred.includes("room")?shared.room?.value:validRoom?room.value_c:sample.room,1));
+  put("room",fmt(deferred.includes("room")?null:validRoom?room.value_c:sample.room,1));
   const roomStatus=$("roomStatus");
   roomStatus.classList.toggle("stale",expired);
-  put("roomStatus",deferred.includes("room")?(shared.room?"Kwadrans Core · "+date(shared.room.slot_start_utc):"Brak potwierdzonego kwadransu Core"):validRoom?(expired?"Ostatni znany · ":held?"Stan utrzymany · ":"Raport · ")+date(room.reported_at_utc)+
+  put("roomStatus",deferred.includes("room")?"Wspólny zapis — zobacz panel temperatur":validRoom?(expired?"Ostatni znany · ":held?"Stan utrzymany · ":"Raport · ")+date(room.reported_at_utc)+
     ((expired||held)?" · "+Math.floor(room.age_seconds/60)+" min temu":"")+
     (expired?" · nie do uczenia":""):sample.room==null?"Brak odczytu":"Pomiar");
 
@@ -254,3 +263,91 @@ async function refresh(){
 for(const button of document.querySelectorAll("[data-tab]"))button.addEventListener("click",()=>{for(const other of document.querySelectorAll("[data-tab]")){const selected=other===button;other.classList.toggle("active",selected);other.setAttribute("aria-selected",String(selected));$(other.dataset.tab).classList.toggle("hidden",!selected)}draw()});
 for(const button of document.querySelectorAll("[data-hours]"))button.addEventListener("click",()=>{hours=Number(button.dataset.hours);for(const b of document.querySelectorAll("[data-hours]"))b.classList.toggle("active",b===button);refresh()});
 window.addEventListener("resize",draw);refresh();setInterval(refresh,30000);
+
+/* Identical read-only shared temperature presentation used by both apps. */
+(function sharedTemperaturePanel(){
+  const el=id=>document.getElementById(id);
+  const panel=el("sharedTemperaturePanel");
+  if(!panel)return;
+  let busy=false;
+  const put=(id,value,warning=false)=>{
+    const node=el(id);if(!node)return;
+    node.textContent=value;
+    node.classList.toggle("st-warning",warning);
+  };
+  const labels={OK:"Wszystkie oczekiwane kwadranse dostępne",GAPS:"Brakuje oczekiwanych kwadransów",
+    LEGACY:"Wspólny zapis nie jest aktywowany — dane historyczne pozostają w dotychczasowym formacie",
+    WAITING:"Oczekiwanie na pierwszy zamknięty kwadrans",UNAVAILABLE:"Brak dostępu do wspólnych temperatur"};
+  const recovery={NO_GAPS:"Nie ma oczekiwanych luk",GAPS_REMAIN:"Pozostały luki w odczycie kwadransów",
+    UNKNOWN:"Nie można ocenić — odczyt niedostępny",NOT_APPLICABLE:"Jeszcze nie dotyczy"};
+  const fmt=v=>typeof v==="number"&&Number.isFinite(v)?v.toLocaleString("pl-PL",{minimumFractionDigits:2,maximumFractionDigits:2}):"—";
+  const count=v=>Number.isInteger(v)?String(v):"—";
+  function show(data){
+    let tz=data.timezone||"Europe/Warsaw";
+    const date=v=>{
+      if(!v||!Number.isFinite(Date.parse(v)))return "—";
+      try{return new Date(v).toLocaleString("pl-PL",{timeZone:tz,day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit",timeZoneName:"short"});}
+      catch{return "—";}
+    };
+    const status=labels[data.status]?data.status:"UNAVAILABLE";
+    const warning=status==="GAPS"||status==="UNAVAILABLE";
+    const legacy=status==="LEGACY"||(status==="WAITING"&&data.cutover_utc&&data.checked_at_utc&&Date.parse(data.checked_at_utc)<Date.parse(data.cutover_utc));
+    // HP's previous minute-temperature tiles are explicitly legacy. Never show
+    // them as a substitute for missing shared data; Core has no legacy tiles.
+    for(const id of ["legacyRoomCard","legacyOutdoorCard"]){const node=el(id);if(node)node.hidden=!legacy;}
+    const r=data.channels?.room||{},o=data.channels?.outdoor||{};
+    const due=data.expected_slot_start_utc;
+    const different=r.latest&&o.latest&&r.latest.slot_start_utc!==o.latest.slot_start_utc;
+    const state=labels[status]+(different?" · Ostatnie temperatury pochodzą z różnych kwadransów":"");
+    put("stStatus",state,warning||Boolean(different));
+    put("stRecovery","Odzyskiwanie (obserwacja pokrycia): "+(recovery[data.recovery_status]||recovery.UNKNOWN),warning);
+    put("stWindow",data.expected_quarters>0?"Okno wspólne: "+date(data.window_start_utc)+" – "+date(data.window_end_utc)+
+      " · oczekiwane "+count(data.expected_quarters)+" kwadransów · sprawdzono "+date(data.checked_at_utc):
+      (data.cutover_utc?"Aktywacja: "+date(data.cutover_utc):status==="LEGACY"?"Brak aktywacji wspólnego zapisu":"Nie można ustalić okna wspólnego zapisu"));
+    put("stSource","Źródło: Core · Recorder HA · "+(data.source==="HA_RECORDER_TIME_WEIGHTED_V1"?"średnia ważona czasem":"odczyt niepotwierdzony"));
+    for(const [suffix,channel] of [["Room",r],["Outdoor",o]]){
+      const last=channel.latest,behind=Boolean(due&&(!last||last.slot_start_utc!==due));
+      put("st"+suffix+"Value",last?fmt(last.value_c)+" °C":"—",behind||status==="UNAVAILABLE");
+      put("st"+suffix+"Slot",last?(behind?"Ostatni potwierdzony (opóźniony) · ":"Kwadrans · ")+date(last.slot_start_utc):
+        due?"Brak potwierdzonego kwadransa":"Brak odczytu",behind);
+      put("st"+suffix+"Published",last?"Zapisano: "+date(last.recorded_at_utc)+(last.late?" · opóźniony zapis":""):"Zapisano: —",Boolean(last?.late));
+      put("st"+suffix+"Entity",channel.entity_id||"Czujnik: —");
+      put("st"+suffix+"Coverage","Pokrycie: "+count(channel.available)+" / "+count(channel.expected)+" · braki: "+count(channel.missing),
+        Number.isInteger(channel.missing)&&channel.missing>0);
+      put("st"+suffix+"Late","Opóźnione zapisy: "+count(channel.late),Number.isInteger(channel.late)&&channel.late>0);
+    }
+    const body=el("stRows");body.replaceChildren();
+    const rows=Array.isArray(data.quarters)?data.quarters.slice(-8):[];
+    if(!rows.length){
+      const tr=document.createElement("tr"),td=document.createElement("td");
+      td.colSpan=3;td.textContent=status==="UNAVAILABLE"?"Nie można odczytać danych":"Brak zamkniętych kwadransów";tr.appendChild(td);body.appendChild(tr);
+    }
+    for(const row of rows){
+      const tr=document.createElement("tr");
+      const time=document.createElement("td");time.textContent=date(row.slot_start_utc);tr.appendChild(time);
+      for(const key of ["room","outdoor"]){
+        const td=document.createElement("td"),v=row[key];td.textContent=v?fmt(v.value_c)+(v.late?" *":""):"Brak";
+        if(!v)td.className="st-missing st-warning";
+        else if(v.late)td.className="st-warning";
+        tr.appendChild(td);
+      }
+      body.appendChild(tr);
+    }
+  }
+  async function refresh(){
+    if(busy)return;
+    busy=true;
+    const controller=new AbortController();
+    const timeout=setTimeout(()=>controller.abort(),10000);
+    try{
+      const response=await fetch("./api/temperatures",{cache:"no-store",credentials:"same-origin",signal:controller.signal});
+      if(!response.ok)throw Error("HTTP");
+      const data=await response.json();
+      if(data.contract!=="CORE_TEMPERATURE_VIEW_V1")throw Error("contract");
+      show(data);
+    }catch{show({status:"UNAVAILABLE",recovery_status:"UNKNOWN"});}
+    finally{clearTimeout(timeout);busy=false;}
+  }
+  refresh();setInterval(()=>{if(document.visibilityState==="visible")refresh()},30000);
+  document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")refresh()});
+})();

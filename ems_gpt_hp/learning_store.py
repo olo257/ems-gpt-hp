@@ -17,6 +17,7 @@ from .history_seed import QUARTER_SOURCE,QUARTER_SOURCES,FLAG_BRIDGED_SOURCE,HOU
 from .forecast_inputs import A_MODEL_KIND, select_rows
 from .telemetry import UNITS, MODES, LIMITS
 from .learning_data import HP_CHANNELS, ENTITY_PATTERN
+from .temperature_view import read_temperature_view
 from .shared_temperature import (SOURCE as TEMPERATURE_SOURCE, TABLE as TEMPERATURE_TABLE,
     active as temperature_active, validated as temperature_value, overlay_quarters, overlay_hours)
 
@@ -290,6 +291,10 @@ class Store:
                 result.setdefault(t,{})[key]=(value,published)
         self.temperature_status="AVAILABLE"
         return result
+
+    def temperature_view(self,now,timezone_name):
+        return read_temperature_view(self.connection,self.shared_from,
+                                     {"room":self.room_entity,"outdoor":self.outdoor_entity},now,timezone_name)
 
     def shared_recovery_counts(self,now):
         """Counts only late arrivals, not ordinary quarter publication."""

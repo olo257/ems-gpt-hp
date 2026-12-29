@@ -4,3 +4,23 @@
 .brand .mark{object-fit:contain;background:transparent;border-radius:0;width:48px;height:48px}.top p{margin-left:60px}.kpi .reading-note{font-size:11px;line-height:1.35;overflow-wrap:anywhere}.kpi .reading-note.stale{color:var(--warn)}@media(max-width:850px){.top p{margin-left:0}}
 
 .analysis-head{margin-bottom:18px}.analysis-metrics .kpi{padding:10px 12px;border:1px solid var(--line);border-radius:10px;min-height:100px;display:flex;flex-direction:column;justify-content:space-between}.analysis-metrics .kpi strong{font-size:clamp(16px,2.1vw,25px);overflow-wrap:anywhere;letter-spacing:-.4px}.analysis-metrics .kpi small{align-self:flex-start;margin:0}.analysis-table-card{margin-bottom:18px}.analysis-table-wrap{overflow-x:auto;max-width:100%;margin-top:12px}.analysis-table{border-collapse:collapse;width:100%;font-size:12px;white-space:nowrap;font-variant-numeric:tabular-nums}.analysis-table th,.analysis-table td{padding:9px 10px;border-bottom:1px solid var(--line);text-align:right}.analysis-table th{color:var(--muted);font-weight:550}.analysis-table th:first-child,.analysis-table td:first-child{text-align:left}.analysis-table-wrap:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+
+.shared-temp{margin:12px 0;min-width:0;box-sizing:border-box}
+.shared-temp h2{margin:0 0 8px;font-size:1.15rem}
+.shared-temp .st-state{margin:6px 0;font-weight:600;overflow-wrap:anywhere}
+.shared-temp .st-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:12px 0}
+.shared-temp .st-tile{min-width:0;border:1px solid currentColor;border-color:var(--line,#24405d);border-radius:10px;padding:12px}
+.shared-temp .st-tile h3{margin:0 0 6px;font-size:.95rem;font-weight:600}
+.shared-temp .st-tile strong{display:block;font-size:1.9rem;font-variant-numeric:tabular-nums;margin:4px 0}
+.shared-temp p{margin:5px 0;font-size:.85rem;overflow-wrap:anywhere}
+.shared-temp .st-muted{color:var(--muted,#aac1da)}
+.shared-temp .st-warning{color:var(--amber,#ffcf70);font-weight:600}
+.shared-temp .st-table-wrap{overflow-x:auto;max-width:100%;margin:12px 0}
+.shared-temp .st-table{width:100%;min-width:0;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:.85rem}
+.shared-temp .st-table caption{text-align:left;font-weight:600;padding:6px 0}
+.shared-temp .st-table th,.shared-temp .st-table td{padding:7px 8px;text-align:left;border-bottom:1px solid var(--line,#24405d);white-space:nowrap}
+.shared-temp .st-table td.st-missing{font-weight:600}
+@media(max-width:580px){.shared-temp .st-grid{grid-template-columns:1fr}}
+[hidden]{display:none!important}
+
+.monitor-metrics:has(#legacyRoomCard[hidden]){grid-template-columns:repeat(2,minmax(0,1fr))}
