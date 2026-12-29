@@ -65,13 +65,13 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):
         raise ValueError("HA redirect denied")
 
-def get_states(token,mapping):
+def get_states(token,mapping,*,skip=frozenset()):
     """Fixed read-only HA template evaluation; never call a service or state-write endpoint.
     Rendering the state object avoids stale serialized last_reported timestamps.
     """
     if not token:
         raise ValueError("Supervisor token missing")
-    ids=json.dumps(list(validate_entities(mapping).values()),ensure_ascii=True)
+    ids=json.dumps([v for k,v in validate_entities(mapping).items() if k not in skip],ensure_ascii=True)
     template=("{% set ns = namespace(rows=[]) %}{% for eid in "+ids+
         " %}{% set s = states[eid] %}{% if s is defined and s is not none %}"
         "{% set ns.rows = ns.rows + [{'entity_id':eid,'state':s.state,"
@@ -91,7 +91,7 @@ def get_states(token,mapping):
         raise ValueError("invalid HA state response")
     return states
 
-def decode_snapshot(states,mapping,captured):
+def decode_snapshot(states,mapping,captured,*,skip=frozenset()):
     """Filter before persistence; never persist unrelated HA states/attributes."""
     mapping=validate_entities(mapping)
     captured=aware(captured)
@@ -107,6 +107,9 @@ def decode_snapshot(states,mapping,captured):
     issues={}
     room_report=None
     for key in NUMERIC:
+        if key in skip:
+            row[key]=None
+            continue
         s=selected.get(mapping[key],{})
         reason=None;v=None
         if not s:
@@ -158,10 +161,10 @@ def decode_snapshot(states,mapping,captured):
     row["numeric_present"]=sum(row[k] is not None for k in NUMERIC)
     row["quality_json"]=json.dumps({"source":"HA_TEMPLATE_MINUTE_SNAPSHOT",
                            "flag_evidence":"CURRENT_STATE_AT_POLL_NOT_EVENT_HISTORY",
-                           "issues":issues,"room_report":room_report},allow_nan=False)
+                           "issues":issues,"room_report":room_report,"deferred_channels":sorted(skip),"numeric_expected":len(NUMERIC)-len(skip)},allow_nan=False)
     return row
 
-def aggregate_slot(rows,start,core_slot_id=None):
+def aggregate_slot(rows,start,core_slot_id=None,*,shared=False,temperatures=None):
     """Closed UTC quarter. One observed minute is NOT a full 15-minute average."""
     start=utc_slot(start)
     indexed={}
@@ -178,6 +181,10 @@ def aggregate_slot(rows,start,core_slot_id=None):
     samples=[indexed[start+i*MINUTE] for i in range(15)] if complete else []
     sub={key:[r.get(key) for r in samples] for key in NUMERIC}
     v={k:mean(values) if complete and all(x is not None for x in values) else None for k,values in sub.items()}
+    # Shared temperatures represent a closed quarter, not 15 minute samples.
+    if shared:
+        for k in ("room","outdoor"):
+            v[k]=(temperatures or {}).get(k)
     mode="UNKNOWN";signed=None;defrost=None
     if complete:
         # Construct event-like snapshots only at observed minute boundaries.
@@ -195,7 +202,7 @@ def aggregate_slot(rows,start,core_slot_id=None):
     energy={"co_electric_kwh":v["electric"],"co_thermal_kwh":v["heat"],
             "dhw_electric_kwh":v["dhw"],"cool_electric_kwh":v["cool"]}
     return {"slot_start_utc":start,"core_slot_id":core_slot_id,"sample_count":n,
-            "expected_samples":15,"quality_status":("COMPLETE_SNAPSHOT" if complete and all(x is not None for x in v.values())
+            "expected_samples":15,"quality_status":("COMPLETE_SNAPSHOT" if complete and all(x is not None for k,x in v.items() if not shared or k not in ("room","outdoor"))
                                                    and all(r.get(k) not in (None,"UNKNOWN") for r in samples for k in FLAGS)
                                                    else "PARTIAL" if n else "MISSING"),
             **{k:getattr(quarter,k) for k in NUMERIC},"signed_water_proxy_kw":signed,"mode":mode,

@@ -81,6 +81,9 @@ def normalize(row):
     stamp = row.get("updated_at_utc" if live else "imported_at_utc") if valid else None
     # A reads committed rows now; B/C historic decisions need explicit availability.
     at = max(t + SLOT, aware(stamp)) + timedelta(minutes=1) if stamp is not None else None
+    temperature_stamp=row.get("temperature_available_at_utc")
+    if at is not None and temperature_stamp is not None:
+        at=max(at,aware(temperature_stamp)+timedelta(minutes=1))
     duty = row.get("defrost_sample_minutes") if valid and live else None
     duty = duty if type(duty) is int and 0 <= duty <= 15 else None
     return Input(q, src if valid or live else "UNKNOWN", at, field("rh", 0, 100),
