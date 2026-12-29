@@ -426,3 +426,38 @@ wniosków przyczynowych. Osobno liczba ręcznych pochodzeń i rzeczywistych
 zmian decyzji ON/OFF, brak obserwacji i OFF/praca. Raport nie jest
 fakturą, dowodem oszczędności, kalibracją modelu HP ani pełną
 optymalizacją z wiedzą o przyszłości. Core i sterowanie bez zmian.
+
+
+## Shared Core temperature contract (0.5.14)
+
+Deploy with `shared_temperature_from_utc: ""` first. Core 0.41.9
+creates and owns `ems_gpt_core_temperature_15`. DBA applies
+`sql/shared_temperature_grants.example.sql` to the existing HP account.
+No writes to Core are permitted. Ensure HP `entities.room` and
+`entities.outdoor` exactly equal Core `room_temperature_entity` and
+`garden_temperature_entity`. Schedule the same future full UTC hour on
+both applications and restart before that instant. Do not change cutover
+or mapping retrospectively without a planned migration.
+
+From cutover, only room and main outdoor are omitted from the minute
+snapshot (12 other numeric fields and all flags still expected); the
+independent garden sensor retains its previous role/cadence. Core provides
+a complete-quarter time-weighted mean from validated HA Recorder states,
+including a valid unchanged value of arbitrary age. An unavailable or
+unknown segment stays missing. Core recovery is independent and bounded
+to seven days / six hours per 15-minute cycle. HP's technical recovery
+no longer requires or writes room/outdoor for post-cutover windows.
+HP's old room-only backfill continues for pre-cutover windows within
+its configured recovery lookback. No existing records are removed.
+
+HP joins only matching entity and UTC quarter; a late arrival fills NULL
+derived values and rebuilds affected hourly and local-day averages;
+hourly temperature needs all four quarters, daily all 92/96/100 on DST
+days. SQL-derived caches are not authoritative for post-cutover model
+reads; missing Core access is visible and returns unknown temperatures
+without affecting technical collection. Forecast inputs use the later
+of energy and canonical outdoor publication timestamps. Old issued
+forecasts are not edited. Late recoveries trigger learning, and four
+additional late outdoor quarters trigger a forecast evaluation using
+the existing threshold. Normal quarter arrivals retain the established
+learning/forecast schedule.

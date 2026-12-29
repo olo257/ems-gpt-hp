@@ -10,6 +10,7 @@ from .learning_data import (UTC, MINUTE, HOUR, hour_at, aware, validate_entities
 from .history_seed import build_seed, HOUR_FIELDS, FLAG_BRIDGED_SOURCE
 from .telemetry import UNITS, LIMITS, EVENT_KEYS, event_index, event_states, numeric_index, FIVE_MS, QUARTER_MS
 from .data import scalar
+from .shared_temperature import active as temperature_active, CHANNELS as TEMPERATURE_CHANNELS
 from .learning_store import ROOM_SOURCES, ROOM_HELD_SOURCE, RecoverySchemaMissing, room_value
 
 BASE="http://supervisor/core/api"
@@ -153,12 +154,17 @@ class RecorderReader:
                 seq.append((t,v))
         return five,hourly,seq
 
-    def window(self,start,*,hour=True,quarters=True):
+    def window(self,start,*,hour=True,quarters=True,shared=False):
         end=start+HOUR
         if start!=hour_at(start):raise ValueError("unaligned Recorder window")
         valid=self._units()
-        five=self._statistics(start,end,"5minute",valid,UNITS if quarters else HOUR_FIELDS)
-        hourly=self._statistics(start,end,"hour",valid,HOUR_FIELDS) if hour else {}
+        five_keys=UNITS if quarters else HOUR_FIELDS
+        hour_keys=HOUR_FIELDS
+        if shared:
+            five_keys=tuple(k for k in five_keys if k not in TEMPERATURE_CHANNELS)
+            hour_keys=tuple(k for k in hour_keys if k not in TEMPERATURE_CHANNELS)
+        five=self._statistics(start,end,"5minute",valid,five_keys)
+        hourly=self._statistics(start,end,"hour",valid,hour_keys) if hour else {}
         events=self._events(start,end) if quarters else {}
         return {"five":five,"hour":hourly},events
 
@@ -213,12 +219,13 @@ def bridge_recorder_flags(events, complete_quarters):
              for key in EVENT_KEYS}
     return cleaned,bridged
 
-def recover_rows(data,events,start,targets,now):
+def recover_rows(data,events,start,targets,now,*,shared=False):
     end=start+HOUR
+    required=HP_CHANNELS-{"outdoor"} if shared else HP_CHANNELS
     ni=numeric_index(data["five"])
     complete={stamp(t.isoformat()) for t in targets["quarters"] if start<=t<end and
               all(ni[k].get(stamp(t.isoformat())+i*FIVE_MS) is not None
-                  for k in HP_CHANNELS for i in range(3))}
+                  for k in required for i in range(3))}
     eligible_events,bridged=bridge_recorder_flags(events,complete)
     q,h=build_seed(data,eligible_events,start,end,start,end,now=now)
     flags=event_index(eligible_events)
@@ -226,7 +233,7 @@ def recover_rows(data,events,start,targets,now):
         a=stamp(t.isoformat());b=a+900000
         return all(event_states(flags[k],a,b)<=valid for k,valid in zip(EVENT_KEYS,FLAGS_VALID))
     q=[r for r in q if r["slot_start_utc"] in targets["quarters"] and r["mode"]!="UNKNOWN"
-       and all(r[k] is not None for k in HP_CHANNELS) and valid_flags(r["slot_start_utc"])]
+       and all(r[k] is not None for k in required) and valid_flags(r["slot_start_utc"])]
     for r in q:
         if stamp(r["slot_start_utc"].isoformat()) in bridged:
             r["source"]=FLAG_BRIDGED_SOURCE
@@ -240,7 +247,10 @@ def recover_rows(data,events,start,targets,now):
     for r in h:
         for k,field in HOUR_FIELDS.items():
             if any(ni[k].get(a+i*300000) is None for i in range(12)):r[field]=None
-    h=[r for r in h if targets["hour"] and r["co_electric_kwh"] is not None and r["outdoor_c"] is not None]
+    h=[r for r in h if targets["hour"] and r["co_electric_kwh"] is not None and (shared or r["outdoor_c"] is not None)]
+    if shared:
+        for r in q:r["room"]=r["outdoor"]=None
+        for r in h:r["room_c"]=r["outdoor_c"]=None
     return q,h
 
 class RecoveryWorker:
@@ -276,8 +286,11 @@ class RecoveryWorker:
                 # Rotate past an individually broken window even on failure.
                 self.cursor=t
                 target=targets[t];stage="RECORDER_READ_FAILED"
-                data,events=self.reader.window(t,hour=target["hour"],quarters=bool(target["quarters"]))
-                q,h=recover_rows(data,events,t,target,at)
+                shared=temperature_active(t,getattr(self.opts,"shared_temperature_from",None))
+                kwargs={"hour":target["hour"],"quarters":bool(target["quarters"])}
+                if shared:kwargs["shared"]=True
+                data,events=self.reader.window(t,**kwargs)
+                q,h=recover_rows(data,events,t,target,at,shared=shared)
                 missing+=len(target["quarters"])+int(target["hour"])-len(q)-len(h)
                 if self.stop.is_set():return
                 stage="SQL_HISTORY_WRITE_FAILED"
@@ -379,6 +392,13 @@ class RoomRecoveryWorker:
         self.last=at
         end=hour_at(min(at-GRACE,aware(s["finalized_minute_utc"])+MINUTE))
         start=end-timedelta(hours=self.opts.recorder_recovery_hours)
+        cutover=getattr(self.opts,"shared_temperature_from",None)
+        if cutover is not None:
+            end=min(end,cutover)
+            if start>=end:
+                self.status.update(room_recovery="SHARED_CORE",room_recovery_checked_utc=at.isoformat(),
+                    room_recovery_error_code=None,room_recovery_pending=0,room_recovery_unrecoverable=0)
+                return
         self.status.update(room_recovery="SCANNING",room_recovery_checked_utc=at.isoformat(),room_recovery_error_code=None)
         stage="ROOM_HISTORY_READ_FAILED"
         try:

@@ -16,6 +16,7 @@ from . import __version__
 from .learning_data import (get_states, decode_snapshot, validate_entities, aware,
                             minute_at, quarter_at, hour_at, UTC, MINUTE)
 from .learning_store import DBConfig, Store
+from .shared_temperature import activation as temperature_activation, active as temperature_active, CHANNELS as TEMPERATURE_CHANNELS
 from .learning_spool import FileSpool, SpoolFull
 from .learning_service import evaluate_learning,evaluate_quarterly
 from .forecast_inputs import A_MODEL_KIND
@@ -52,6 +53,7 @@ class Options:
     weather:WeatherSettings=WeatherSettings()
     core_replay_enabled:bool=False
     core_settlement_enabled:bool=False
+    shared_temperature_from:datetime|None=None
     @classmethod
     def load(cls,raw):
         if raw.get("mode")!="learning":
@@ -74,7 +76,7 @@ class Options:
                      raw["db_name"],raw["db_user"],raw["db_password"],cal),
                    ZoneInfo(raw["timezone"]),bounded_int("history_days",14,90),
                    bounded_int("learning_interval_hours",6,168),bounded_int("forecast_interval_hours",1,24),
-                   validate_entities(raw["entities"]),recovery,bounded_int("recorder_recovery_hours",12,168),WeatherSettings.load(raw),replay,settlement)
+                   validate_entities(raw["entities"]),recovery,bounded_int("recorder_recovery_hours",12,168),WeatherSettings.load(raw),replay,settlement,temperature_activation(raw.get("shared_temperature_from_utc")))
 
 class Status:
     def __init__(self,spool=None):
@@ -158,13 +160,15 @@ class Collector(MinuteLoop):
             if (at-minute).total_seconds()>35:
                 self._miss(minute,"LATE_POLL","MISSED_DEADLINE");return
             self.status.update(last_poll_utc=at.isoformat())
-            try:states=self.state_reader(self.token,self.options.entities)
+            shared=temperature_active(minute,getattr(self.options,"shared_temperature_from",None))
+            skip=TEMPERATURE_CHANNELS if shared else frozenset()
+            try:states=self.state_reader(self.token,self.options.entities,skip=skip) if shared else self.state_reader(self.token,self.options.entities)
             except Exception:
                 self._miss(minute,"HA_READ_FAILED","READ_ERROR");return
             captured=self.clock()
             if minute_at(captured)!=minute or (captured-minute).total_seconds()>50:
                 self._miss(minute,"LATE_POLL","MISSED_DEADLINE");return
-            try:sample=decode_snapshot(states,self.options.entities,captured)
+            try:sample=decode_snapshot(states,self.options.entities,captured,skip=skip)
             except Exception:
                 self._miss(minute,"SNAPSHOT_INVALID","READ_ERROR");return
         except Exception:
@@ -249,6 +253,7 @@ class ResearchWorker(MinuteLoop):
     def __init__(self,opts,store,status,stop,*,clock=now):
         self.options=opts;self.store=store;self.status=status;self.stop=stop
         self.clock=clock;self.seed_learning_checked=False;self.seed_forecast_checked=False;self.recovery_quarters=0;self.room_recovery_quarters=0;self.forecast_recovery_quarters=0
+        self.shared_counts={"room":0,"outdoor":0};self.shared_learning_count=0;self.shared_forecast_count=0;self.shared_checked=None
 
     def tick(self):
         s=self.status.get()
@@ -265,6 +270,13 @@ class ResearchWorker(MinuteLoop):
                 self.status.update(research="WAITING_ROLLUP");return
             end=quarter_at(at)
             received=s.get("recovery_imported",{}).get("quarters",0)
+            if temperature_active(end,getattr(self.options,"shared_temperature_from",None)) and (
+                    self.shared_checked is None or at-self.shared_checked>=timedelta(minutes=15)):
+                counts=self.store.shared_recovery_counts(at)
+                if counts is not None:
+                    self.shared_counts=counts;self.shared_checked=at
+            shared_learning=sum(self.shared_counts.values())
+            shared_outdoor=self.shared_counts["outdoor"]
             recovered_new=received>self.recovery_quarters
             if recovered_new:
                 self.seed_learning_checked=False;self.seed_forecast_checked=False
@@ -272,7 +284,7 @@ class ResearchWorker(MinuteLoop):
             seed=self.store.seed_counts(at,self.options.history_days) if not (self.seed_learning_checked and self.seed_forecast_checked) else {}
             retry_learning=bool(not self.seed_learning_checked and seed.get("quarters") and last and last["status"].startswith("INSUFFICIENT"))
             room_received=s.get("room_recovery_imported",{}).get("quarters",0)
-            if recovered_new or room_received>self.room_recovery_quarters or retry_learning or due(last,"finished_at_utc",at,self.options.learning_interval_hours):
+            if recovered_new or room_received>self.room_recovery_quarters or shared_learning>self.shared_learning_count or retry_learning or due(last,"finished_at_utc",at,self.options.learning_interval_hours):
                 begun=self.clock()
                 self.status.update(research="LEARNING")
                 report,rows=evaluate_learning(self.store.quarters(end,self.options.history_days),end,self.options.history_days)
@@ -282,6 +294,7 @@ class ResearchWorker(MinuteLoop):
                 self.status.update(learning=report["status"])
                 self.room_recovery_quarters=room_received
                 self.recovery_quarters=received
+                self.shared_learning_count=shared_learning
             elif last:
                 self.status.update(learning=last["status"])
             self.seed_learning_checked=True
@@ -295,7 +308,8 @@ class ResearchWorker(MinuteLoop):
             retry_forecast=bool(batch and (
                 batch.get("model_kind")!=A_MODEL_KIND and aware(batch["issued_at_utc"])<origin
                 or not self.seed_forecast_checked and seed.get("quarters") and batch["status"]!="RESEARCH_COMPLETE"))
-            retry_recovery_forecast=recovery_forecast_due(received,self.forecast_recovery_quarters)
+            retry_recovery_forecast=(recovery_forecast_due(received,self.forecast_recovery_quarters) or
+                recovery_forecast_due(shared_outdoor,self.shared_forecast_count))
             if retry_forecast or retry_recovery_forecast or due(batch,"issued_at_utc",origin,self.options.forecast_interval_hours):
                 self.status.update(research="FORECASTING")
                 r=evaluate_quarterly(self.store.forecast_quarters(origin,self.options.history_days),origin,self.options.history_days)
@@ -306,6 +320,7 @@ class ResearchWorker(MinuteLoop):
                     self.status.update(research="WAITING_ROLLUP");return
                 self.store.record_forecast(r,origin)
                 self.forecast_recovery_quarters=received
+                self.shared_forecast_count=shared_outdoor
                 self.status.update(forecast=r["status"],forecast_input_quality=r.get("input_quality"))
             elif batch:
                 self.status.update(forecast=batch["status"])
@@ -455,17 +470,17 @@ def main():
         LOG.error("HP outbox initialization failed; persisted data left untouched")
         return 2
     status=Status(spool);status.update(timezone=opts.timezone.key,recovery_lookback_hours=opts.recorder_recovery_hours);stop=threading.Event()
-    store=Store(opts.database,opts.entities["room"])
+    store=Store(opts.database,opts.entities["room"],opts.shared_temperature_from,opts.entities["outdoor"])
     collector=Collector(opts,spool,status,stop,token=os.environ.get("SUPERVISOR_TOKEN",""))
     writer=SQLWriter(opts,Store(opts.database),spool,status,stop)
     research=ResearchWorker(opts,store,status,stop)
     monitor=ContinuityMonitor(opts,Store(opts.database),status,stop)
-    recovery=RecoveryWorker(opts,Store(opts.database),status,stop,reader=RecorderReader(os.environ.get("SUPERVISOR_TOKEN",""),opts.entities),clock=now)
-    room_recovery=RoomRecoveryWorker(opts,Store(opts.database,opts.entities["room"]),status,stop,
+    recovery=RecoveryWorker(opts,Store(opts.database,opts.entities["room"],opts.shared_temperature_from,opts.entities["outdoor"]),status,stop,reader=RecorderReader(os.environ.get("SUPERVISOR_TOKEN",""),opts.entities),clock=now)
+    room_recovery=RoomRecoveryWorker(opts,Store(opts.database,opts.entities["room"],opts.shared_temperature_from,opts.entities["outdoor"]),status,stop,
         reader=RecorderReader(os.environ.get("SUPERVISOR_TOKEN",""),opts.entities),clock=now)
     weather_store=WeatherStore(opts.database)
     weather=WeatherWorker(opts.weather,weather_store,status,stop)
-    shadow_store=ShadowStore(opts.database)
+    shadow_store=ShadowStore(opts.database,opts.entities["room"],opts.shared_temperature_from,opts.entities["outdoor"])
     shadow=ShadowWorker(opts,store,weather_store,shadow_store,status,stop)
     replay=ReplayWorker(opts.core_replay_enabled,ReplayArchive(opts.database),status,stop)
     audit=AuditWorker(opts.core_replay_enabled,ReplayArchive(opts.database),status,stop)

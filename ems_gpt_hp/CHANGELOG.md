@@ -1,3 +1,9 @@
+## 0.5.14
+- Optional shared, Core-owned 15-minute room and outdoor temperature contract; HP reads by configured entity and UTC quarter only.
+- After coordinated cutover, these two fields are intentionally absent in minute samples; technical minutes, HP modes and energy recovery retained.
+- Late canonical temperature fills NULL derived fields and refreshes hourly/daily rollups. Missing temperatures are never inferred from energy or marked as missing minute samples.
+- Read-only permission diagnostics, separate availability timestamp for causal forecasts, room/outdoor coverage and monitoring. Old data and forecasts remain immutable.
+
 ## 0.5.13
 - Usunięcie limitu 12 h poprawnego bieżącego stanu salonu i historii Recorder. Wiek raportu ma wyłącznie znaczenie diagnostyczne.
 - Uznawanie potwierdzonego stanu początkowego HA (także syntetycznej granicy historii) bez udawania nowego raportu czujnika.

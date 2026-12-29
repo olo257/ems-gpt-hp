@@ -5,7 +5,7 @@ const put=(id,v)=>{const el=$(id);if(el)el.textContent=v??"—"};
 let uiTimezone="Europe/Warsaw";
 const date=v=>v?new Date(v).toLocaleString("pl-PL",{timeZone:uiTimezone,month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit"}):"—";
 let hours=48,history=[],forecast=[],connected=false,generation=0;
-const labels={WAITING_SCHEMA:"Oczekiwanie na schemat",WAITING_DB_PASSWORD:"Wprowadź hasło SQL",CONNECTED:"Połączona",COLLECTING:"Zbieranie danych",PAUSED:"Wstrzymano",WAITING:"Oczekiwanie",MISSING:"Brak próbki",RESEARCH_ACCEPTED:"Zaliczone badawczo",RESEARCH_COMPLETE:"Badanie zakończone",INSUFFICIENT_HISTORY:"Za krótka historia",INSUFFICIENT_VALID_HISTORY:"Za mało poprawnych pomiarów",RESEARCH_PARTIAL:"Niepełna prognoza",NOT_CALIBRATED_NO_IRRADIANCE:"Brak danych W/m²",CALENDAR_SLOT_MISSING:"Brak kwadransu w kalendarzu",LINKED:"Powiązany",DISABLED:"Wyłączony",CALENDAR_UNAVAILABLE:"Brak dostępu",NOT_CHECKED:"Jeszcze nie sprawdzono",HEAT:"CO",DHW:"CWU",DEFROST:"Defrost",IDLE:"Postój",MIXED:"Mieszany",AUX:"Grzałka",UNKNOWN:"Nieznany",SCHEMA_OR_CONNECTION_ERROR:"Brak schematu lub połączenia",LEARNING_OR_SQL_ERROR:"Błąd SQL/uczenia",NO_VALID_NUMERIC:"Brak poprawnych liczb",READ_OR_SQL_ERROR:"Błąd odczytu lub zapisu",NOT_CALIBRATED:"Nie skalibrowano",UNAVAILABLE:"Niedostępny",REJECTED:"Odrzucony"};
+const labels={SHARED_CORE:"Odzysk zarządzany przez Core",AVAILABLE:"Dostępna",LEGACY:"Tryb dotychczasowy",WAITING_SCHEMA:"Oczekiwanie na schemat",WAITING_DB_PASSWORD:"Wprowadź hasło SQL",CONNECTED:"Połączona",COLLECTING:"Zbieranie danych",PAUSED:"Wstrzymano",WAITING:"Oczekiwanie",MISSING:"Brak próbki",RESEARCH_ACCEPTED:"Zaliczone badawczo",RESEARCH_COMPLETE:"Badanie zakończone",INSUFFICIENT_HISTORY:"Za krótka historia",INSUFFICIENT_VALID_HISTORY:"Za mało poprawnych pomiarów",RESEARCH_PARTIAL:"Niepełna prognoza",NOT_CALIBRATED_NO_IRRADIANCE:"Brak danych W/m²",CALENDAR_SLOT_MISSING:"Brak kwadransu w kalendarzu",LINKED:"Powiązany",DISABLED:"Wyłączony",CALENDAR_UNAVAILABLE:"Brak dostępu",NOT_CHECKED:"Jeszcze nie sprawdzono",HEAT:"CO",DHW:"CWU",DEFROST:"Defrost",IDLE:"Postój",MIXED:"Mieszany",AUX:"Grzałka",UNKNOWN:"Nieznany",SCHEMA_OR_CONNECTION_ERROR:"Brak schematu lub połączenia",LEARNING_OR_SQL_ERROR:"Błąd SQL/uczenia",NO_VALID_NUMERIC:"Brak poprawnych liczb",READ_OR_SQL_ERROR:"Błąd odczytu lub zapisu",NOT_CALIBRATED:"Nie skalibrowano",UNAVAILABLE:"Niedostępny",REJECTED:"Odrzucony"};
 Object.assign(labels,{RECOVERY_SCHEMA_REQUIRED:"Wymagany schemat odzysku SQL",READ_ERROR:"Błąd odczytu",WRITE_ERROR:"Błąd zapisu SQL",MISSED_DEADLINE:"Pominięta minuta",ROLLUP:"Agregacja",WAITING_ROLLUP:"Oczekiwanie na zamknięcie kwadransa",LEARNING:"Uczenie",FORECASTING:"Prognozowanie",ERROR:"Błąd",STARTING:"Rozruch",OUTAGE:"Przerwa w zapisie",GAPS:"Luki lub brak mocy CO",OK:"Zapis ciągły",MONITOR_STALE:"Brak świeżej kontroli SQL",READ_UNAVAILABLE:"Brak dostępu do odczytu bazy",SPOOL_ERROR:"Błąd kolejki lokalnej",PENDING:"Oczekujące zapisy",EMPTY:"Pusta",FULL:"Pełna",FLUSHING:"Zapisywanie kolejki",RETRYING:"Ponawianie SQL",SCANNING:"Sprawdzanie luk",GAPS_REMAIN:"Pozostały luki"});
 const label=v=>labels[v]||v||"—";
 async function get(path){const r=await fetch("./api/"+path,{cache:"no-store",credentials:"same-origin"});if(!r.ok)throw Error("HTTP "+r.status);return r.json()}
@@ -102,12 +102,13 @@ function renderStatus(s){
   rcAlarm.textContent=!covered?"Brak kontroli historii":!rc.schema_available?"Brak tabeli lub uprawnień odzysku salonu":rc.missing_quarters===0?"Historia temperatury kompletna":"Nie wszystkie kwadranse mają potwierdzoną temperaturę";
   put("roomCoverage",covered?rc.available_quarters+" / "+rc.expected_quarters:"—");
   put("roomCoverageLive",fmt(rc.live_quarters,0));put("roomCoverageRecorder",fmt(rc.recorder_quarters,0));
-  put("roomCoverageHeld",fmt(rc.held_quarters,0));put("roomCoverageMissing",fmt(rc.missing_quarters,0));put("roomCoverageWindow",rc.start_utc&&rc.end_utc?date(rc.start_utc)+" – "+date(rc.end_utc):"—");
+  put("roomCoverageHeld",fmt(rc.held_quarters,0));put("roomCoverageShared",fmt(rc.shared_quarters,0));put("outdoorCoverageShared",fmt(rc.shared_outdoor_quarters,0));put("sharedTemperatureStatus",label(rc.shared_status));put("roomCoverageMissing",fmt(rc.missing_quarters,0));put("roomCoverageWindow",rc.start_utc&&rc.end_utc?date(rc.start_utc)+" – "+date(rc.end_utc):"—");
   put("roomRecoveryState",s.room_recovery==="IDLE"?"Brak nowych luk":label(s.room_recovery));
   put("roomRecoveryQuarters",fmt(s.room_recovery_imported?.quarters,0));put("roomRecoveryHours",fmt(s.room_recovery_imported?.hours,0));
   put("roomRecoveryChecked",date(s.room_recovery_checked_utc));put("roomRecoveryError",s.room_recovery_error_code||"Brak");
   put("roomRecoveryMissing",fmt(s.room_recovery_unrecoverable,0));put("roomRecoveryPending",fmt(s.room_recovery_pending,0));
-  for(const k of ["outdoor","heat","electric"])put(k,fmt(sample[k],k==="heat"||k==="electric"?2:1));
+  const deferred=sample.quality?.deferred_channels||[],shared=d.shared_temperature_latest||{};
+  for(const k of ["outdoor","heat","electric"])put(k,fmt(deferred.includes(k)?shared[k]?.value:sample[k],k==="heat"||k==="electric"?2:1));
   // A held valid HA room state can be learning input without a new Zigbee report.
   const room=sample.quality?.room_report;
   const validRoom=room&&typeof room.value_c==="number"&&Number.isFinite(room.value_c)&&
@@ -115,10 +116,10 @@ function renderStatus(s){
     typeof room.reported_at_utc==="string"&&Number.isFinite(Date.parse(room.reported_at_utc));
   const expired=Boolean(validRoom&&(!room.fresh_for_learning||sample.room==null));
   const held=Boolean(validRoom&&!expired&&room.age_seconds>=60);
-  put("room",fmt(validRoom?room.value_c:sample.room,1));
+  put("room",fmt(deferred.includes("room")?shared.room?.value:validRoom?room.value_c:sample.room,1));
   const roomStatus=$("roomStatus");
   roomStatus.classList.toggle("stale",expired);
-  put("roomStatus",validRoom?(expired?"Ostatni znany · ":held?"Stan utrzymany · ":"Raport · ")+date(room.reported_at_utc)+
+  put("roomStatus",deferred.includes("room")?(shared.room?"Kwadrans Core · "+date(shared.room.slot_start_utc):"Brak potwierdzonego kwadransu Core"):validRoom?(expired?"Ostatni znany · ":held?"Stan utrzymany · ":"Raport · ")+date(room.reported_at_utc)+
     ((expired||held)?" · "+Math.floor(room.age_seconds/60)+" min temu":"")+
     (expired?" · nie do uczenia":""):sample.room==null?"Brak odczytu":"Pomiar");
 
@@ -131,7 +132,7 @@ function renderStatus(s){
   put("copCoverage",fmt(typeof metrics.coverage==="number"?metrics.coverage*100:null,1,"%"));put("copPoints",fmt(metrics.common_test_points,0));
   for(const [id,key] of [["copHybrid","hybrid"],["copRef","reference"],["copEmpirical","empirical"]])put(id,fmt(typeof metrics[key]?.mae_kw==="number"?metrics[key].mae_kw*1000:null,1,"W"));
   put("roomRmse",fmt(run.house_pilot?.room_rmse_c,3,"°C"));
-  put("core",label(d.core_calendar));put("qTotal",fmt(cov.n,0));put("qFull",fmt(Number.isFinite(cov.full_slots)?cov.full_slots:Number(cov.full_slots??NaN),0));put("qLinked",fmt(Number.isFinite(cov.linked_slots)?cov.linked_slots:Number(cov.linked_slots??NaN),0));put("presentCount",sample.numeric_present!==undefined?sample.numeric_present+" / 14 poprawnych pól liczbowych":"Brak próbki");
+  put("core",label(d.core_calendar));put("qTotal",fmt(cov.n,0));put("qFull",fmt(Number.isFinite(cov.full_slots)?cov.full_slots:Number(cov.full_slots??NaN),0));put("qLinked",fmt(Number.isFinite(cov.linked_slots)?cov.linked_slots:Number(cov.linked_slots??NaN),0));put("presentCount",sample.numeric_present!==undefined?sample.numeric_present+" / "+(sample.quality?.numeric_expected??14)+" poprawnych pól liczbowych":"Brak próbki");
   const list=$("issues");list.replaceChildren();const problems=Object.entries(sample.quality?.issues||{});
   if(!problems.length){const li=document.createElement("li");li.textContent=sample.numeric_present===undefined?"Brak danych":"Brak zgłoszonych problemów w ostatnim odczycie";list.append(li)}
   for(const [k,v] of problems){const li=document.createElement("li");li.textContent=k+": "+v;list.append(li)}

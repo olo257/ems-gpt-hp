@@ -32,9 +32,19 @@ class MariaDBIntegration(unittest.TestCase):
                 for statement in ((root/"schema.sql").read_text()+"\n"+(root/"history.sql").read_text()+"\n"+
                                    (root/"history_recovery.sql").read_text()+"\n"+(root/"room_history.sql").read_text()+"\n"+(root/"weather_shadow.sql").read_text()+"\n"+(root/"shadow_forecasts.sql").read_text()+"\n"+(root/"core_trace_archive.sql").read_text()).split(";"):
                     if statement.strip():c.execute(statement)
+            c.execute("""CREATE TABLE ems_gpt_core_temperature_15 (
+                entity_id VARCHAR(255) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                slot_start_utc DATETIME(6) NOT NULL, temperature_c DOUBLE NOT NULL,
+                source VARCHAR(48) NOT NULL, recorded_at_utc DATETIME(6) NOT NULL,
+                PRIMARY KEY(entity_id,slot_start_utc),INDEX ix_temperature_utc(slot_start_utc)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci""")
             spec=(root/"grants.example.sql").read_text().replace("REPLACE_APP_HOST","%").replace(
                "REPLACE_STRONG_PASSWORD",app_password).replace("ON ems_gpt.","ON ems_gpt_hp_ci.")
             for statement in spec.split(";"):
+                if statement.strip():c.execute(statement)
+            shared_spec=(root/"shared_temperature_grants.example.sql").read_text().replace(
+                "REPLACE_APP_HOST","%").replace("ON ems_gpt.","ON ems_gpt_hp_ci.")
+            for statement in shared_spec.split(";"):
                 if statement.strip():c.execute(statement)
             replay_spec=(root/"core_trace_archive_grants.example.sql").read_text().replace(
                 "REPLACE_APP_HOST","%").replace("ON ems_gpt.","ON ems_gpt_hp_ci.")
@@ -417,3 +427,37 @@ class MariaDBIntegration(unittest.TestCase):
             # DBA-only retention in disposable CI database, not an app action.
             with self.admin.cursor() as c:c.execute(f"DELETE FROM {SOURCE} WHERE attempt_id=%s",(a,))
             self.assertEqual(archive.read_verified(a),payload)
+
+    def test_z_shared_core_temperature_late_arrival_and_read_only_grant(self):
+        from ems_gpt_hp.learning_data import decode_snapshot, hour_at
+        from ems_gpt_hp.shared_temperature import CHANNELS, SOURCE
+        from test_learning_app import MAPPING, states
+        from datetime import timezone
+        with self.admin.cursor() as c:
+            c.execute("SELECT MAX(slot_start_utc) FROM ems_gpt_hp_slot_15")
+            latest=c.fetchone()[0]
+        start=hour_at(latest.replace(tzinfo=timezone.utc))+timedelta(hours=1) if latest is not None else START
+        s=Store(self.store.config,MAPPING["room"],start,MAPPING["outdoor"])
+        for i in range(15):
+            at=start+timedelta(minutes=i)
+            s.add_sample(decode_snapshot(states(at),MAPPING,at,skip=CHANNELS))
+        end=start+timedelta(minutes=15)
+        self.assertTrue(s.materialize(end,TZ)["caught_up"])
+        before=s.quarters(end,1)[-1]
+        self.assertIsNone(before["room"])
+        self.assertAlmostEqual(before["co_electric_kwh"],.3)
+        published=end+timedelta(minutes=20)
+        with self.admin.cursor() as c:
+            for k,v in [("room",22.),("outdoor",-2.)]:
+                c.execute("INSERT INTO ems_gpt_core_temperature_15 VALUES (%s,%s,%s,%s,%s)",
+                          (MAPPING[k],start.replace(tzinfo=None),v,SOURCE,published.replace(tzinfo=None)))
+        s.materialize(published,TZ)
+        row=next(r for r in s.quarters(published,1) if r["slot_start_utc"].replace(tzinfo=timezone.utc)==start)
+        self.assertEqual(row["room"],22);self.assertEqual(row["outdoor"],-2)
+        self.assertAlmostEqual(row["co_electric_kwh"],.3)
+        self.assertEqual(s.shared_recovery_counts(published),{"room":1,"outdoor":1})
+        with s.connection() as conn,conn.cursor() as c:
+            c.execute("SELECT room,outdoor FROM ems_gpt_hp_slot_15 WHERE slot_start_utc=%s",(start.replace(tzinfo=None),))
+            self.assertEqual(c.fetchone(),{"room":22.,"outdoor":-2.})
+            with self.assertRaises(self.pymysql.err.OperationalError):
+                c.execute("UPDATE ems_gpt_core_temperature_15 SET temperature_c=0")

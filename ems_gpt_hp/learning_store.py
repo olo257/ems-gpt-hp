@@ -17,6 +17,8 @@ from .history_seed import QUARTER_SOURCE,QUARTER_SOURCES,FLAG_BRIDGED_SOURCE,HOU
 from .forecast_inputs import A_MODEL_KIND, select_rows
 from .telemetry import UNITS, MODES, LIMITS
 from .learning_data import HP_CHANNELS, ENTITY_PATTERN
+from .shared_temperature import (SOURCE as TEMPERATURE_SOURCE, TABLE as TEMPERATURE_TABLE,
+    active as temperature_active, validated as temperature_value, overlay_quarters, overlay_hours)
 
 PREFIX="ems_gpt_hp_"
 ROOM_SOURCES={15:"HA_ROOM_RECORDER_5MIN",60:"HA_ROOM_RECORDER_HOUR"}
@@ -94,33 +96,37 @@ def _report_json(value):
     try:return json.loads(value)
     except (ValueError,TypeError):return {}
 
-def reliable_live(row,key):
+def reliable_live(row,key,shared_from=None):
+    shared=temperature_active(row[key],shared_from)
+    channels=HP_CHANNELS-{"outdoor"} if shared else HP_CHANNELS
     if key=="slot_start_utc":
         return (row.get("sample_count")==15 and row.get("mode") not in (None,"UNKNOWN")
-                and all(row.get(k) is not None for k in HP_CHANNELS))
+                and all(row.get(k) is not None for k in channels))
     if key=="hour_start_utc":
-        return all(row.get(k) is not None for k in ("co_electric_kwh","outdoor_c"))
+        return row.get("co_electric_kwh") is not None and (shared or row.get("outdoor_c") is not None)
     raise ValueError("invalid boundary")
 
-def reliable_history(row,key):
+def reliable_history(row,key,shared_from=None):
     """Only complete imported/recovered Recorder rows cover a boundary."""
+    shared=temperature_active(row[key],shared_from)
+    channels=HP_CHANNELS-{"outdoor"} if shared else HP_CHANNELS
     if key=="slot_start_utc":
-        return row.get("mode") not in (None,"UNKNOWN") and all(row.get(k) is not None for k in HP_CHANNELS)
+        return row.get("mode") not in (None,"UNKNOWN") and all(row.get(k) is not None for k in channels)
     if key=="hour_start_utc":
-        return all(row.get(k) is not None for k in ("co_electric_kwh","outdoor_c"))
+        return row.get("co_electric_kwh") is not None and (shared or row.get("outdoor_c") is not None)
     raise ValueError("invalid boundary")
 
-def merge_history(live,seed,key,recovered=()):
+def merge_history(live,seed,key,recovered=(),shared_from=None):
     """Prefer complete recovery over partial seed, then reliable live; never mix rows."""
     if key not in {"slot_start_utc","hour_start_utc"}:raise ValueError("invalid boundary")
     out={aware(r[key]):dict(r) for r in seed}
     for r in recovered:
         t=aware(r[key])
-        if t not in out or not reliable_history(out[t],key):
+        if t not in out or not reliable_history(out[t],key,shared_from):
             out[t]=dict(r)
     for r in live:
         t=aware(r[key])
-        if t not in out or reliable_live(r,key):
+        if t not in out or reliable_live(r,key,shared_from):
             out[t]=dict(r,source=LIVE_SOURCE)
     return [out[t] for t in sorted(out)]
 
@@ -155,11 +161,19 @@ class RecoverySchemaMissing(RuntimeError):
 
 
 class Store:
-    def __init__(self,config,room_entity=None):
+    def __init__(self,config,room_entity=None,shared_from=None,outdoor_entity=None):
         self.config=config
         if room_entity is not None and (not ENTITY_PATTERN.fullmatch(room_entity) or not room_entity.startswith("sensor.")):
             raise ValueError("invalid room entity")
         self.room_entity=room_entity
+        self.shared_from=shared_from
+        self.outdoor_entity=outdoor_entity
+        if shared_from is not None and (room_entity is None or not isinstance(outdoor_entity,str)
+                or not ENTITY_PATTERN.fullmatch(outdoor_entity) or not outdoor_entity.startswith("sensor.")
+                or room_entity==outdoor_entity):
+            raise ValueError("two distinct shared temperature sensors required")
+        self.temperature_status="WAITING" if shared_from is not None else "LEGACY"
+        self._shared_refresh_at=None
         self.core_status="NOT_CHECKED" if config.calendar else "DISABLED"
     @contextmanager
     def connection(self):
@@ -252,6 +266,65 @@ class Store:
             self.core_status="CALENDAR_UNAVAILABLE"
             return None
 
+    def _shared_rows(self,cur,start,end):
+        """Core is the sole writer; missing permission is visible, not a CO fault."""
+        if self.shared_from is None or aware(end)<=self.shared_from:
+            return {}
+        start=max(aware(start),self.shared_from)
+        try:
+            cur.execute("SELECT entity_id,slot_start_utc,temperature_c,recorded_at_utc FROM "+TEMPERATURE_TABLE+
+                        " WHERE entity_id IN (%s,%s) AND source=%s AND slot_start_utc >=%s AND slot_start_utc <%s",
+                        (self.room_entity,self.outdoor_entity,TEMPERATURE_SOURCE,sqltime(start),sqltime(end)))
+            rows=cur.fetchall()
+        except Exception as exc:
+            if not exc.args or exc.args[0] not in ROOM_SCHEMA_ERRORS+(1054,):raise
+            self.temperature_status="UNAVAILABLE"
+            return {}
+        result={}
+        for r in rows:
+            key="room" if r["entity_id"]==self.room_entity else "outdoor" if r["entity_id"]==self.outdoor_entity else None
+            if key is None:continue
+            t=aware(r["slot_start_utc"]);published=aware(r["recorded_at_utc"])
+            value=temperature_value(r["temperature_c"],key)
+            if value is not None and t==quarter_at(t) and start<=t<aware(end) and published>=t+SLOT:
+                result.setdefault(t,{})[key]=(value,published)
+        self.temperature_status="AVAILABLE"
+        return result
+
+    def shared_recovery_counts(self,now):
+        """Counts only late arrivals, not ordinary quarter publication."""
+        if self.shared_from is None or aware(now)<self.shared_from:return None
+        with self.connection() as conn,conn.cursor() as cur:
+            try:
+                cur.execute("SELECT entity_id,COUNT(*) n FROM "+TEMPERATURE_TABLE+
+                            " WHERE entity_id IN (%s,%s) AND source=%s AND slot_start_utc >=%s AND slot_start_utc <%s"
+                            " AND recorded_at_utc > DATE_ADD(slot_start_utc,INTERVAL 30 MINUTE)"
+                            " GROUP BY entity_id",(self.room_entity,self.outdoor_entity,TEMPERATURE_SOURCE,
+                                                       sqltime(self.shared_from),sqltime(quarter_at(now))))
+                counts={r["entity_id"]:int(r["n"]) for r in cur.fetchall()}
+            except Exception as exc:
+                if not exc.args or exc.args[0] not in ROOM_SCHEMA_ERRORS+(1054,):raise
+                self.temperature_status="UNAVAILABLE"
+                return None
+        return {k:counts.get(eid,0) for k,eid in (("room",self.room_entity),("outdoor",self.outdoor_entity))}
+
+    def _refresh_shared_slots(self,cur,now,tz,last_hour,last_day):
+        """Late Core recovery fills only missing fields of derived HP rollups."""
+        if self.shared_from is None or aware(now)<self.shared_from:return
+        start=max(self.shared_from,quarter_at(now)-timedelta(days=7))
+        data=self._shared_rows(cur,start,quarter_at(now))
+        if not data:return
+        cur.execute("SELECT slot_start_utc,room,outdoor FROM "+PREFIX+"slot_15 WHERE slot_start_utc >=%s AND slot_start_utc <%s AND (room IS NULL OR outdoor IS NULL)",
+                    (sqltime(start),sqltime(quarter_at(now))))
+        for row in cur.fetchall():
+            t=aware(row["slot_start_utc"]);evidence=data.get(t,{})
+            values={k:evidence[k][0] for k in ("room","outdoor") if row[k] is None and k in evidence}
+            if not values:continue
+            # Fixed columns, only fill NULLs; no mutation of original technical evidence.
+            cur.execute("UPDATE "+PREFIX+"slot_15 SET room=COALESCE(room,%s),outdoor=COALESCE(outdoor,%s) WHERE slot_start_utc=%s",
+                        (values.get("room"),values.get("outdoor"),sqltime(t)))
+            last_hour.add(hour_at(t));last_day.add(t.astimezone(tz).date())
+
     def materialize(self,now,tz,*,limit=96,finalized_through=None):
         """Process closed slots only, bounded catch-up; restart-safe idempotency."""
         if not 1<=limit<=96:raise ValueError("catchup limit")
@@ -274,10 +347,14 @@ class Store:
                             (sqltime(start),sqltime(start+SLOT)))
                 rows=cur.fetchall()
                 linked=self._calendar(cur,start)
-                slot=aggregate_slot(rows,start,linked)
+                shared=temperature_active(start,self.shared_from)
+                data=self._shared_rows(cur,start,start+SLOT).get(start,{}) if shared else {}
+                slot=aggregate_slot(rows,start,linked,shared=shared,temperatures={k:v[0] for k,v in data.items()})
                 _insert(cur,"slot_15",{**slot,"updated_at_utc":aware(now)},upsert=True)
                 last_hour.add(hour_at(start));last_day.add(start.astimezone(tz).date())
                 processed+=1;start+=SLOT
+            refresh=self.shared_from is not None and (self._shared_refresh_at is None or aware(now)-self._shared_refresh_at>=timedelta(minutes=5))
+            if refresh:self._refresh_shared_slots(cur,now,tz,last_hour,last_day)
             for hour in sorted(last_hour):
                 cur.execute("SELECT * FROM "+PREFIX+"slot_15 WHERE slot_start_utc >=%s AND slot_start_utc <%s ORDER BY slot_start_utc",
                             (sqltime(hour),sqltime(hour+HOUR)))
@@ -290,6 +367,7 @@ class Store:
                 r=summarize(cur.fetchall(),expected)
                 _insert(cur,"daily",{"local_day":day,"day_start_utc":a,"day_end_utc":b,**r,
                                      "updated_at_utc":aware(now)},upsert=True)
+        if refresh:self._shared_refresh_at=aware(now)
         return {"processed":processed,"caught_up":start>=cutoff}
 
     def _history(self,cur,table,key,start,end,source,*,count=False):
@@ -326,17 +404,17 @@ class Store:
                 ("hourly","history_hourly","history_hourly_recovery","hour_start_utc",HOUR)):
                 args=(sqltime(start),sqltime(end))
                 cur.execute("SELECT * FROM "+PREFIX+live+" WHERE "+key+" >=%s AND "+key+" <%s",args)
-                covered={aware(r[key]) for r in cur.fetchall() if reliable_live(r,key)}
+                covered={aware(r[key]) for r in cur.fetchall() if reliable_live(r,key,self.shared_from)}
                 # A partial seed does not cover a window: immutable base rows stay untouched.
                 cur.execute("SELECT * FROM "+PREFIX+history+" WHERE "+key+" >=%s AND "+key+" <%s",args)
-                covered.update(aware(r[key]) for r in cur.fetchall() if reliable_history(r,key))
+                covered.update(aware(r[key]) for r in cur.fetchall() if reliable_history(r,key,self.shared_from))
                 try:
                     cur.execute("SELECT * FROM "+PREFIX+recovery+" WHERE "+key+" >=%s AND "+key+" <%s",args)
                 except Exception as exc:
                     if exc.args and exc.args[0]==1146:
                         raise RecoverySchemaMissing("Recorder recovery tables are not installed") from exc
                     raise
-                covered.update(aware(r[key]) for r in cur.fetchall() if reliable_history(r,key))
+                covered.update(aware(r[key]) for r in cur.fetchall() if reliable_history(r,key,self.shared_from))
                 t=start
                 while t<end:
                     if t not in covered:
@@ -360,9 +438,13 @@ class Store:
                 for row in rows:
                     if set(row)!=set(cols) or row["source"] not in source or row[cols[0]]!=align(row[cols[0]]):
                         raise ValueError("invalid recovered row")
-                    if i==0 and (row["mode"] not in MODES-{"UNKNOWN"} or any(row[k] is None for k in HP_CHANNELS)):
+                    shared=temperature_active(row[cols[0]],self.shared_from)
+                    channels=HP_CHANNELS-{"outdoor"} if shared else HP_CHANNELS
+                    if shared and any(row[k] is not None for k in (("room","outdoor") if i==0 else ("room_c","outdoor_c"))):
+                        raise ValueError("shared temperature must come from Core")
+                    if i==0 and (row["mode"] not in MODES-{"UNKNOWN"} or any(row[k] is None for k in channels)):
                         raise ValueError("incomplete quarter")
-                    if i==1 and not reliable_live(row,"hour_start_utc"):raise ValueError("incomplete hour")
+                    if i==1 and not reliable_live(row,"hour_start_utc",self.shared_from):raise ValueError("incomplete hour")
                     sql="INSERT INTO "+PREFIX+table+" ("+",".join("`"+k+"`" for k in cols)+") VALUES ("+",".join(["%s"]*len(cols))+")"
                     try:
                         cur.execute(sql,tuple(_value(row[k]) for k in cols))
@@ -452,10 +534,19 @@ class Store:
         recovered={aware(r["period_start_utc"]) for r in history or [] if room_value(r["room_c"]) is not None}
         held={aware(r["period_start_utc"]) for r in history or [] if r["source"]==ROOM_HELD_SOURCE and room_value(r["room_c"]) is not None}-(live|seed)
         recorder=(seed|recovered)-live-held
-        covered=live|recorder|held
+        shared=set();outdoor=set()
+        if self.shared_from is not None:
+            live={t for t in live if t<self.shared_from}
+            recorder={t for t in recorder if t<self.shared_from}
+            held={t for t in held if t<self.shared_from}
+            canonical=self._shared_rows(cur,start,end)
+            shared={t for t,v in canonical.items() if "room" in v}
+            outdoor={t for t,v in canonical.items() if "outdoor" in v}
+        covered=live|recorder|held|shared
         return dict(start_utc=start,end_utc=end,expected_quarters=96,live_quarters=len(live),
                     recorder_quarters=len(recorder),held_quarters=len(held),available_quarters=len(covered),
-                    missing_quarters=96-len(covered),schema_available=history is not None)
+                    missing_quarters=96-len(covered),schema_available=history is not None,
+                    shared_quarters=len(shared),shared_outdoor_quarters=len(outdoor),shared_status=self.temperature_status)
 
     def quarters(self,end,days):
         if not 1<=days<=90:raise ValueError("history range")
@@ -466,10 +557,12 @@ class Store:
             live=list(cur.fetchall())
             seed=self._history(cur,"history_15","slot_start_utc",start,end,QUARTER_SOURCES)
             recovered=self._history(cur,"history_15_recovery","slot_start_utc",start,end,QUARTER_SOURCES)
-            merged=merge_history(live,seed,"slot_start_utc",recovered)
+            merged=merge_history(live,seed,"slot_start_utc",recovered,self.shared_from)
             if self.room_entity is None:return merged
             backfill=self._room_history(cur,start,end,15) or []
-            return augment_room_history(merged,live,seed,backfill,"slot_start_utc")
+            merged=augment_room_history(merged,live,seed,backfill,"slot_start_utc")
+            if self.shared_from is not None:merged=overlay_quarters(merged,self._shared_rows(cur,start,end),self.shared_from)
+            return merged
 
     def forecast_quarters(self,end,days):
         """Read the three original sources without room/physical quality gating."""
@@ -481,6 +574,9 @@ class Store:
             live=list(cur.fetchall())
             seed=self._history(cur,"history_15","slot_start_utc",start,end,QUARTER_SOURCES)
             recovered=self._history(cur,"history_15_recovery","slot_start_utc",start,end,QUARTER_SOURCES)
+            if self.shared_from is not None:
+                canonical=self._shared_rows(cur,start,end)
+                live,seed,recovered=(overlay_quarters(rows,canonical,self.shared_from) for rows in (live,seed,recovered))
             return select_rows(live,seed,recovered)
 
     def hourly(self,end,hours):
@@ -492,10 +588,12 @@ class Store:
             live=list(cur.fetchall())
             seed=self._history(cur,"history_hourly","hour_start_utc",start,end,HOUR_SOURCE)
             recovered=self._history(cur,"history_hourly_recovery","hour_start_utc",start,end,HOUR_SOURCE)
-            merged=merge_history(live,seed,"hour_start_utc",recovered)
+            merged=merge_history(live,seed,"hour_start_utc",recovered,self.shared_from)
             if self.room_entity is None:return merged
             backfill=self._room_history(cur,start,end,60) or []
-            return augment_room_history(merged,live,seed,backfill,"hour_start_utc")
+            merged=augment_room_history(merged,live,seed,backfill,"hour_start_utc")
+            if self.shared_from is not None:merged=overlay_hours(merged,self._shared_rows(cur,start,end),self.shared_from)
+            return merged
 
     def seed_counts(self,end,days):
         """Count distinct Recorder history boundaries across seed and recovery stores."""
@@ -608,6 +706,14 @@ class Store:
             bridged_rows=self._history(cur,"history_15","slot_start_utc",history_start,quarter_at(now),FLAG_BRIDGED_SOURCE)
             bridged_rows+=self._history(cur,"history_15_recovery","slot_start_utc",history_start,quarter_at(now),FLAG_BRIDGED_SOURCE)
             bridged=len({aware(r["slot_start_utc"]) for r in bridged_rows})
-            return {"seed_history":seed,"flag_bridged_quarters_40d":bridged,"latest_sample":sample,"latest_slot":slot,"today":day,"coverage_40d":coverage,
+            shared_latest={}
+            if self.shared_from is not None:
+                temperatures=self._shared_rows(cur,quarter_at(now)-timedelta(days=1),quarter_at(now))
+                for key in ("room","outdoor"):
+                    available=[(t,v[key]) for t,v in temperatures.items() if key in v]
+                    if available:
+                        t,(value,published)=max(available)
+                        shared_latest[key]={"value":value,"slot_start_utc":t,"recorded_at_utc":published}
+            return {"shared_temperature_latest":shared_latest,"seed_history":seed,"flag_bridged_quarters_40d":bridged,"latest_sample":sample,"latest_slot":slot,"today":day,"coverage_40d":coverage,
                     "latest_model":model,"latest_run":run,"core_calendar":self.core_status,
                     "room_coverage":self._room_coverage(cur,now)}
