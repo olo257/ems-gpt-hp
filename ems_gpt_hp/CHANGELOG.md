@@ -1,3 +1,8 @@
+## 0.5.15
+- Jednolity panel wspólnych temperatur Core/HP: źródło, czas kwadransa i jego publikacji, pokrycie 24 h, osobne luki i opóźnione zapisy dla obu czujników.
+- Nowy GET /api/temperatures, tylko SELECT z istniejącej tabeli. Brak uprawnień odróżniony od rzeczywistych luk; bez starych wartości udających aktualne.
+- Bez zmian kolektora, odzysku, historii, prognoz, sterowania, schematu SQL i uprawnień.
+
 ## 0.5.14
 - Optional shared, Core-owned 15-minute room and outdoor temperature contract; HP reads by configured entity and UTC quarter only.
 - After coordinated cutover, these two fields are intentionally absent in minute samples; technical minutes, HP modes and energy recovery retained.

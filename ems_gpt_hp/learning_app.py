@@ -413,6 +413,12 @@ def make_handler(store,status,tz,*,allowed_ip=INGRESS_IP,clock=now,weather_store
             if path in assets:
                 f,kind=assets[path]
                 self._send((WEB/f).read_bytes(),kind);return
+            if path=="/api/temperatures":
+                if url.query:
+                    self._json({"error":"INVALID_QUERY"},400);return
+                try:self._json(store.temperature_view(clock(),tz.key))
+                except Exception:self._json({"error":"TEMPERATURE_VIEW_UNAVAILABLE"},503)
+                return
             if path=="/api/status":
                 s=status.view(clock())
                 # Never busy-loop DB permission errors from the browser.

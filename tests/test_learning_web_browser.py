@@ -73,6 +73,8 @@ class BrowserSmoke(unittest.TestCase):
         store.hourly.return_value=[dict(hour_start_utc=START+timedelta(hours=i),co_electric_kwh=1.2+i*.03,
           co_thermal_kwh=4.2+i*.06,room_c=21,supply_c=32,outdoor_c=-3) for i in range(24)]
         store.forecast_view.return_value=dict(batch=None,steps=[])
+        store.temperature_view.return_value=dict(contract="CORE_TEMPERATURE_VIEW_V1",status="LEGACY",
+            recovery_status="NOT_APPLICABLE",expected_quarters=0,channels={},quarters=[])
         server=ThreadingHTTPServer(("127.0.0.1",0),make_handler(store,s,TZ,allowed_ip="127.0.0.1",clock=lambda:START))
         t=Thread(target=server.serve_forever,daemon=True);t.start()
         try:
@@ -175,6 +177,32 @@ class BrowserSmoke(unittest.TestCase):
                     self.assertNotIn("nie do uczenia",page.locator("#roomStatus").inner_text())
                     self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
                     self.assertFalse(errors,errors)
+                    # Canonical panel uses its own explicit due slot and source.
+                    slot=(START-timedelta(minutes=15)).isoformat()
+                    old=(START-timedelta(hours=1)).isoformat()
+                    def reading(value,at):
+                        return dict(value_c=value,slot_start_utc=at,recorded_at_utc=START.isoformat(),late=False)
+                    store.temperature_view.return_value=dict(contract="CORE_TEMPERATURE_VIEW_V1",status="GAPS",
+                        recovery_status="GAPS_REMAIN",source="HA_RECORDER_TIME_WEIGHTED_V1",expected_quarters=4,
+                        expected_slot_start_utc=slot,channels={
+                          "room":dict(latest=reading(21.3,slot),available=4,expected=4,missing=0,late=0),
+                          "outdoor":dict(latest=reading(2.5,old),available=1,expected=4,missing=3,late=0)},
+                        quarters=[dict(slot_start_utc=slot,room=reading(21.3,slot),outdoor=None)])
+                    page.reload()
+                    page.wait_for_function("document.getElementById('stRoomValue').textContent.includes('21,30')")
+                    self.assertIn("różnych kwadransów",page.locator("#stStatus").inner_text())
+                    self.assertIn("opóźniony",page.locator("#stOutdoorSlot").inner_text())
+                    self.assertIn("Brak",page.locator("#stRows").inner_text())
+                    self.assertFalse(page.locator("#legacyRoomCard").is_visible())
+                    self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+                    store.temperature_view.return_value=dict(contract="CORE_TEMPERATURE_VIEW_V1",status="UNAVAILABLE",
+                        recovery_status="UNKNOWN",expected_quarters=4,channels={},quarters=[])
+                    page.reload()
+                    page.wait_for_function("document.getElementById('stStatus').textContent.includes('Brak dostępu')")
+                    self.assertEqual(page.locator("#stRoomValue").inner_text(),"—")
+                    self.assertEqual(page.locator("#stOutdoorValue").inner_text(),"—")
+                    store.temperature_view.return_value=dict(contract="CORE_TEMPERATURE_VIEW_V1",status="LEGACY",
+                        recovery_status="NOT_APPLICABLE",expected_quarters=0,channels={},quarters=[])
                     store.overview.return_value["latest_sample"]=sample
                     s.update(database="WRITE_ERROR",writer="RETRYING",writer_error_code="SQL_WRITE_FAILED")
                     page.reload()

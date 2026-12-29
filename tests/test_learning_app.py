@@ -302,6 +302,7 @@ class TestWeb(unittest.TestCase):
     def request(self,path,method="GET",allowed="127.0.0.1",db=True,spool=None,weather_store=None):
         s=Status(spool);store=Mock();store.overview.return_value={};store.hourly.return_value=[]
         store.forecast_view.return_value={"batch":None,"steps":[],"resolution_minutes":15}
+        store.temperature_view.return_value={"contract":"CORE_TEMPERATURE_VIEW_V1","status":"LEGACY","quarters":[]}
         if db:s.update(database="CONNECTED")
         server=ThreadingHTTPServer(("127.0.0.1",0),make_handler(store,s,TZ,allowed_ip=allowed,clock=lambda:START,weather_store=weather_store))
         thread=threading.Thread(target=server.serve_forever,args=(.01,),daemon=True);thread.start()
@@ -354,6 +355,15 @@ class TestWeb(unittest.TestCase):
         self.assertEqual(self.request(p,weather_store=weather)[0],404)
         weather.snapshot.side_effect=RuntimeError("private error")
         c,b,_=self.request(p,weather_store=weather);self.assertEqual(c,503);self.assertNotIn(b"private error",b)
+
+    def test_shared_temperature_api_is_ingress_read_only(self):
+        code,body,headers=self.request("/api/temperatures")
+        self.assertEqual(code,200)
+        self.assertEqual(json.loads(body)["contract"],"CORE_TEMPERATURE_VIEW_V1")
+        self.assertEqual(headers["Cache-Control"],"no-store")
+        self.assertEqual(self.request("/api/temperatures?hours=1")[0],400)
+        self.assertEqual(self.request("/api/temperatures","POST")[0],405)
+        self.assertEqual(self.request("/api/temperatures",allowed="172.30.32.2")[0],403)
 
     def test_api_query_validation_and_db_state(self):
         self.assertEqual(self.request("/api/history?hours=1")[0],400)

@@ -461,3 +461,17 @@ forecasts are not edited. Late recoveries trigger learning, and four
 additional late outdoor quarters trigger a forecast evaluation using
 the existing threshold. Normal quarter arrivals retain the established
 learning/forecast schedule.
+
+
+### Wspólny panel temperatur
+GET `/api/temperatures` (`CORE_TEMPERATURE_VIEW_V1`) odczytuje wyłącznie
+kanoniczne kwadranse z ostatnich maksymalnie 24 godzin od aktywacji,
+z 2-minutowym buforem Recorder. Wszystkie granice i czas publikacji
+są UTC; w WebUI czas lokalny (Europe/Warsaw lub strefa aplikacji).
+Status GAPS oznacza brak oczekiwanego rekordu, nie starą wartość
+niezmiennego czujnika. UNAVAILABLE oznacza nieudany odczyt — wartości
+i liczniki dostępności są nieznane, nie zero. Wiersze opóźnione
+opublikowano ponad 15 minut po zamknięciu kwadransa; to ślad
+opóźnionego zapisu, nie dowód przyczyny przerwy. Dane przed aktywacją
+nie są zaliczane do wspólnego pokrycia. Panel pokazuje ostatnie
+osiem kwadransów, API do 96. Brak ingerencji w odzyskiwanie i sterowanie.
