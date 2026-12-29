@@ -161,18 +161,18 @@ class BrowserSmoke(unittest.TestCase):
                     self.assertIn("420 min temu",page.locator("#roomStatus").inner_text())
                     self.assertNotIn("nie do uczenia",page.locator("#roomStatus").inner_text())
                     self.assertFalse(page.locator("#roomStatus").evaluate("el=>el.classList.contains('stale')"))
-                    # Above twelve hours it remains visible, display-only.
-                    store.overview.return_value["latest_sample"]={**sample,"room":None,"numeric_present":13,
-                         "quality":{"issues":{"room":"STALE_OR_FUTURE"},"room_report":{
+                    # A multi-day held room state remains a valid learning input.
+                    store.overview.return_value["latest_sample"]={**sample,"room":21.5,"numeric_present":14,
+                         "quality":{"issues":{},"room_report":{
                            "entity_id":"sensor.room","value_c":21.5,
-                           "reported_at_utc":(START-timedelta(hours=13)).isoformat(),
-                           "age_seconds":46800,"fresh_for_learning":False}}}
+                           "reported_at_utc":(START-timedelta(days=3)).isoformat(),
+                           "age_seconds":259200,"fresh_for_learning":True}}}
                     page.reload()
                     page.wait_for_function("document.getElementById('room').textContent.includes('21,5')")
-                    self.assertIn("Ostatni znany",page.locator("#roomStatus").inner_text())
-                    self.assertIn("780 min temu",page.locator("#roomStatus").inner_text())
-                    self.assertTrue(page.locator("#roomStatus").evaluate("el=>el.classList.contains('stale')"))
-                    self.assertIn("nie do uczenia",page.locator("#roomStatus").inner_text())
+                    self.assertIn("Stan utrzymany",page.locator("#roomStatus").inner_text())
+                    self.assertIn("4320 min temu",page.locator("#roomStatus").inner_text())
+                    self.assertFalse(page.locator("#roomStatus").evaluate("el=>el.classList.contains('stale')"))
+                    self.assertNotIn("nie do uczenia",page.locator("#roomStatus").inner_text())
                     self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
                     self.assertFalse(errors,errors)
                     store.overview.return_value["latest_sample"]=sample
