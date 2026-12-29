@@ -82,8 +82,13 @@ class FileSpool:
             if kind not in ('sample','gap') or minute in seen:raise ValueError('invalid outbox file')
             seen.add(minute)
             if self.settled is not None and minute<=self.settled:
-                # Crash after durable acknowledgment, before unlink: safe cleanup.
-                p.unlink();continue
+                # Checkpoint can be newer than a restored DB. Preserve payloads
+                # for startup reconciliation instead of deleting acknowledged data.
+                if kind=='sample':
+                    os.replace(p,self.archive/p.name)
+                else:
+                    p.unlink()
+                continue
             entries.append((minute,p,kind=='sample'))
         # Incomplete temporaries were never published; no acknowledged data in them.
         for p in self.path.glob('.tmp-*'):p.unlink()
