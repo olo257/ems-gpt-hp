@@ -6,7 +6,7 @@ from statistics import mean
 import urllib.request
 from urllib.parse import urlencode, quote, urlsplit, parse_qs
 from .learning_data import (UTC, MINUTE, HOUR, hour_at, aware, validate_entities,
-                            get_states, NoRedirect, MAX_RESPONSE, HP_CHANNELS, ROOM_MAX_REPORT_AGE_SECONDS)
+                            get_states, NoRedirect, MAX_RESPONSE, HP_CHANNELS)
 from .history_seed import build_seed, HOUR_FIELDS, FLAG_BRIDGED_SOURCE
 from .telemetry import UNITS, LIMITS, EVENT_KEYS, event_index, event_states, numeric_index, FIVE_MS, QUARTER_MS
 from .data import scalar
@@ -117,9 +117,10 @@ class RecorderReader:
         return result
 
     def room_window(self,start,*,hour=True):
-        """Read only room statistics and real Recorder state transitions.
-        Exclude the synthesized initial history boundary; a stale held value
-        must not become a fresh report simply by querying a new window.
+        """Read room statistics, the Recorder state at the requested start,
+        and subsequent transitions. The initial (possibly synthesized) state
+        proves continuity at the boundary, not the age of a physical report.
+        No fixed lookback or expiry applies to a known constant room state.
         """
         if start!=hour_at(start):raise ValueError("unaligned room window")
         end=start+HOUR
@@ -127,7 +128,7 @@ class RecorderReader:
         if "room" not in valid:return {},{},[]
         five=self._statistics(start,end,"5minute",valid,("room",))
         hourly=self._statistics(start,end,"hour",valid,("room",)) if hour else {}
-        lo=start-timedelta(seconds=ROOM_MAX_REPORT_AGE_SECONDS)-HOUR
+        lo=start
         eid=self.mapping["room"]
         url=BASE+"/history/period/"+quote(lo.isoformat(),safe="")+"?"+urlencode({
             "filter_entity_id":eid,"end_time":end.isoformat()})
@@ -138,7 +139,12 @@ class RecorderReader:
             for r in records:
                 if r.get("entity_id")!=eid:raise ValueError("unexpected room history entity")
                 t=stamp(r["last_updated"])
-                if t<=lower or t>=upper:continue
+                if t>=upper:continue
+                # HA may return the state at start with its original timestamp
+                # or with a synthesized boundary timestamp. Accept the single
+                # predecessor; never extrapolate from a later state backwards.
+                if t<lower and seq:
+                    raise ValueError("unexpected room predecessor")
                 attrs=r.get("attributes") or {}
                 v=room_value(r.get("state")) if attrs.get("unit_of_measurement")==UNITS["room"] else None
                 if seq and t<=seq[-1][0]:
@@ -297,20 +303,16 @@ class RecoveryWorker:
 
 
 def room_window_valid(events,a,b):
-    """Continuous valid HA Recorder state, with a real report <=12 h old.
-    Numeric transitions and invalid/unavailable events are checked throughout.
-    A record exactly at the end belongs to the next interval.
+    """Known valid Recorder state throughout [a,b), irrespective of its age.
+
+    A valid state at or before a is required. Invalid/unavailable events
+    invalidate the affected interval. A transition at b belongs to the next
+    interval; a later observation cannot establish an earlier state.
     """
-    age_limit=ROOM_MAX_REPORT_AGE_SECONDS*1000
-    before=[(t,v) for t,v in events if t<=a]
-    if not before or before[-1][1] is None or a-before[-1][0]>age_limit:return False
-    prev=before[-1]
-    for t,v in events:
-        if t<=a:continue
-        if t>=b:break
-        if v is None or t-prev[0]>age_limit:return False
-        prev=(t,v)
-    return b-prev[0]<=age_limit
+    before=[v for t,v in events if t<=a]
+    if not before or room_value(before[-1]) is None:return False
+    return all(room_value(v) is not None for t,v in events if a<t<b)
+
 
 def held_room_value(events,a,b):
     """Known constant Recorder state, not an extrapolation from later data."""

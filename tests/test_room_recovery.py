@@ -17,7 +17,7 @@ from test_recorder_recovery import read_reply
 from test_history_seed import fixture
 
 H=timedelta(hours=1);Q=timedelta(minutes=15)
-NOW=START+2*H;T=int(START.timestamp()*1000);MAX=12*3600*1000
+NOW=START+2*H;T=int(START.timestamp()*1000);DAY_MS=86400000
 TARGET={"quarters":{START+i*Q for i in range(4)},"hour":True}
 ENTITY=MAPPING["room"]
 
@@ -58,35 +58,71 @@ class RoomRows(unittest.TestCase):
         for v in (None,22.0):
             r=recovered(data={"five":{},"hour":{}},events=[(T-300000,21.8),(T+1000,v),(T+2000,21.8)])
             self.assertEqual(len(r),3)
-    def test_no_hour_hold_when_expired(self):
-        r=recovered(data={"five":{},"hour":{}},events=[(T-MAX+900000,21.8)])
-        self.assertEqual(len(r),1)
+    def test_hour_hold_after_days_without_statistics(self):
+        for days in (1,3,7,40):
+            with self.subTest(days=days):
+                r=recovered(data={"five":{},"hour":{}},events=[(T-days*DAY_MS,21.8)])
+                self.assertEqual(len(r),5)
+                self.assertTrue(all(x["source"]==ROOM_HELD_SOURCE and x["room_c"]==21.8 for x in r))
+
+    def test_native_statistics_valid_after_days(self):
+        r=recovered(events=[(T-7*DAY_MS,VALUES["room"])])
+        self.assertEqual([x["source"] for x in r],[ROOM_SOURCES[15]]*4+[ROOM_SOURCES[60]])
     def test_native_data_remain_native(self):
         r=recovered(events=[(T-300000,VALUES["room"])])
         self.assertEqual([x["source"] for x in r],[ROOM_SOURCES[15]]*4+[ROOM_SOURCES[60]])
-    def test_invalid_or_expired_at_start(self):
-        for events in ([],[(T-MAX-1,21.8)],[(T-5000,21.8),(T-1000,None)],[(T+1000,21.8)]):
+    def test_missing_invalid_or_future_at_start(self):
+        for events in ([],[(T-7*DAY_MS,None)],[(T-5000,21.8),(T-1000,None)],[(T+1000,21.8)]):
             # A report after the start cannot fill the first interval backwards.
             self.assertNotIn(START,[r["period_start_utc"] for r in recovered(events)])
-    def test_limit_exactly_12_hours_and_one_millisecond_over(self):
-        self.assertTrue(room_window_valid([(T+900000-MAX,21.8)],T,T+900000))
-        self.assertFalse(room_window_valid([(T+900000-MAX-1,21.8)],T,T+900000))
+    def test_no_expiry_at_old_limit_or_during_interval(self):
+        for age in (12*3600000,12*3600000+1,7*DAY_MS,40*DAY_MS):
+            self.assertTrue(room_window_valid([(T-age,21.8)],T,T+900000))
+        self.assertTrue(room_window_valid([(T-7*DAY_MS,21.8),(T+900000,None)],T,T+900000))
+        self.assertFalse(room_window_valid([(T-7*DAY_MS,21.8),(T+899999,None)],T,T+900000))
+        self.assertFalse(room_window_valid([(T-7*DAY_MS,1000)],T,T+900000))
     def test_invalid_midquarter_no_interpolation(self):
         events=[(T-1000,21.8),(T+1000,None),(T+2000,21.8)]
         r=recovered(events);self.assertEqual(len(r),3)
         self.assertFalse(any(x["period_start_utc"]==START for x in r))
-    def test_current_unit_and_synthetic_boundary_not_fresh(self):
-        def reply(token,url,body=None):
-            if url==STATS:return read_reply(token,url,body)
-            return [[dict(entity_id=ENTITY,state="21.8",attributes={"unit_of_measurement":"°C"},
-                last_updated=(START-timedelta(hours=13)).isoformat())]]
-        req=Mock(side_effect=reply);r=RecorderReader("t",MAPPING,request=req,state_reader=lambda *_:states(START))
-        five,hourly,events=r.room_window(START)
-        self.assertEqual(events,[])
-        self.assertEqual(recover_room_rows(five,hourly,events,START,TARGET,NOW,ENTITY),[])
-        for call in req.call_args_list[:2]:self.assertEqual(call.args[2]["statistic_ids"],[ENTITY])
+    def test_recorder_boundary_proves_state_not_fresh_report(self):
+        from urllib.parse import urlsplit,unquote
+        for anchor in (START, START-timedelta(days=7)):
+            with self.subTest(anchor=anchor):
+                def reply(token,url,body=None):
+                    if url==STATS:return read_reply(token,url,body)
+                    self.assertTrue(unquote(urlsplit(url).path).endswith(START.isoformat()))
+                    return [[dict(entity_id=ENTITY,state=str(VALUES["room"]),attributes={"unit_of_measurement":"°C"},
+                        last_updated=anchor.isoformat())]]
+                req=Mock(side_effect=reply);r=RecorderReader("t",MAPPING,request=req,state_reader=lambda *_:states(START))
+                five,hourly,events=r.room_window(START)
+                self.assertEqual(events,[(int(anchor.timestamp()*1000),VALUES["room"])])
+                self.assertEqual(len(recover_room_rows(five,hourly,events,START,TARGET,NOW,ENTITY)),5)
+                for call in req.call_args_list[:2]:self.assertEqual(call.args[2]["statistic_ids"],[ENTITY])
         ss=states(START);next(x for x in ss if x["entity_id"]==ENTITY)["attributes"]["unit_of_measurement"]="°F"
         self.assertEqual(RecorderReader("t",MAPPING,request=req,state_reader=lambda *_:ss).room_window(START),({},{},[]))
+
+    def test_boundary_missing_or_invalid_is_not_replaced_by_later_state(self):
+        for initial in (None,"unavailable","unknown","nan","1000"):
+            with self.subTest(initial=initial):
+                def reply(token,url,body=None):
+                    if url==STATS:return read_reply(token,url,body)
+                    def record(t,v):
+                        return dict(entity_id=ENTITY,state=v,attributes={"unit_of_measurement":"°C"},
+                                    last_updated=t.isoformat())
+                    seq=[] if initial is None else [record(START,initial)]
+                    return [seq+[record(START+Q,str(VALUES["room"]))]]
+                five,hourly,events=RecorderReader("t",MAPPING,request=reply,state_reader=lambda *_:states(START)).room_window(START)
+                rows=recover_room_rows(five,hourly,events,START,TARGET,NOW,ENTITY)
+                self.assertEqual(len(rows),3)
+                self.assertNotIn(START,[r["period_start_utc"] for r in rows])
+
+    def test_partial_statistics_conflict_not_overridden_by_held_state(self):
+        data=fixture(12)[0];data["five"]["room"]["rows"].pop(2)
+        r=recovered(data=data,events=[(T-7*DAY_MS,VALUES["room"]+1)])
+        self.assertEqual(len(r),3)
+        self.assertNotIn(START,[row["period_start_utc"] for row in r])
+
     def test_real_history_invalid_preserved(self):
         def reply(token,url,body=None):
             if url==STATS:return read_reply(token,url,body)

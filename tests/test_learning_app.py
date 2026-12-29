@@ -63,8 +63,9 @@ class TestSnapshot(unittest.TestCase):
         data=states(at,values)
         next(s for s in data if s["entity_id"]==MAPPING["room"])["last_reported"]=(at-timedelta(seconds=age)).isoformat()
         return decode_snapshot(data,MAPPING,at)
-    def test_room_event_driven_valid_through_twelve_hours(self):
-        for age in (0,3601,11820,6*3600,7*3600,11*3600,43200):
+    def test_room_event_driven_valid_without_age_limit(self):
+        for age in (0,3601,11820,6*3600,7*3600,11*3600,43200,43201,
+                    24*3600,3*86400,7*86400,40*86400):
             with self.subTest(age=age):
                 row=self._room_at_age(age)
                 quality=json.loads(row["quality_json"])
@@ -75,27 +76,19 @@ class TestSnapshot(unittest.TestCase):
                 self.assertEqual(meta["age_seconds"],age)
                 self.assertEqual(meta["reported_at_utc"],(START-timedelta(seconds=age)).isoformat())
                 self.assertTrue(meta["fresh_for_learning"])
-                self.assertEqual(meta["max_age_seconds"],43200)
+                self.assertIsNone(meta["max_age_seconds"])
                 self.assertEqual(meta["state_evidence"],"HELD_HA_STATE" if age>=60 else "RECENT_HA_REPORT")
-    def test_room_report_over_twelve_hours_display_only(self):
-        for age in (43201,13*3600,24*3600):
-            row=self._room_at_age(age)
-            quality=json.loads(row["quality_json"]);meta=quality["room_report"]
-            self.assertIsNone(row["room"])
-            self.assertEqual(row["numeric_present"],13)
-            self.assertEqual(quality["issues"]["room"],"STALE_OR_FUTURE")
-            self.assertFalse(meta["fresh_for_learning"])
-            self.assertEqual(meta["value_c"],VALUES["room"])
-            self.assertEqual(meta["age_seconds"],age)
-    def test_room_stable_full_quarter_and_expiration_midquarter(self):
+
+    def test_room_stable_full_quarter_across_previous_expiration_and_days(self):
         # The HP channels remain fresh; room keeps the same original report.
-        for start_age,expected in ((11*3600,21),(43200-14*60,21),(43200-13*60,None)):
-            rows=[self._room_at_age(start_age+60*i,at=START+i*timedelta(minutes=1)) for i in range(15)]
-            quarter=aggregate_slot(rows,START)
-            self.assertEqual(quarter["room"],expected)
-            self.assertEqual(quarter["quality_status"],"COMPLETE_SNAPSHOT" if expected is not None else "PARTIAL")
-            self.assertEqual(quarter["sample_count"],15)
-            self.assertAlmostEqual(quarter["co_electric_kwh"],.3)
+        for start_age in (11*3600,43200-14*60,43200-13*60,3*86400,40*86400):
+            with self.subTest(start_age=start_age):
+                rows=[self._room_at_age(start_age+60*i,at=START+i*timedelta(minutes=1)) for i in range(15)]
+                quarter=aggregate_slot(rows,START)
+                self.assertEqual(quarter["room"],21)
+                self.assertEqual(quarter["quality_status"],"COMPLETE_SNAPSHOT")
+                self.assertEqual(quarter["sample_count"],15)
+                self.assertAlmostEqual(quarter["co_electric_kwh"],.3)
     def test_other_channels_freshness_unchanged(self):
         data=states(START)
         for k,age in (("freq",301),("garden",3601),("rh",3601)):
@@ -106,9 +99,9 @@ class TestSnapshot(unittest.TestCase):
             self.assertEqual(json.loads(row["quality_json"])["issues"][k],"STALE_OR_FUTURE")
         self.assertEqual(row["room"],21)
     def test_room_new_report_resets_age_and_unavailable_never_held(self):
-        self.assertIsNone(self._room_at_age(43201)["room"])
+        self.assertEqual(self._room_at_age(7*86400)["room"],21)
         self.assertEqual(self._room_at_age(0,values={"room":21.5})["room"],21.5)
-        row=self._room_at_age(120,values={"room":"unavailable"})
+        row=self._room_at_age(7*86400,values={"room":"unavailable"})
         self.assertIsNone(row["room"])
         self.assertIsNone(json.loads(row["quality_json"])["room_report"])
         missing=[s for s in states(START) if s["entity_id"]!=MAPPING["room"]]
