@@ -6,7 +6,7 @@ from statistics import mean
 import urllib.request
 from urllib.parse import urlencode, quote, urlsplit, parse_qs
 from .learning_data import (UTC, MINUTE, HOUR, hour_at, aware, validate_entities,
-                            get_states, NoRedirect, MAX_RESPONSE, HP_CHANNELS, ROOM_MAX_REPORT_AGE_SECONDS)
+                            get_states, NoRedirect, MAX_RESPONSE, HP_CHANNELS)
 from .history_seed import build_seed, HOUR_FIELDS, FLAG_BRIDGED_SOURCE
 from .telemetry import UNITS, LIMITS, EVENT_KEYS, event_index, event_states, numeric_index, FIVE_MS, QUARTER_MS
 from .data import scalar
@@ -127,7 +127,9 @@ class RecorderReader:
         if "room" not in valid:return {},{},[]
         five=self._statistics(start,end,"5minute",valid,("room",))
         hourly=self._statistics(start,end,"hour",valid,("room",)) if hour else {}
-        lo=start-timedelta(seconds=ROOM_MAX_REPORT_AGE_SECONDS)-HOUR
+        # A stable room state is valid until Recorder records a change or an
+        # invalid state. The requested start boundary is the held-state baseline.
+        lo=start
         eid=self.mapping["room"]
         url=BASE+"/history/period/"+quote(lo.isoformat(),safe="")+"?"+urlencode({
             "filter_entity_id":eid,"end_time":end.isoformat()})
@@ -138,7 +140,7 @@ class RecorderReader:
             for r in records:
                 if r.get("entity_id")!=eid:raise ValueError("unexpected room history entity")
                 t=stamp(r["last_updated"])
-                if t<=lower or t>=upper:continue
+                if t<lower or t>=upper:continue
                 attrs=r.get("attributes") or {}
                 v=room_value(r.get("state")) if attrs.get("unit_of_measurement")==UNITS["room"] else None
                 if seq and t<=seq[-1][0]:
@@ -297,20 +299,19 @@ class RecoveryWorker:
 
 
 def room_window_valid(events,a,b):
-    """Continuous valid HA Recorder state, with a real report <=12 h old.
-    Numeric transitions and invalid/unavailable events are checked throughout.
-    A record exactly at the end belongs to the next interval.
+    """Accept a valid held Recorder state for any duration.
+
+    An unchanged temperature is evidence for the interval until Recorder shows
+    a value change or an invalid/unavailable state. A record exactly at the
+    interval end belongs to the next interval.
     """
-    age_limit=ROOM_MAX_REPORT_AGE_SECONDS*1000
     before=[(t,v) for t,v in events if t<=a]
-    if not before or before[-1][1] is None or a-before[-1][0]>age_limit:return False
-    prev=before[-1]
+    if not before or before[-1][1] is None:return False
     for t,v in events:
         if t<=a:continue
         if t>=b:break
-        if v is None or t-prev[0]>age_limit:return False
-        prev=(t,v)
-    return b-prev[0]<=age_limit
+        if v is None:return False
+    return True
 
 def held_room_value(events,a,b):
     """Known constant Recorder state, not an extrapolation from later data."""
