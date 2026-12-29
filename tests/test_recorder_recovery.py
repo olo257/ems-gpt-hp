@@ -46,11 +46,16 @@ class RecoveryRows(unittest.TestCase):
         self.assertIsNone(held_room_value(interrupted,start_ms,start_ms+3600000))
 
     def test_room_reader_uses_requested_start_as_held_state_boundary(self):
-        five,hourly,events=reader().room_window(START)
+        def request_room(token,url,body=None):
+            if url==STATS:return read_reply(token,url,body)
+            return [[dict(entity_id=MAPPING["room"],state="21",
+                          attributes={"unit_of_measurement":"°C"},
+                          last_updated=START.isoformat())]]
+        room_reader=RecorderReader("test",MAPPING,request=request_room,state_reader=lambda *_:states(START))
+        five,hourly,events=room_reader.room_window(START)
         self.assertTrue(events)
-        room=events[0]
-        self.assertEqual(room[0][0],int(START.timestamp()*1000))
-        self.assertEqual(room[0][1],21.0)
+        self.assertEqual(events[0][0],int(START.timestamp()*1000))
+        self.assertEqual(events[0][1],21.0)
 
     def test_native_service_contract_and_whitelist(self):
         req=Mock(side_effect=read_reply)
