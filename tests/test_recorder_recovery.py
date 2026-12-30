@@ -116,6 +116,7 @@ class Scheduler(unittest.TestCase):
         self.s=Status();self.stop=threading.Event();self.clock=[NOW]
         self.s.update(database="CONNECTED",finalized_minute_utc=(NOW-timedelta(minutes=1)).isoformat())
         self.store=Mock();self.store.recovery_targets.return_value={START:TARGET}
+        self.store.recovery_quarter_targets.return_value=set()
         self.store.insert_recovered_history.return_value={"quarters":4,"hours":1}
         self.r=Mock();self.r.window.return_value=fixture(12)
         self.worker=self.make()

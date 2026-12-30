@@ -7,6 +7,7 @@ const date=v=>v?new Date(v).toLocaleString("pl-PL",{timeZone:uiTimezone,month:"2
 let hours=48,history=[],operationHistory=[],forecast=[],shadowForecast=[],previewRows=[],connected=false,generation=0;
 const labels={SHARED_CORE:"Odzysk zarządzany przez Core",AVAILABLE:"Dostępna",LEGACY:"Tryb dotychczasowy",WAITING_SCHEMA:"Oczekiwanie na schemat",WAITING_DB_PASSWORD:"Wprowadź hasło SQL",CONNECTED:"Połączona",COLLECTING:"Zbieranie danych",PAUSED:"Wstrzymano",WAITING:"Oczekiwanie",MISSING:"Brak próbki",RESEARCH_ACCEPTED:"Zaliczone badawczo",RESEARCH_COMPLETE:"Badanie zakończone",INSUFFICIENT_HISTORY:"Za krótka historia",INSUFFICIENT_VALID_HISTORY:"Za mało poprawnych pomiarów",RESEARCH_PARTIAL:"Niepełna prognoza",NOT_CALIBRATED_NO_IRRADIANCE:"Brak danych W/m²",CALENDAR_SLOT_MISSING:"Brak kwadransu w kalendarzu",LINKED:"Powiązany",DISABLED:"Wyłączony",CALENDAR_UNAVAILABLE:"Brak dostępu",NOT_CHECKED:"Jeszcze nie sprawdzono",HEAT:"CO",DHW:"CWU",DEFROST:"Odszranianie",IDLE:"Postój",MIXED:"Mieszany",AUX:"Grzałka",UNKNOWN:"Nieznany",SCHEMA_OR_CONNECTION_ERROR:"Brak schematu lub połączenia",LEARNING_OR_SQL_ERROR:"Błąd SQL/uczenia",NO_VALID_NUMERIC:"Brak poprawnych liczb",READ_OR_SQL_ERROR:"Błąd odczytu lub zapisu",NOT_CALIBRATED:"Nie skalibrowano",UNAVAILABLE:"Niedostępny",REJECTED:"Odrzucony"};
 Object.assign(labels,{RECOVERY_SCHEMA_REQUIRED:"Wymagany schemat odzysku SQL",READ_ERROR:"Błąd odczytu",WRITE_ERROR:"Błąd zapisu SQL",MISSED_DEADLINE:"Pominięta minuta",ROLLUP:"Agregacja",WAITING_ROLLUP:"Oczekiwanie na zamknięcie kwadransa",LEARNING:"Uczenie",FORECASTING:"Prognozowanie",ERROR:"Błąd",STARTING:"Rozruch",OUTAGE:"Przerwa w zapisie",GAPS:"Luki lub brak mocy CO",OK:"Zapis ciągły",MONITOR_STALE:"Brak świeżej kontroli SQL",READ_UNAVAILABLE:"Brak dostępu do odczytu bazy",SPOOL_ERROR:"Błąd kolejki lokalnej",PENDING:"Oczekujące zapisy",EMPTY:"Pusta",FULL:"Pełna",FLUSHING:"Zapisywanie kolejki",RETRYING:"Ponawianie SQL",SCANNING:"Sprawdzanie luk",GAPS_REMAIN:"Pozostały luki"});
+Object.assign(labels,{HA_RETRYING:"Ponawianie odczytu HA",HA_TIMEOUT:"Przekroczony czas odpowiedzi HA",HA_CONNECTION:"Niedostępne połączenie HA",HA_INVALID_RESPONSE:"Nieprawidłowa odpowiedź HA",HA_READ_ERROR:"Inny błąd odczytu HA"});
 const label=v=>labels[v]||v||"—";
 async function get(path){const r=await fetch("./api/"+path,{cache:"no-store",credentials:"same-origin"});if(!r.ok)throw Error("HTTP "+r.status);return r.json()}
 function plot(id,rows,series,timeKey,unit=""){
@@ -201,14 +202,30 @@ function renderStatus(s){
   put("writerState",s.writer==="IDLE"?"Oczekiwanie":label(s.writer));put("writerError",s.writer_error_code||"Brak");
   put("captureTime",date(s.last_success_utc));put("writeTime",date(s.last_written_utc));
   const c=s.continuity||{},cs=s.continuity_status||"WAITING",alarm=$("continuityAlarm");
-  const waiting=["WAITING","STARTING"].includes(cs);
-  alarm.className="notice "+(cs==="OK"?"ok":waiting?"":"warn");
+  const waiting=["WAITING","STARTING"].includes(cs),g=s.gap_coverage||{};
+  const gapCovered=cs==="GAPS"&&g.status==="COVERED"&&g.affected>0&&g.missing===0&&g.pending===0;
+  const collecting=s.collector==="COLLECTING";
+  if(["READ_ERROR","HA_RETRYING","MISSED_DEADLINE","NO_VALID_NUMERIC","ERROR"].includes(s.collector))n.className="notice warn";
+  alarm.className="notice "+(cs==="OK"?"ok":waiting||gapCovered?"":"warn");
   const continuityLabel=cs==="GAPS"?"Luki zapisu minutowego: "+fmt(c.missing_minutes,0)+" / "+fmt(c.expected_minutes,0)+" · brak mocy CO: "+fmt(c.invalid_co_minutes,0):label(cs);
-  alarm.textContent=continuityLabel+(pending>0?" · "+pending+" próbek oczekuje na zapis":"");
+  alarm.textContent=continuityLabel+(gapCovered?" · agregaty HP dla dotkniętych kwadransów kompletne":"")+(pending>0?" · "+pending+" próbek oczekuje na zapis":"");
   if(!waiting&&cs!=="OK"){
-    n.className="notice warn";
-    n.textContent+= " · "+continuityLabel;
+    if(!gapCovered||!collecting)n.className="notice warn";
+    n.textContent+=" · "+(gapCovered&&collecting?"Historyczna luka minutowa; agregaty HP kompletne":continuityLabel);
   }
+  const gapMsg=cs==="OK"?"Brak luki minutowej do kwalifikacji": cs!=="GAPS"?"Brak bieżącej kwalifikacji luk":
+    gapCovered?"Agregaty HP kompletne (brakujących minut nie odtworzono)":
+    g.status==="PENDING"?"Oczekiwanie na zamknięcie kwadransa / statystyki Recorder":
+    g.status==="MISSING"?"Brakuje agregatów HP do historii": "Brak potwierdzenia pokrycia agregatów";
+  put("gapCoverage",gapMsg);put("gapAffected",fmt(g.affected,0));put("gapRecovered",fmt(g.recovered,0));
+  put("gapMissing",fmt(g.missing,0));put("gapPending",fmt(g.pending,0));
+  put("haReadRetries",fmt(s.ha_read_retries,0));put("haReadDetail",s.ha_read_detail?label(s.ha_read_detail):"Brak");
+  const fault=s.last_ha_read_fault;
+  put("lastHaReadFault",fault?label(fault.code)+" · "+date(fault.minute_utc)+" · próba "+fault.attempt:"Brak");
+  put("recentRecoveryState",s.recent_recovery==="IDLE"?"Brak nowych luk":label(s.recent_recovery));
+  put("recentRecoveryChecked",date(s.recent_recovery_checked_utc));
+  put("recentRecoveryPending",fmt(s.recent_recovery_pending,0));
+  put("recentRecoveryError",s.recent_recovery_error_code||"Brak");
   put("continuityWritten",typeof c.written_minutes==="number"?c.written_minutes+" / "+c.expected_minutes:"—");
   put("continuityMissing",fmt(c.missing_minutes,0));put("continuityInvalid",fmt(c.invalid_co_minutes,0));
   put("continuityLatest",date(c.latest_minute_utc));put("continuityChecked",date(s.continuity_checked_utc));

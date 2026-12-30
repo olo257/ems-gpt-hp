@@ -149,6 +149,22 @@ class BrowserSmoke(unittest.TestCase):
                     self.assertIn("kolejce do MariaDB: 1",page.locator("#notice").inner_text())
                     self.assertEqual(page.locator("#researchStatus").inner_text(),"Uczenie")
                     self.assertIn("Luki",page.locator("#notice").inner_text())
+                    # The immutable raw count remains unchanged after native recovery.
+                    s.update(gap_coverage=dict(status="COVERED",affected=1,missing=0,pending=0,recovered=1),
+                             ha_read_retries=2,last_ha_read_fault=dict(code="HA_HTTP_503",minute_utc=START.isoformat(),attempt=2),
+                             recent_recovery="IDLE",recent_recovery_pending=0)
+                    page.reload()
+                    page.wait_for_function("document.getElementById('gapRecovered').textContent==='1'")
+                    page.locator("[data-tab='data']").click()
+                    self.assertIn("agregaty HP",page.locator("#continuityAlarm").inner_text())
+                    self.assertEqual(page.locator("#continuityMissing").inner_text(),"2")
+                    self.assertEqual(page.locator("#gapMissing").inner_text(),"0")
+                    self.assertIn("Historyczna luka minutowa",page.locator("#notice").inner_text())
+                    self.assertEqual(page.locator("#haReadRetries").inner_text(),"2")
+                    self.assertIn("HA_HTTP_503",page.locator("#lastHaReadFault").inner_text())
+                    self.assertEqual(page.locator("#recentRecoveryPending").inner_text(),"0")
+                    self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+                    s.update(gap_coverage=None,ha_read_retries=0,last_ha_read_fault=None,recent_recovery="WAITING")
                     page.locator("[data-tab]").first.click()
                     page.screenshot(path=f"webui-{viewport['width']}.png",full_page=True)
                     self.assertFalse(errors,errors)

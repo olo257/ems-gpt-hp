@@ -376,6 +376,25 @@
           <div><dt>Błąd wątku badawczego</dt><dd id="researchError">—</dd></div>
         </dl>
         <p class="footnote">Okno 60 min pomija bieżącą i ostatnią zakończoną minutę (czas na zapis). Braki sprzed restartu pozostają widoczne. Dane importowane nie są liczone jako próbki bieżące.</p>
+        <h3>Pokrycie dotkniętych kwadransów HP</h3>
+        <p id="gapCoverage" role="status">Oczekiwanie na kontrolę historii.</p>
+        <dl class="stats">
+          <div><dt>Kwadranse z luką minutową</dt><dd id="gapAffected">—</dd></div>
+          <div><dt>Odzyskane z Recorder</dt><dd id="gapRecovered">—</dd></div>
+          <div><dt>Brak potwierdzonego agregatu HP</dt><dd id="gapMissing">—</dd></div>
+          <div><dt>Jeszcze niegotowe do odzysku</dt><dd id="gapPending">—</dd></div>
+        </dl>
+        <p class="footnote">Odzyskany agregat nie jest próbką minutową. Pokrycie dotyczy kanałów HP; temperatury i długoterminowa kompletność uczenia są kontrolowane odrębnie.</p>
+        <h3>Odczyt HA i szybki odzysk</h3>
+        <dl class="stats">
+          <div><dt>Ponowienia w ostatniej minucie</dt><dd id="haReadRetries">—</dd></div>
+          <div><dt>Bieżący szczegół odczytu HA</dt><dd id="haReadDetail">—</dd></div>
+          <div><dt>Ostatni incydent odczytu HA</dt><dd id="lastHaReadFault">—</dd></div>
+          <div><dt>Szybki odzysk kwadransów</dt><dd id="recentRecoveryState">—</dd></div>
+          <div><dt>Ostatni szybki skan</dt><dd id="recentRecoveryChecked">—</dd></div>
+          <div><dt>Oczekujące kwadranse</dt><dd id="recentRecoveryPending">—</dd></div>
+          <div><dt>Błąd szybkiego odzysku</dt><dd id="recentRecoveryError">—</dd></div>
+        </dl>
       </article>
       <article class="card">
         <h2>Kolejka zapisu MariaDB</h2>

@@ -11,6 +11,7 @@ import signal
 import threading
 import time
 from urllib.parse import urlsplit, parse_qs
+from urllib.error import HTTPError, URLError
 from zoneinfo import ZoneInfo
 from . import __version__
 from .learning_data import (get_states, decode_snapshot, validate_entities, aware,
@@ -86,11 +87,14 @@ class Status:
         self.data={"version":__version__,"mode":"LEARNING","equipment":EQUIPMENT,"actuation":False,
                    "database":"WAITING_SCHEMA","collector":"WAITING","learning":"WAITING","forecast":"WAITING",
                    "last_poll_utc":None,"last_success_utc":None,"last_error_code":None,"catchup":None,
+                   "ha_read_detail":None,"ha_read_retries":0,"last_ha_read_fault":None,
                    "finalized_minute_utc":None,"last_written_utc":None,"missed_minutes":0,
                    "research":"WAITING","research_error_code":None,
                    "writer":"WAITING","writer_error_code":None,
                    "recovery":"WAITING","recovery_lookback_hours":None,"recovery_checked_utc":None,"recovery_error_code":None,
                    "recovery_imported":{"quarters":0,"hours":0},"recovery_windows_pending":None,"recovery_unrecoverable":None,
+                   "recent_recovery":"WAITING","recent_recovery_checked_utc":None,"recent_recovery_error_code":None,
+                   "recent_recovery_pending":None,"gap_coverage":None,
                    "room_recovery":"WAITING","room_recovery_checked_utc":None,"room_recovery_error_code":None,
                    "room_recovery_imported":{"quarters":0,"hours":0},"room_recovery_pending":None,"room_recovery_unrecoverable":None,
                    "continuity_status":"WAITING","continuity":None,"continuity_checked_utc":None,"monitor_started_utc":None}
@@ -103,7 +107,7 @@ class Status:
         s["outbox"]=self.spool.view() if self.spool is not None else None
         checked=s["continuity_checked_utc"] or s["monitor_started_utc"]
         if checked is not None and (aware(at)-aware(checked)).total_seconds()>180:
-            s.update(continuity_status="MONITOR_STALE",continuity=None)
+            s.update(continuity_status="MONITOR_STALE",continuity=None,gap_coverage=None)
         weather=s.get("weather_shadow")
         if weather and weather.get("state")=="IDLE" and weather.get("latest"):
             age=aware(at)-read_utc(weather["latest"]["received_at_utc"])
@@ -137,11 +141,26 @@ class MinuteLoop:
             t=self.clock()
             self.stop.wait(max(.2,(minute_at(t)+MINUTE-t).total_seconds()+.15))
 
+HA_RETRY_DELAYS=(2,5,10,10)
+HA_LAST_POLL_SECONDS=35
+
+def ha_read_fault(exc):
+    """Fixed diagnostic codes; never log exception text, URLs or credentials."""
+    if isinstance(exc,HTTPError):
+        return ("HA_HTTP_"+str(exc.code) if 100<=exc.code<=599 else "HA_HTTP_ERROR",
+                exc.code in (408,429,500,502,503,504))
+    cause=exc.reason if isinstance(exc,URLError) else exc
+    if isinstance(cause,TimeoutError):return "HA_TIMEOUT",True
+    if isinstance(exc,(URLError,ConnectionError)):return "HA_CONNECTION",True
+    if isinstance(exc,(ValueError,TypeError)):return "HA_INVALID_RESPONSE",False
+    return "HA_READ_ERROR",False
+
+
 class Collector(MinuteLoop):
     """Read HA on time; persist locally even if MariaDB is locked or offline."""
-    def __init__(self,opts,spool,status,stop,*,token,state_reader=get_states,clock=now):
+    def __init__(self,opts,spool,status,stop,*,token,state_reader=get_states,clock=now,wait=None):
         self.options=opts;self.spool=spool;self.status=status;self.stop=stop
-        self.token=token;self.state_reader=state_reader;self.clock=clock
+        self.token=token;self.state_reader=state_reader;self.clock=clock;self.wait=wait or stop.wait
         self.last_minute=spool.last_attempted();self.missed=0
 
     def _miss(self,minute,code,state,*,count=1):
@@ -158,14 +177,30 @@ class Collector(MinuteLoop):
         self.last_minute=minute
         sample=None;captured=None
         try:
-            if (at-minute).total_seconds()>35:
+            if (at-minute).total_seconds()>HA_LAST_POLL_SECONDS:
                 self._miss(minute,"LATE_POLL","MISSED_DEADLINE");return
-            self.status.update(last_poll_utc=at.isoformat())
+            self.status.update(last_poll_utc=at.isoformat(),ha_read_retries=0,ha_read_detail=None)
             shared=temperature_active(minute,getattr(self.options,"shared_temperature_from",None))
             skip=TEMPERATURE_CHANNELS if shared else frozenset()
-            try:states=self.state_reader(self.token,self.options.entities,skip=skip) if shared else self.state_reader(self.token,self.options.entities)
-            except Exception:
-                self._miss(minute,"HA_READ_FAILED","READ_ERROR");return
+            # Retry only transient faults, within this sample's original minute.
+            # The normal 10-second HTTP timeout leaves a 15-second capture guard.
+            for attempt in range(len(HA_RETRY_DELAYS)+1):
+                try:
+                    states=self.state_reader(self.token,self.options.entities,skip=skip) if shared else self.state_reader(self.token,self.options.entities)
+                    break
+                except Exception as exc:
+                    code,transient=ha_read_fault(exc)
+                    fault={"code":code,"minute_utc":minute.isoformat(),"attempt":attempt+1}
+                    self.status.update(ha_read_detail=code,last_ha_read_fault=fault)
+                    delay=HA_RETRY_DELAYS[attempt] if attempt<len(HA_RETRY_DELAYS) else None
+                    if (not transient or delay is None or self.stop.is_set()
+                            or (self.clock()-minute).total_seconds()+delay>HA_LAST_POLL_SECONDS):
+                        self._miss(minute,"HA_READ_FAILED","READ_ERROR")
+                        LOG.info("HP HA read diagnostic=%s attempts=%d",code,attempt+1)
+                        return
+                    self.status.update(collector="HA_RETRYING",ha_read_retries=attempt+1)
+                    if self.wait(delay) or self.stop.is_set() or (self.clock()-minute).total_seconds()>HA_LAST_POLL_SECONDS:
+                        self._miss(minute,"HA_READ_FAILED","READ_ERROR");return
             captured=self.clock()
             if minute_at(captured)!=minute or (captured-minute).total_seconds()>50:
                 self._miss(minute,"LATE_POLL","MISSED_DEADLINE");return
@@ -187,7 +222,9 @@ class Collector(MinuteLoop):
             else:
                 if sample is not None:
                     state="COLLECTING" if sample["numeric_present"] else "NO_VALID_NUMERIC"
-                    self.status.update(collector=state,last_success_utc=captured.isoformat(),last_error_code=None)
+                    self.status.update(collector=state,last_success_utc=captured.isoformat(),last_error_code=None,ha_read_detail=None)
+                    if self.status.get()["ha_read_retries"]:
+                        LOG.info("HP HA read recovered within minute retries=%d",self.status.get()["ha_read_retries"])
                     if not sample["numeric_present"]:
                         LOG.warning("HP collector quality=NO_VALID_NUMERIC minute_utc=%s",minute.isoformat())
 
@@ -353,7 +390,15 @@ class ContinuityMonitor(MinuteLoop):
                 state="GAPS"
             else:
                 state="OK"
-            self.status.update(continuity_status=state,continuity=data,continuity_checked_utc=self.clock().isoformat())
+            coverage=None
+            if state=="GAPS":
+                try:
+                    coverage=self.store.gap_coverage(data,at,self.status.get()["finalized_minute_utc"])
+                    if not isinstance(coverage,dict):coverage=None
+                except Exception:
+                    # An optional sidecar read cannot hide the raw continuity result.
+                    coverage={"status":"READ_ERROR"}
+            self.status.update(continuity_status=state,continuity=data,gap_coverage=coverage,continuity_checked_utc=self.clock().isoformat())
             if state!=self.previous:
                 log=LOG.warning if state in {"GAPS","OUTAGE"} else LOG.info
                 log("HP SQL continuity=%s missing_60m=%d invalid_co_60m=%d latest_utc=%s",
@@ -361,7 +406,7 @@ class ContinuityMonitor(MinuteLoop):
                     aware(latest).isoformat() if latest is not None else "NONE")
             self.previous=state
         except Exception:
-            self.status.update(continuity_status="READ_ERROR",continuity=None,continuity_checked_utc=self.clock().isoformat())
+            self.status.update(continuity_status="READ_ERROR",continuity=None,gap_coverage=None,continuity_checked_utc=self.clock().isoformat())
             if self.previous!="READ_ERROR":LOG.warning("HP SQL continuity=READ_ERROR")
             self.previous="READ_ERROR"
 
@@ -510,7 +555,7 @@ def main():
     collector=Collector(opts,spool,status,stop,token=os.environ.get("SUPERVISOR_TOKEN",""))
     writer=SQLWriter(opts,Store(opts.database),spool,status,stop)
     research=ResearchWorker(opts,store,status,stop)
-    monitor=ContinuityMonitor(opts,Store(opts.database),status,stop)
+    monitor=ContinuityMonitor(opts,Store(opts.database,opts.entities["room"],opts.shared_temperature_from,opts.entities["outdoor"]),status,stop)
     recovery=RecoveryWorker(opts,Store(opts.database,opts.entities["room"],opts.shared_temperature_from,opts.entities["outdoor"]),status,stop,reader=RecorderReader(os.environ.get("SUPERVISOR_TOKEN",""),opts.entities),clock=now)
     room_recovery=RoomRecoveryWorker(opts,Store(opts.database,opts.entities["room"],opts.shared_temperature_from,opts.entities["outdoor"]),status,stop,
         reader=RecorderReader(os.environ.get("SUPERVISOR_TOKEN",""),opts.entities),clock=now)
