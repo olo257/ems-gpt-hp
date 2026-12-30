@@ -24,3 +24,15 @@
 [hidden]{display:none!important}
 
 .monitor-metrics:has(#legacyRoomCard[hidden]){grid-template-columns:repeat(2,minmax(0,1fr))}
+
+/* Shared operation timeline. Color = operation; stroke = carrier. */
+:root{--co:#55d5b9;--dhw:#f49e63;--cool:#81afff;--defrost:#b88aff}
+@media(prefers-color-scheme:light){:root{--co:#007f6d;--dhw:#bc530c;--cool:#245ebd;--defrost:#8b4bc3}}
+.operation-legend .op-co{background:var(--co)}
+.operation-legend .op-dhw{background:var(--dhw)}
+.operation-legend .op-cool{background:var(--cool)}
+.operation-legend .op-defrost{background:var(--defrost);width:12px;height:12px;border-radius:1px}
+.operation-legend .line-solid,.operation-legend .line-dashed{width:24px;height:0;border-radius:0;vertical-align:middle;border-top:2px solid currentColor}
+.operation-legend .line-dashed{border-top-style:dashed}
+#energyChart{height:320px;max-height:none}
+@media(max-width:460px){#energyChart{height:255px}}

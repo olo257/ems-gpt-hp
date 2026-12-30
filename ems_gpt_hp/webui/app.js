@@ -9,7 +9,7 @@ const labels={SHARED_CORE:"Odzysk zarządzany przez Core",AVAILABLE:"Dostępna",
 Object.assign(labels,{RECOVERY_SCHEMA_REQUIRED:"Wymagany schemat odzysku SQL",READ_ERROR:"Błąd odczytu",WRITE_ERROR:"Błąd zapisu SQL",MISSED_DEADLINE:"Pominięta minuta",ROLLUP:"Agregacja",WAITING_ROLLUP:"Oczekiwanie na zamknięcie kwadransa",LEARNING:"Uczenie",FORECASTING:"Prognozowanie",ERROR:"Błąd",STARTING:"Rozruch",OUTAGE:"Przerwa w zapisie",GAPS:"Luki lub brak mocy CO",OK:"Zapis ciągły",MONITOR_STALE:"Brak świeżej kontroli SQL",READ_UNAVAILABLE:"Brak dostępu do odczytu bazy",SPOOL_ERROR:"Błąd kolejki lokalnej",PENDING:"Oczekujące zapisy",EMPTY:"Pusta",FULL:"Pełna",FLUSHING:"Zapisywanie kolejki",RETRYING:"Ponawianie SQL",SCANNING:"Sprawdzanie luk",GAPS_REMAIN:"Pozostały luki"});
 const label=v=>labels[v]||v||"—";
 async function get(path){const r=await fetch("./api/"+path,{cache:"no-store",credentials:"same-origin"});if(!r.ok)throw Error("HTTP "+r.status);return r.json()}
-function plot(id,rows,series,timeKey){
+function plot(id,rows,series,timeKey,unit=""){
   const c=$(id);if(!c||!c.clientWidth)return;const ctx=c.getContext("2d"),style=getComputedStyle(document.documentElement);
   const w=c.clientWidth,h=c.clientHeight,dpr=Math.min(window.devicePixelRatio||1,2);
   c.width=w*dpr;c.height=h*dpr;ctx.scale(dpr,dpr);ctx.clearRect(0,0,w,h);
@@ -18,7 +18,8 @@ function plot(id,rows,series,timeKey){
   ctx.font="11px system-ui";ctx.fillStyle=color;
   if(!nums.length){ctx.textAlign="center";ctx.fillText("Brak wystarczających danych",w/2,h/2);return}
   let lo=Math.min(0,...nums),hi=Math.max(...nums);if(hi===lo)hi=lo+1;
-  const left=42,right=14,top=12,bottom=28,ww=w-left-right,hh=h-top-bottom;
+  const left=42,right=14,top=unit?28:12,bottom=28,ww=w-left-right,hh=h-top-bottom;
+  if(unit){ctx.textAlign="left";ctx.fillText(unit,left,12)}
   const x=i=>left+ww*i/Math.max(1,rows.length-1),y=v=>top+hh*(hi-v)/(hi-lo);
   for(let i=0;i<=4;i++){const value=lo+(hi-lo)*i/4,k=y(value);ctx.strokeStyle=line;ctx.beginPath();ctx.moveTo(left,k);ctx.lineTo(w-right,k);ctx.stroke();ctx.fillStyle=color;ctx.textAlign="right";ctx.fillText(value.toLocaleString("pl-PL",{maximumFractionDigits:1}),left-6,k+4)}
   const ticks=Math.min(rows.length,5);for(let i=0;i<ticks;i++){const k=Math.round(i*(rows.length-1)/Math.max(1,ticks-1));ctx.fillStyle=color;ctx.textAlign=i===0?"left":i===ticks-1?"right":"center";ctx.fillText(date(rows[k][timeKey]),x(k),h-7)}
@@ -34,12 +35,71 @@ function temperatureHistory(rows){
   for(let t=start;t<=end;t+=3600000)padded.push(hours.get(t)||{hour_start_utc:new Date(t).toISOString()});
   return padded;
 }
-function draw(){plot("previewChart",previewRows,[{key:"candidate_kwh",color:"--teal"}],"slot_start_utc");plot("energyChart",temperatureHistory(history),[{key:"co_thermal_kwh",color:"--teal"},{key:"co_electric_kwh",color:"--blue"}],"hour_start_utc");
-  plot("dhwEnergyChart",temperatureHistory(operationHistory),[{key:"dhw_electric_kwh",color:"--blue"},{key:"dhw_thermal_kwh",color:"--teal"}],"hour_start_utc");
-  plot("coolEnergyChart",temperatureHistory(operationHistory),[{key:"cool_electric_kwh",color:"--blue"},{key:"cool_thermal_kwh",color:"--teal"}],"hour_start_utc");
-  plot("defrostEnergyChart",temperatureHistory(history),[{key:"defrost_sample_minutes",color:"--amber"}],"hour_start_utc");
+const ENERGY_SERIES=[
+  {key:"co_thermal_kwh",color:"--co",thermal:true},
+  {key:"co_electric_kwh",color:"--co",thermal:false},
+  {key:"dhw_thermal_kwh",color:"--dhw",thermal:true},
+  {key:"dhw_electric_kwh",color:"--dhw",thermal:false},
+  {key:"cool_thermal_kwh",color:"--cool",thermal:true},
+  {key:"cool_electric_kwh",color:"--cool",thermal:false}
+];
+function operationChartRows(co,operation){
+  const grid=new Map();
+  for(const [rows,keys] of [[co,["co_thermal_kwh","co_electric_kwh","defrost_sample_minutes"]],
+    [operation,["dhw_thermal_kwh","dhw_electric_kwh","cool_thermal_kwh","cool_electric_kwh"]]]){
+    for(const row of rows){
+      const t=Date.parse(row.hour_start_utc);
+      if(!Number.isFinite(t)||t%3600000!==0)continue;
+      const merged=grid.get(t)||{hour_start_utc:new Date(t).toISOString()};
+      for(const key of keys)if(Number.isFinite(row[key]))merged[key]=row[key];
+      grid.set(t,merged);
+    }
+  }
+  return temperatureHistory([...grid.values()].sort((a,b)=>Date.parse(a.hour_start_utc)-Date.parse(b.hour_start_utc)));
+}
+function drawOperationChart(rows){
+  const c=$("energyChart");if(!c||!c.clientWidth)return;
+  const w=c.clientWidth,h=c.clientHeight,dpr=Math.min(window.devicePixelRatio||1,2);
+  c.width=w*dpr;c.height=h*dpr;
+  const ctx=c.getContext("2d"),style=getComputedStyle(document.documentElement);
+  const color=k=>style.getPropertyValue(k).trim();
+  ctx.scale(dpr,dpr);ctx.clearRect(0,0,w,h);ctx.font="11px system-ui";ctx.fillStyle=color("--muted");
+  const values=rows.flatMap(r=>ENERGY_SERIES.map(s=>r[s.key])).filter(Number.isFinite);
+  const defrost=rows.some(r=>Number.isFinite(r.defrost_sample_minutes)&&r.defrost_sample_minutes>=0&&r.defrost_sample_minutes<=60);
+  if(!values.length&&!defrost){ctx.textAlign="center";ctx.fillText("Brak wystarczających danych",w/2,h/2);return}
+  const left=44,right=43,top=30,bottom=29,ww=w-left-right,hh=h-top-bottom;
+  if(ww<=0||hh<=0)return;
+  const step=ww/Math.max(1,rows.length),x=i=>left+step*(i+.5);
+  const hi=Math.max(1,...values),y=v=>top+hh*(1-v/hi),ym=v=>top+hh*(1-v/60);
+  ctx.textAlign="left";ctx.fillText("kWh",left,14);
+  ctx.textAlign="right";ctx.fillText("min",w-right,14);
+  for(let i=0;i<=4;i++){
+    const v=hi*i/4,k=y(v);ctx.strokeStyle=color("--line");ctx.beginPath();ctx.moveTo(left,k);ctx.lineTo(w-right,k);ctx.stroke();
+    ctx.fillStyle=color("--muted");ctx.textAlign="right";ctx.fillText(v.toLocaleString("pl-PL",{maximumFractionDigits:2}),left-5,k+4);
+    ctx.textAlign="left";ctx.fillText(String(i*15),w-right+5,k+4);
+  }
+  // Defrost uses a fixed independent 0–60 minute axis. Missing is not zero.
+  ctx.fillStyle=color("--defrost");ctx.globalAlpha=.38;
+  rows.forEach((r,i)=>{
+    const v=r.defrost_sample_minutes;
+    if(Number.isFinite(v)&&v>0&&v<=60){const bw=Math.min(32,step*.86);ctx.fillRect(x(i)-bw/2,ym(v),bw,hh*v/60)}
+  });ctx.globalAlpha=1;
+  for(const s of ENERGY_SERIES){
+    ctx.strokeStyle=color(s.color);ctx.fillStyle=color(s.color);ctx.lineWidth=s.thermal?2:1.6;ctx.setLineDash(s.thermal?[]:[5,3]);
+    ctx.beginPath();let drawing=false;
+    rows.forEach((r,i)=>{const v=r[s.key];if(!Number.isFinite(v)){drawing=false;return}
+      if(drawing)ctx.lineTo(x(i),y(v));else{ctx.moveTo(x(i),y(v));drawing=true}});
+    ctx.stroke();ctx.setLineDash([]);
+    rows.forEach((r,i)=>{const v=r[s.key];if(Number.isFinite(v)&&!Number.isFinite(rows[i-1]?.[s.key])&&!Number.isFinite(rows[i+1]?.[s.key])){
+      ctx.beginPath();ctx.arc(x(i),y(v),2,0,Math.PI*2);ctx.fill()}});
+  }
+  const ticks=Math.min(rows.length,w<420?2:5);
+  for(let i=0;i<ticks;i++){const k=Math.round(i*(rows.length-1)/Math.max(1,ticks-1));ctx.fillStyle=color("--muted");ctx.textAlign=i===0?"left":i===ticks-1?"right":"center";ctx.fillText(date(rows[k].hour_start_utc),i===0?left:i===ticks-1?w-right:x(k),h-7)}
+}
+function draw(){plot("previewChart",previewRows,[{key:"candidate_kwh",color:"--teal"}],"slot_start_utc","kWh / 15 min");
+  drawOperationChart(operationChartRows(history,operationHistory));
   plot("temperatureChart",temperatureHistory(history),[{key:"room_c",color:"--teal"},{key:"supply_c",color:"--blue"},{key:"outdoor_c",color:"--amber"}],"hour_start_utc");
-  plot("forecastChart",forecast,[{key:"candidate_kwh",color:"--teal"},{key:"core_proxy_kwh",color:"--amber"},{key:"persistence_kwh",color:"--blue"}],"slot_start_utc")}
+  plot("forecastChart",forecast,[{key:"candidate_kwh",color:"--teal"},{key:"core_proxy_kwh",color:"--amber"},{key:"persistence_kwh",color:"--blue"}],"slot_start_utc","kWh / 15 min")}
 function clearData(){history=[];operationHistory=[];forecast=[];draw();put("historyEmpty","Brak dostępnej historii.");put("forecastEmpty","Brak dostępnej prognozy.")}
 // Installation-specific entity mappings remain in local HA options, not in this UI.
 function renderAnalysis(a){
@@ -251,6 +311,13 @@ function renderStatus(s){
   put("settlementReasons",Object.entries(se.reasons||{}).map(([k,v])=>k+": "+v).join(" · ")||"—");
   put("settlementReasons168",Number.isInteger(se.rejection_unique_slots)?se.rejection_unique_slots+" · "+(Object.entries(se.rejection_reasons||{}).map(([k,v])=>k+": "+v).join(" · ")||"brak odrzuceń"):"—");
   put("settlementForecastFields",Object.entries(se.forecast_changed_fields||{}).map(([k,v])=>k+": "+v).join(" · ")||"—");
+  const sc=se.coverage_168h;
+  put("analysisSourceCoverage",sc?fmt(sc.archived_slots,0)+" / "+fmt(sc.expected_slots,0):"—");
+  put("analysisMissingHeaders",fmt(sc?.source_header_missing_slots,0));
+  put("analysisPending",fmt(sc?.pending_slots,0));
+  put("analysisRejected",fmt(sc?.rejected_slots,0));
+  put("analysisRejectionReasons",sc?Object.entries(sc.rejection_reasons||{}).map(([k,v])=>k+": "+v).join(" · ")||"Brak":"—");
+  put("analysisRejectionWindow",sc?date(se.rejection_window_start_utc)+" – "+date(se.rejection_window_end_utc)+" · kontrola "+date(se.checked_at_utc):"—");
   renderAnalysis(s.core_settlement_analysis||{});
 
 }
@@ -267,7 +334,7 @@ async function refresh(){
     put("operationPowerStatus",op?"MariaDB · archiwum Recorder HA · "+date(op.start_utc)+" – "+date(op.end_utc)+" · tylko zamknięte godziny":"Statystyki CWU/chłodzenia niedostępne");
     const f=results[1].status==="fulfilled"?results[1].value:{batch:null,steps:[]};
     forecast=f.steps||[];
-    put("historyEmpty",history.some(r=>["co_electric_kwh","co_thermal_kwh","dhw_electric_kwh","defrost_sample_minutes"].some(k=>Number.isFinite(r[k])))?"":"Brak pełnych godzin z pomiarami.");
+    put("historyEmpty",operationChartRows(history,operationHistory).some(r=>[...ENERGY_SERIES.map(s=>s.key),"defrost_sample_minutes"].some(k=>Number.isFinite(r[k])))?"":"Brak pełnych godzin z pomiarami.");
     put("forecastEmpty",forecast.some(r=>r.candidate_kwh!==null)?"":"Brak wiarygodnej prognozy — aplikacja gromadzi historię.");
     put("forecastIssued",f.batch?"Wydano: "+date(f.batch.issued_at_utc)+" · "+label(f.batch.status)+(f.batch.source==="PAST_MEASUREMENTS_WITH_HA_RECORDER"?" · historia Recorder":""):"—");draw();
   }catch(e){if(mine!==generation)return;connected=false;renderStatus({version:"?",database:"READ_UNAVAILABLE",continuity_status:"READ_ERROR"});clearData()}

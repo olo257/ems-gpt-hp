@@ -141,6 +141,7 @@ jobs:
       - run: docker run --rm ems-gpt-hp-test python -m ems_gpt_hp --version
       - run: docker run --rm ems-gpt-hp-test python -c "import pymysql; from zoneinfo import ZoneInfo; from ems_gpt_hp.learning_app import WEB; assert (WEB/'index.html').is_file(); print(ZoneInfo('Europe/Warsaw'))"
       - run: node --check ems_gpt_hp/webui/app.js
+      - run: node tests/test_operation_chart.cjs
   webui:
     name: WebUI desktop/mobile
     runs-on: ubuntu-24.04

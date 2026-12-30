@@ -219,6 +219,18 @@ class SettlementStore(Store):
                 ORDER BY s.slot_start_utc DESC LIMIT %s""",(sql(start),sql(end),sql(after),PAGE))
             return list(c.fetchall())
 
+    def coverage_stamps(self,start,end):
+        """One bounded read of available source headers and archived identities."""
+        with self.connection() as conn,conn.cursor() as c:
+            c.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            result=[]
+            for table in (SLOTS,ARCHIVE):
+                c.execute(f"""SELECT DISTINCT slot_start_utc FROM {table}
+                    WHERE slot_start_utc>=%s AND slot_start_utc<%s
+                    ORDER BY slot_start_utc LIMIT 673""",(sql(start),sql(end)))
+                result.append({read_utc(r["slot_start_utc"]) for r in c.fetchall()})
+        return tuple(result)
+
     def read_slot(self,header):
         with self.connection() as conn,conn.cursor() as c:
             # Consistent snapshot: re-read header, samples, PPD together.
@@ -304,6 +316,21 @@ def summarize(rows,start,end):
     return metrics
 
 
+def classify_coverage(start,end,headers,archived,rejections):
+    """Partition the UTC grid, not the number of repeated failed attempts."""
+    grid={start+i*Q for i in range(int((end-start)/Q))}
+    accepted=grid & archived
+    unavailable=grid-accepted-headers
+    eligible=(grid & headers)-accepted
+    rejected=eligible & rejections.keys()
+    pending=eligible-rejected
+    return dict(expected_slots=len(grid),archived_slots=len(accepted),
+                source_header_missing_slots=len(unavailable),pending_slots=len(pending),
+                rejected_slots=len(rejected),
+                rejection_reasons=dict(Counter(rejections[k][0] for k in rejected)),
+                forecast_changed_fields=dict(Counter(rejections[k][1] for k in rejected if rejections[k][1])))
+
+
 class SettlementWorker:
     def __init__(self,enabled,store,status,stop,*,lookback=LOOKBACK,clock=now,monotonic=time.monotonic):
         self.enabled,self.store,self.status,self.stop=enabled,store,status,stop
@@ -333,8 +360,14 @@ class SettlementWorker:
             candidates=self.store.candidates(start,end,self.cursor)
             if not candidates:
                 self.cursor=None
+            # Reserve the latest closed quarter independently of the backfill cursor.
+            # An old rejected slot cannot delay today's newly closed quarter.
+            recent=self.store.candidates(max(start,end-Q),end,end)
+            backlog={read_utc(h["slot_start_utc"]) for h in candidates}
+            work=recent+[h for h in candidates if read_utc(h["slot_start_utc"]) not in
+                         {read_utc(r["slot_start_utc"]) for r in recent}]
             traces={}
-            for h in candidates:
+            for h in work:
                 if self.stop.is_set() or self.monotonic()>=deadline:break
                 try:
                     run=h["plan_run_id"]
@@ -348,9 +381,13 @@ class SettlementWorker:
                 except (KeyError,TypeError,ValueError,OverflowError,RecursionError):
                     self.reasons["INVALID_EVIDENCE"]+=1
                     self.reason_slots[read_utc(h["slot_start_utc"])]=("INVALID_EVIDENCE",None)
-                self.cursor=read_utc(h["slot_start_utc"])
+                stamp=read_utc(h["slot_start_utc"])
+                if stamp in backlog:self.cursor=stamp
             summary=self.store.summary(end-timedelta(hours=24),end)
-            self.publish(dict(state="IDLE" if not candidates else "SCANNING",
+            headers,archived=self.store.coverage_stamps(start,end)
+            coverage=classify_coverage(start,end,headers,archived,self.reason_slots)
+            self.publish(dict(state="IDLE" if not candidates and not recent else "SCANNING",
+                coverage_168h=coverage,
                 checked_at_utc=t,reasons=dict(self.reasons),
                 rejection_window_start_utc=start,rejection_window_end_utc=end,
                 rejection_unique_slots=len(self.reason_slots),

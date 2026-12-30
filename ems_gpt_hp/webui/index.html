@@ -45,25 +45,19 @@
 
       <div class="layout">
         <article class="card chart-card">
-          <div class="card-head"><div><h2>Moc i energia · CO, CWU i odszranianie</h2><p>kWh w godzinie · bez dopełniania braków zerem</p></div>
+          <div class="card-head"><div><h2>Moc i energia · CO, CWU, chłodzenie i odszranianie</h2><p>kWh w godzinie · bez dopełniania braków zerem</p></div>
             <div class="range" aria-label="Okres">
               <button data-hours="24">24 h</button><button data-hours="48" class="active">48 h</button>
               <button data-hours="168">7 dni</button><button data-hours="720">30 dni</button>
             </div>
           </div>
-          <div class="legend"><span><i class="teal"></i> Ciepło CO</span><span><i class="blue"></i> Elektryczne CO</span></div>
-          <canvas id="energyChart" aria-label="Wykres godzinowego zużycia CO"></canvas>
-          <h3>CWU · energia elektryczna i cieplna (kWh/h)</h3>
-          <div class="legend"><span><i class="blue"></i> Elektryczna CWU</span><span><i class="teal"></i> Cieplna CWU</span></div>
-          <canvas id="dhwEnergyChart" aria-label="Wykres godzinowej energii elektrycznej i cieplnej CWU"></canvas>
-          <h3>Chłodzenie · energia elektryczna i chłodnicza (kWh/h)</h3>
-          <div class="legend"><span><i class="blue"></i> Elektryczna</span><span><i class="teal"></i> Chłodnicza</span></div>
-          <canvas id="coolEnergyChart" aria-label="Wykres godzinowej energii elektrycznej i chłodniczej"></canvas>
+          <div class="legend operation-legend">
+            <span><i class="op-co"></i> CO</span><span><i class="op-dhw"></i> CWU</span><span><i class="op-cool"></i> Chłodzenie</span><span><i class="op-defrost"></i> Odszranianie (min)</span>
+            <span><i class="line-solid"></i> Energia cieplna / chłodnicza</span><span><i class="line-dashed"></i> Energia elektryczna</span>
+          </div>
+          <canvas id="energyChart" aria-label="CO, CWU i chłodzenie: energia godzinowa w kWh; odszranianie: słupki minut na prawej osi"></canvas>
           <p id="operationPowerStatus" role="status">Oczekiwanie na statystyki Recorder.</p>
-          <h3>Odszranianie · minuty w godzinie</h3>
-          <div class="legend"><span><i class="amber"></i> Zaobserwowane minuty odszraniania</span></div>
-          <canvas id="defrostEnergyChart" aria-label="Wykres godzinowego czasu odszraniania"></canvas>
-          <p class="footnote">CWU i chłodzenie: godzinowe średnie mocy z Recorder HA, przeliczone na kWh i zapisane w MariaDB. Energia odszraniania nie jest osobno mierzona i nie jest szacowana z czasu pracy.</p>
+          <p class="footnote">Wspólna oś czasu: energia na lewej osi (kWh), zaobserwowany czas odszraniania na prawej (0–60 min). CWU i chłodzenie: statystyki godzinowe Recorder HA z MariaDB. Brak pomiaru to przerwa, nie zero. Energia odszraniania nie jest osobno mierzona.</p>
           <p id="historyEmpty" class="empty">Oczekiwanie na dane.</p>
         </article>
         <article class="card">
@@ -155,11 +149,11 @@
       </div>
     </section>
 
-    <section id="forecast" class="page hidden"><article class="card chart-card"><h2>Prognoza orientacyjna · 48 h</h2><p>Średnia CO z odpowiadających kwadransów lokalnych ostatnich 7 dni; minimum 3 dni z pomiarem. Badawcza, bez sterowania i bez zapisu do archiwum A/B/C.</p><button id="previewRun">Oblicz prognozę z dostępnej historii</button><p id="previewStatus" role="status">Nie obliczono.</p><canvas id="previewChart" aria-label="Orientacyjna prognoza CO"></canvas></article>
+    <section id="forecast" class="page hidden"><article class="card chart-card"><h2>Prognoza orientacyjna · 48 h</h2><p>Średnia CO z odpowiadających kwadransów lokalnych ostatnich 7 dni; minimum 3 dni z pomiarem. Badawcza, bez sterowania i bez zapisu do archiwum A/B/C.</p><button id="previewRun">Oblicz prognozę z dostępnej historii</button><p id="previewStatus" role="status">Nie obliczono.</p><canvas id="previewChart" aria-label="Orientacyjna prognoza CO, kWh na 15 minut"></canvas></article>
       <article class="card chart-card">
         <div class="card-head"><div><h2>Prognoza badawcza CO · 48 godzin</h2><p>Model kwadransowy na danych przeszłych (192 sloty); bez wysyłania planu do Core.</p></div><span class="pill" id="forecastStatus">—</span></div>
         <div class="legend"><span><i class="teal"></i> Kandydat HP</span><span><i class="amber"></i> Historyczne proxy Core</span><span><i class="blue"></i> Średnia 24 h</span></div>
-        <canvas id="forecastChart" aria-label="Wykres prognozy"></canvas>
+        <canvas id="forecastChart" aria-label="Wykres prognozy CO, kWh na 15 minut"></canvas>
         <p class="empty" id="forecastEmpty">Wymagane co najmniej 14 dni historii i poprawne dane.</p>
         <p id="forecastIssued" class="footnote">—</p>
         <dl class="stats">
@@ -292,6 +286,18 @@
         <p class="footnote">Wyłącznie wspólne zweryfikowane kwadranse. Braki nie są zerami ani ekstrapolacją. Saldo nie oznacza faktury, oszczędności ani wyniku optymalizacji przy identycznym SOC.</p>
       </article>
       <div class="layout">
+        <article class="card">
+          <h2>Diagnostyka kompletności 168 h</h2>
+          <p id="analysisRejectionWindow">—</p>
+          <dl class="stats">
+            <div><dt>Zapisane / oczekiwane kwadranse</dt><dd id="analysisSourceCoverage">—</dd></div>
+            <div><dt>Brak nagłówka w widoku źródłowym Core</dt><dd id="analysisMissingHeaders">—</dd></div>
+            <div><dt>Oczekujące na sprawdzenie (od restartu)</dt><dd id="analysisPending">—</dd></div>
+            <div><dt>Odrzucone po sprawdzeniu</dt><dd id="analysisRejected">—</dd></div>
+            <div><dt>Powody odrzuceń (unikalne kwadranse)</dt><dd id="analysisRejectionReasons">—</dd></div>
+          </dl>
+          <p class="footnote">Stan kolektora, może mieć inną granicę czasu niż raport ekonomiczny. Brak nagłówka nie przesądza o trwałej utracie danych. Odrzucenia są ponawiane; bez zmiany dowodów i reguł kwalifikacji.</p>
+        </article>
         <article class="card">
           <h2>Odchylenia kosztu i pomiarów</h2>
           <dl class="stats">

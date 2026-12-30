@@ -1,3 +1,9 @@
+## 0.5.18
+
+- One hourly CO/CWU/COOL energy chart with carrier-specific line styles and independent defrost minute bars; union of UTC hours, no invented zero values.
+- Shadow settlement: prioritize the newest closed quarter separately from historical retry and classify the full rolling 168-hour grid into archived, missing source header, pending, and rejected; expose unique rejection counts in Economics.
+- Existing append-only evidence and strict validation remain unchanged; no actuator or SQL schema changes.
+
 ## 0.5.17
 
 - Independent append-only CWU/cooling energy archive in MariaDB, with 15-minute Recorder recovery (7 days) and hourly history (30–90 days); DBA installation of operation_power.sql and SELECT/INSERT grants required.
