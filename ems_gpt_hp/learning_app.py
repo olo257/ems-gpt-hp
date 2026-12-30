@@ -20,14 +20,14 @@ from .shared_temperature import activation as temperature_activation, active as 
 from .learning_spool import FileSpool, SpoolFull
 from .learning_service import evaluate_learning,evaluate_quarterly
 from .forecast_inputs import A_MODEL_KIND
-from .recorder_recovery import RecoveryWorker,RoomRecoveryWorker,RecorderReader
+from .recorder_recovery import RecoveryWorker,RoomRecoveryWorker,RecorderReader,request_json
 from .model_shadow import ShadowWorker, ShadowStore
 from .weather_shadow import WeatherSettings, WeatherStore, WeatherWorker, read_utc
 from .core_replay_archive import ReplayArchive, ReplayWorker
 from .core_trace_audit import AuditWorker
 from .core_economic_replay import EconomicReplayWorker
 from .core_settlement import SettlementWorker, SettlementStore
-from .operation_power import OperationPower
+from .operation_power import OperationPower, OperationArchive, OperationRecovery
 from .core_settlement_analysis import SettlementAnalysisStore, SettlementAnalysisWorker, INTERVAL as SETTLEMENT_ANALYSIS_INTERVAL
 
 EQUIPMENT="Inverter heat pump"
@@ -510,9 +510,11 @@ def main():
     economic_replay=EconomicReplayWorker(opts.core_replay_enabled,ReplayArchive(opts.database),status,stop)
     settlement=SettlementWorker(opts.core_settlement_enabled,SettlementStore(opts.database),status,stop)
     settlement_analysis=SettlementAnalysisWorker(opts.core_settlement_enabled,SettlementAnalysisStore(opts.database),status,stop,opts.timezone)
+    operation_archive=OperationArchive(store.connection)
+    operation_recovery=OperationRecovery(operation_archive,request_json,os.environ.get("SUPERVISOR_TOKEN",""),opts.history_days,status,stop,now)
     threads=[threading.Thread(target=w.loop,daemon=True,name=name) for w,name in
-             ((collector,"hp-collector"),(writer,"hp-sql-writer"),(research,"hp-research"),(monitor,"hp-continuity"),(recovery,"hp-recorder-recovery"),(room_recovery,"hp-room-recovery"),(weather,"hp-weather-shadow"),(shadow,"hp-model-shadow"),(replay,"hp-core-replay-archive"),(audit,"hp-core-trace-audit"),(economic_replay,"hp-core-economic-replay"),(settlement,"hp-core-settlement"),(settlement_analysis,"hp-settlement-analysis"))]
-    server=ThreadingHTTPServer(("0.0.0.0",8099),make_handler(store,status,opts.timezone,weather_store=weather_store,shadow_store=shadow_store,weather_settings=opts.weather,operation_power=OperationPower(os.environ.get("SUPERVISOR_TOKEN",""),opts.entities)))
+             ((collector,"hp-collector"),(writer,"hp-sql-writer"),(research,"hp-research"),(monitor,"hp-continuity"),(recovery,"hp-recorder-recovery"),(room_recovery,"hp-room-recovery"),(weather,"hp-weather-shadow"),(shadow,"hp-model-shadow"),(replay,"hp-core-replay-archive"),(audit,"hp-core-trace-audit"),(economic_replay,"hp-core-economic-replay"),(settlement,"hp-core-settlement"),(settlement_analysis,"hp-settlement-analysis"),(operation_recovery,"hp-operation-recovery"))]
+    server=ThreadingHTTPServer(("0.0.0.0",8099),make_handler(store,status,opts.timezone,weather_store=weather_store,shadow_store=shadow_store,weather_settings=opts.weather,operation_power=OperationPower(os.environ.get("SUPERVISOR_TOKEN",""),opts.entities,archive=operation_archive)))
     def shutdown(*_):
         stop.set()
         threading.Thread(target=server.shutdown,daemon=True).start()

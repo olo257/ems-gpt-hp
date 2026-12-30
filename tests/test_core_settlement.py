@@ -43,7 +43,7 @@ def fixture(case=None, index=0):
 
 class SettlementTests(unittest.TestCase):
     def test_settlement_explicit_core_version_compatibility(self):
-        for version in ("0.41.8","0.41.9","0.41.10","0.41.11"):
+        for version in ("0.41.8","0.41.9","0.41.10","0.41.11","0.41.12"):
             p=payload()
             p["runtime_provenance"]["app_version"]=version
             self.assertEqual(verified_trace(raw(p),ATTEMPT,RUN)["core_version"],version)

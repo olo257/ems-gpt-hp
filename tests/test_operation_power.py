@@ -57,3 +57,27 @@ class OperationPowerTests(TestCase):
         self.assertEqual(len(a["rows"]),24)
         self.assertEqual(a["current"]["dhw_thermal_kwh"],0)
         self.assertEqual(a["rows"],b["rows"])
+
+    def test_quarter_requires_three_native_means_independently(self):
+        from ems_gpt_hp.operation_power import archive_rows
+        five=timedelta(minutes=5)
+        def five_rec(t,v):return {"start":t.isoformat(),"end":(t+five).isoformat(),"mean":v}
+        e,t=list(CHANNELS.values())[:2]
+        data={e:[five_rec(T+i*five,3) for i in range(3)],t:[five_rec(T,9),five_rec(T+five,9)]}
+        rows=archive_rows(data,T,T+3*five,15)
+        self.assertEqual(len(rows),1)
+        self.assertEqual(rows[0][:4],(e,15,T,.75))
+    def test_archive_insert_no_overwrite(self):
+        from ems_gpt_hp.operation_power import OperationArchive, SOURCES
+        from unittest.mock import MagicMock
+        connection=MagicMock()
+        cur=connection.return_value.__enter__.return_value.cursor.return_value.__enter__.return_value
+        cur.rowcount=1
+        e,t=list(CHANNELS.values())[:2]
+        a=OperationArchive(connection)
+        n=a.store([(e,60,T,0,SOURCES[60]),(t,60,T,3,SOURCES[60])],{(e,T):1},T+H)
+        self.assertEqual(n,1)
+        q,params=cur.execute.call_args.args
+        self.assertTrue(q.startswith("INSERT INTO"))
+        self.assertNotIn("UPDATE",q)
+        self.assertEqual(params[0],t)

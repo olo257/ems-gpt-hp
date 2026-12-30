@@ -1,3 +1,9 @@
+## 0.5.17
+
+- Independent append-only CWU/cooling energy archive in MariaDB, with 15-minute Recorder recovery (7 days) and hourly history (30–90 days); DBA installation of operation_power.sql and SELECT/INSERT grants required.
+- Separate electrical and thermal/cooling channels, COP/EER and local-day coverage, explicit estimated canonical temperatures and shadow rejection fields.
+- No actuator changes.
+
 ## 0.5.16
 
 - Separate temperature tab; read-only 48-hour research preview and 168-hour CWU/defrost coverage; extended shadow daily table and explicit settlement version compatibility.

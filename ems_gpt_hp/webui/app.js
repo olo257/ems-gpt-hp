@@ -264,7 +264,7 @@ async function refresh(){
     operationHistory=op?.rows||[];
     const current=op?.current||{};
     for(const [id,key] of [["dhwPower","dhw_electric_kwh"],["dhwThermalPower","dhw_thermal_kwh"],["coolElectricPower","cool_electric_kwh"],["coolThermalPower","cool_thermal_kwh"]])put(id,fmt(current[key],2));
-    put("operationPowerStatus",op?"Recorder HA · "+date(op.start_utc)+" – "+date(op.end_utc)+" · tylko zamknięte godziny":"Statystyki CWU/chłodzenia niedostępne");
+    put("operationPowerStatus",op?"MariaDB · archiwum Recorder HA · "+date(op.start_utc)+" – "+date(op.end_utc)+" · tylko zamknięte godziny":"Statystyki CWU/chłodzenia niedostępne");
     const f=results[1].status==="fulfilled"?results[1].value:{batch:null,steps:[]};
     forecast=f.steps||[];
     put("historyEmpty",history.some(r=>["co_electric_kwh","co_thermal_kwh","dhw_electric_kwh","defrost_sample_minutes"].some(k=>Number.isFinite(r[k])))?"":"Brak pełnych godzin z pomiarami.");
@@ -284,7 +284,7 @@ async function loadOperations(){
  }catch{put("operationsStatus","Raport niedostępny");$("operationsDays").replaceChildren()}finally{b.disabled=false}
 }
 async function loadPowerDays(){
-  try{const r=await get("operation-power?hours=168");put("operationDailyStatus",date(r.start_utc)+" – "+date(r.end_utc)+" · statystyki godzinowe Recorder");
+  try{const r=await get("operation-power?hours=168");put("operationDailyStatus",date(r.start_utc)+" – "+date(r.end_utc)+" · MariaDB / statystyki godzinowe Recorder");
     const body=$("operationPowerDays");body.replaceChildren();
     for(const d of r.days){const tr=document.createElement("tr");const keys=["dhw_electric_kwh","dhw_thermal_kwh","cool_electric_kwh","cool_thermal_kwh"];
       const coverage=keys.map(k=>d[k+"_hours"]+"/"+d.expected_hours);
