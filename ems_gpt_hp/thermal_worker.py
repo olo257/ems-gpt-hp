@@ -1,0 +1,158 @@
+"""Independent, opt-in and INSERT-only thermal research worker."""
+from datetime import timedelta
+from hashlib import sha256
+import json
+from .learning_data import aware, quarter_at, sqltime
+from .thermal_radiation import Satellite, SOURCE, GRACE, site_key
+from .thermal_calibration import evaluate, CONTRACT
+from .weather_shadow import dump, now
+
+RADIATION="ems_gpt_hp_thermal_radiation_15"
+RUNS="ems_gpt_hp_thermal_runs"
+
+
+class ThermalStore:
+    def __init__(self,connection):self.connection=connection
+
+    def radiation(self,site,start,end):
+        with self.connection() as conn,conn.cursor() as cur:
+            cur.execute(f"SELECT slot_start_utc,irradiance_w_m2,native_seconds,raw_sha256 FROM {RADIATION} WHERE site_key=%s AND slot_start_utc>=%s AND slot_start_utc<%s ORDER BY slot_start_utc",(site,sqltime(start),sqltime(end)))
+            return {aware(r["slot_start_utc"]):(r["irradiance_w_m2"],r["native_seconds"],r["raw_sha256"]) for r in cur.fetchall()}
+
+    def append_radiation(self,site,rows,received):
+        import pymysql
+        prepared=[]
+        for t,(value,seconds,digest) in sorted(rows.items()):
+            if quarter_at(t)!=t or t+timedelta(minutes=15)>received or not 0<=value<=1600 or seconds not in (600,900,1800,3600) or len(digest)!=64:
+                raise ValueError("radiation row")
+            prepared.append((site,sqltime(t),value,seconds,digest,sqltime(received),SOURCE))
+        statement=(f"INSERT INTO {RADIATION} (site_key,slot_start_utc,irradiance_w_m2,native_seconds,raw_sha256,received_at_utc,source) "
+                   "VALUES (%s,%s,%s,%s,%s,%s,%s)")
+        count=0
+        # Short bounded transactions, tolerant to duplicate-key races without
+        # INSERT IGNORE (which could hide other data/permission failures).
+        for i in range(0,len(prepared),384):
+            page=prepared[i:i+384]
+            with self.connection() as conn,conn.cursor() as cur:
+                try:
+                    cur.executemany(statement,page)
+                except pymysql.err.IntegrityError as e:
+                    if e.args[0]!=1062:raise
+                    conn.rollback()
+                    for row in page:
+                        try:cur.execute(statement,row)
+                        except pymysql.err.IntegrityError as exc:
+                            if exc.args[0]!=1062:raise
+                        else:count+=cur.rowcount
+                else:count+=cur.rowcount
+        return count
+
+    def minute_circuit(self,start,end):
+        """Strictly derive room-circuit power over complete 15-minute live windows.
+
+        This recovers *mixed circuit attribution*, not missing minute samples.
+        Tank minutes are known no-CO; ROOM requires valid heating path and signed
+        water transfer. No mixed-mode guessing or use of partial quarters.
+        """
+        slot="TIMESTAMPADD(MINUTE,-MOD(MINUTE(minute_start_utc),15),minute_start_utc)"
+        power=("CASE WHEN defrosting_state IN ('ON','OFF') AND internal_heater_state='OFF' "
+               "AND external_heater_state='OFF' AND force_heater_state='OFF' "
+               "AND twoway_valve_state='HEATING' THEN CASE "
+               "WHEN threeway_valve_state='TANK' THEN 0 "
+               "WHEN threeway_valve_state='ROOM' AND flow BETWEEN 0 AND 100 "
+               "AND inlet BETWEEN 0 AND 85 AND outlet BETWEEN 0 AND 85 "
+               "AND .06977*flow*(outlet-inlet) BETWEEN -30 AND 30 "
+               "THEN .06977*flow*(outlet-inlet) END END")
+        with self.connection() as conn,conn.cursor() as cur:
+            cur.execute(f"SELECT {slot} AS slot_start_utc, AVG({power}) AS power_kw "
+                        "FROM ems_gpt_hp_samples WHERE minute_start_utc>=%s AND minute_start_utc<%s "
+                        f"GROUP BY {slot} HAVING COUNT(*)=15 AND COUNT({power})=15",(sqltime(start),sqltime(end)))
+            return {aware(r["slot_start_utc"]):float(r["power_kw"]) for r in cur.fetchall()}
+
+    def latest(self,site,accepted=False):
+        with self.connection() as conn,conn.cursor() as cur:
+            cur.execute(f"SELECT run_id,finished_at_utc,report_json,report_sha256 FROM {RUNS} WHERE site_key=%s AND contract=%s"+ (" AND accepted=1" if accepted else "")+" ORDER BY finished_at_utc DESC,run_id DESC LIMIT 1",(site,CONTRACT))
+            row=cur.fetchone()
+        if row is None:return None
+        raw=row["report_json"]
+        if sha256(raw.encode()).hexdigest()!=row["report_sha256"]:raise ValueError("thermal report integrity")
+        report=json.loads(raw)
+        if report.get("contract")!=CONTRACT or (accepted and report.get("accepted") is not True):raise ValueError("thermal report contract")
+        return {**report,"run_id":row["run_id"],"finished_at_utc":aware(row["finished_at_utc"]).isoformat()}
+
+    def append_run(self,site,report,finished):
+        import pymysql
+        # Same immutable input, site and algorithm produces same result.
+        ident=sha256(dump([site,CONTRACT,report["input_sha256"],report["window_end_utc"]]).encode()).hexdigest()
+        raw=dump(report);digest=sha256(raw.encode()).hexdigest()
+        with self.connection() as conn,conn.cursor() as cur:
+            try:
+                cur.execute(f"INSERT INTO {RUNS} (run_id,site_key,contract,finished_at_utc,accepted,report_json,report_sha256) VALUES (%s,%s,%s,%s,%s,%s,%s)",(ident,site,CONTRACT,sqltime(finished),int(report["accepted"]),raw,digest))
+            except pymysql.err.IntegrityError as e:
+                if e.args[0]!=1062:raise
+        return ident
+
+
+class ThermalWorker:
+    """Does not share a SQL connection/thread with polling, rollups or forecasts."""
+    def __init__(self,opts,history,store,status,stop,*,provider=None,clock=now):
+        self.opts=opts;self.history=history;self.store=store;self.status=status;self.stop=stop
+        self.provider=provider or Satellite();self.clock=clock;self.last_fetch=None;self.last_attempt=None
+        self.last_imported=0;self.archive_error=None
+
+    def tick(self):
+        if not self.opts.thermal_calibration_enabled:
+            self.status.update(thermal_calibration={"state":"DISABLED","research_only":True,"actuation":False});return
+        at=self.clock();state={"state":"WAITING","research_only":True,"actuation":False,"source":SOURCE}
+        if not self.opts.weather.enabled:
+            self.status.update(thermal_calibration={**state,"state":"LOCATION_NOT_ENABLED"});return
+        if self.status.get()["database"]!="CONNECTED":
+            self.status.update(thermal_calibration=state);return
+        site=site_key(self.opts.weather)
+        # Do not present an accepted model from another temperature mapping.
+        scope=sha256(dump([site,sorted(self.opts.entities.items()),
+            self.opts.shared_temperature_from.isoformat() if self.opts.shared_temperature_from is not None else None]).encode()).hexdigest()
+        end=quarter_at(at-GRACE);start=quarter_at(at)-timedelta(days=self.opts.history_days)
+        try:
+            radiation=self.store.radiation(site,start,end)
+            if self.last_fetch is None or at-self.last_fetch>=timedelta(hours=6):
+                self.last_fetch=at;self.archive_error=None
+                try:
+                    fetched=self.provider.fetch(self.opts.weather,start,end,self.opts.history_days)
+                except Exception:
+                    self.archive_error="RADIATION_PROVIDER_UNAVAILABLE"
+                else:
+                    if self.stop.is_set():return
+                    missing={t:v for t,v in fetched.items() if t not in radiation and start<=t<end}
+                    self.store.append_radiation(site,missing,self.clock())
+                    # Read only durable, verified rows, never uncommitted fetched values.
+                    radiation=self.store.radiation(site,start,end)
+                    self.last_imported=len(missing)
+            latest=self.store.latest(scope)
+            accepted=self.store.latest(scope,accepted=True)
+            # Run immediately on first enable, then at the configured learning cadence.
+            # A new backfill allows a retry after 6h without replaying on each quarter.
+            due=(latest is None or at-aware(latest["finished_at_utc"])>=timedelta(hours=self.opts.learning_interval_hours))
+            retry=(self.last_imported>0 and (self.last_attempt is None or at-self.last_attempt>=timedelta(hours=6)))
+            if (due or retry) and (self.last_attempt is None or at-self.last_attempt>=timedelta(minutes=15)):
+                self.last_attempt=at
+                raw=self.history.quarters(end,self.opts.history_days)
+                # Cut to the explicit radiation window; a stale future row cannot be used.
+                raw=[r for r in raw if start<=aware(r["slot_start_utc"])<end]
+                inputs={t:(v,sha256(dump([seconds,digest]).encode()).hexdigest()) for t,(v,seconds,digest) in radiation.items()}
+                minute_heat=self.store.minute_circuit(start,end)
+                report=evaluate(raw,inputs,end,self.opts.history_days,minute_heat)
+                if self.stop.is_set():return
+                self.store.append_run(scope,report,self.clock());self.last_imported=0
+                latest=self.store.latest(scope);accepted=self.store.latest(scope,accepted=True)
+            self.status.update(thermal_calibration={**state,"state":"IDLE","archive_error":self.archive_error,
+                "radiation_quarters":len(radiation),"expected_quarters":int((end-start)/timedelta(minutes=15)),
+                "window_start_utc":start.isoformat(),"window_end_utc":end.isoformat(),"latest":latest,"accepted":accepted,
+                "checked_at_utc":at.isoformat()})
+        except Exception:
+            # Optional schema/grants or inconsistent data never stop core learning.
+            self.status.update(thermal_calibration={**state,"state":"UNAVAILABLE","error_code":"THERMAL_SQL_OR_INPUT_ERROR","checked_at_utc":at.isoformat()})
+
+    def loop(self):
+        while not self.stop.is_set():
+            self.tick();self.stop.wait(15*60)

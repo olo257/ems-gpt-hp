@@ -475,3 +475,68 @@ opublikowano ponad 15 minut po zamknięciu kwadransa; to ślad
 opóźnionego zapisu, nie dowód przyczyny przerwy. Dane przed aktywacją
 nie są zaliczane do wspólnego pokrycia. Panel pokazuje ostatnie
 osiem kwadransów, API do 96. Brak ingerencji w odzyskiwanie i sterowanie.
+
+## 0.5.20 — efektywna kalibracja termiczna (shadow)
+
+Opcja `thermal_calibration_enabled: false` domyślnie. DBA przed włączeniem
+stosuje addytywny `sql/thermal_calibration.sql` i dokładne SELECT/INSERT
+`sql/thermal_calibration_grants.example.sql` dla istniejącego konta HP.
+Weryfikacja SHOW CREATE TABLE i SHOW GRANTS należy do DBA. Nie ma DDL w runtime,
+UPDATE, DELETE, zapisu do Core ani automatycznego sterowania. Archiwum pogody
+musi być jawnie włączone dla właściwej skonfigurowanej lokalizacji. Nie tworzyć
+nowego konta ani nie zmieniać mapowania czujników z mocą wsteczną.
+
+Osobny wątek pobiera (start, następnie co 6 h) stare dane z
+[Open-Meteo Satellite Radiation API](https://open-meteo.com/en/docs/satellite-radiation-api)
+ze wskazanego wcześniej punktu pogodowego; model `satellite_radiation_seamless`,
+`temporal_resolution=native`, `past_days=history_days`. To estymacja satelitarna
+GHI, nie lokalny pyranometr ani prognoza pogody. W odpowiedzi UTC timestamp
+kończy przedział średniej promieniowania W/m². Obsługiwane siatki 10/15/30/60 min;
+dla niewspółmiernej rozdzielczości dzielenie średniego natężenia na nakładające
+się fragmenty zakłada stałe natężenie w obrębie źródłowego przedziału, zachowuje
+energię, nie przywraca nieznanej zmienności. Każdy kwadrans wymaga 900 s pokrycia;
+NULL nie staje się zerem. Bufor 3 h, wartości z późniejszego okresu nie są
+przyjmowane. Przechowujemy pierwszy poprawny rekord na UTC/site wraz z natywną
+rozdzielczością, czasem pozyskania i skrótem odpowiedzi; późniejsze braki są
+ponawiane. Błąd dostawcy nie blokuje reszty aplikacji. Brak danych nie jest
+naprawiany prognozą ICON-EU ani produkcją PV. Pełne surowe odpowiedzi satelitarne
+nie są przechowywane; skrót to identyfikator pochodzenia, nie podpis dostawcy.
+
+Uczenie wyłącznie na zamkniętych, rzeczywistych kwartalnych danych HP i
+kanonicznej temperaturze Core po cutover oraz poprzednim źródle przed cutover.
+Nie traktuje średniej temperatury jako wartości na granicy kwadransa: model
+stosuje przybliżony bilans między sąsiednimi średnimi (środki interwałów).
+Efektywny model RC: magazyn ciepła E=tau*q, dE/dt=Q_CO-q, dopływ q do pokoju;
+C*dT/dt = U(T_zewn-T)+U_wiatr*v*(T_zewn-T)+A*GHI+Q_wew+q.
+Znany pełny obieg ROOM używa podpisanego przepływu razy delta-T, odszranianie
+może mieć ujemny transfer; pełny znany TANK oznacza zero dopływu CO, nie zero
+energii HP. Dla luk atrybucji można wyznaczyć moc obiegu CO jedynie z 15
+odrębnych poprawnych rzeczywistych minut z potwierdzonymi zaworami i flagami;
+brak minut nie jest interpolowany. Nieznane, chłodzenie i niepotwierdzona
+moc nie stają się zerem. Po braku mocy stan magazynu jest odtwarzany z
+kolejnych danych z odrzuceniem czterech stałych czasowych (max 24 h).
+
+Parametry są efektywne: U kW/K, C kWh/K, przybliżony czas oddawania ciepła
+obiegu/podłogi (h). Nie jest to identyfikacja fizycznej masy posadzki ani
+rzeczywisty pomiar jej pojemności. Kandydaci tau 0,5/1/2/3/4/6 h porównywani
+na wspólnych parach treningowych, bez strojenia na holdoucie. Podział
+chronologiczny 80/20 i co najmniej 672 poprawne pary treningowe. Przy braku
+wzbudzenia, problemie identyfikowalności lub niepoprawnych znakach i ograniczeniach
+parametrów odrzucenie. Walidacja niezależna w niepokrywających się pełnych
+blokach 6/12/24 h, minimum dwa bloki każdego horyzontu, bez ponownego
+wprowadzania temperatury zmierzonej wewnątrz bloku. RMSE <=0,5°C, max błąd
+<=1,5°C, poprawa RMSE względem utrzymania T początkowej >=10% we wszystkich
+horyzontach. To **warunkowa symulacja historyczna** na później znanej
+pogodzie i mocy cieplnej, nie pomiar jakości prognozy wystawionej z wyprzedzeniem.
+Kryteria są celowo konserwatywne, brak akceptacji nie jest awarią. Dopasowanie
+nie jest stosowane do planera, prognoz CO A–C+ ani akceptacji COP.
+
+Wyniki INSERT-only osobno od dotychczasowych badań (ograniczone do tożsamości
+mapowania czujników, cutover i lokalizacji), deterministyczna tożsamość
+wejść, chronologiczny holdout i SHA-256 raportu. Oddzielny stan `thermal_calibration`
+w GET /api/status oraz zakładka Uczenie. Po nieudanej próbie zachowujemy ostatni
+zaakceptowany model. Ponowna próba zgodnie z interwałem uczenia (domyślnie 24 h)
+lub po nowym imporcie, nie częściej niż co 6 h dla tego wyzwalacza. Tabele
+opcjonalne, niedostępność jest widoczna, bez wpływu na kolektor/planowanie.
+Nie używać parametrów jako podstawy do sterowania bez niezależnej przyszłej
+walidacji prognozy komfortu oraz osobnej autoryzacji.

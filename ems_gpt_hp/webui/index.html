@@ -137,7 +137,7 @@
             <div><dt>Historia HA — godziny</dt><dd id="seedHours">—</dd></div>
             <div><dt>Kwadranse historii</dt><dd id="trainingSlots">—</dd></div>
             <div><dt>Model warunkowy COP (hybrydowy)</dt><dd id="hybridStatus">—</dd></div>
-            <div><dt>Kalibracja termiczna</dt><dd id="physicalStatus">—</dd></div>
+            <div><dt>Kalibracja termiczna (badawcza)</dt><dd id="physicalStatus">—</dd></div>
             <div><dt>Ostatni przyjęty model warunkowy COP</dt><dd id="acceptedModel">—</dd></div>
           </dl>
           <p class="footnote">Nieudane uczenie nie zastępuje poprzedniego przyjętego modelu. Żaden model nie wykonuje poleceń.</p>
@@ -153,6 +153,34 @@
           </dl>
         </article>
       </div>
+      <article class="card"><h2>Kalibracja termiczna budynku</h2>
+        <p>Model efektywny: straty, pojemność cieplna i opóźnienie oddawania ciepła przez podłogówkę. Nasłonecznienie satelitarne, nie produkcja PV. Wyłącznie badania.</p>
+        <dl class="stats">
+          <div><dt>Ostatnia próba</dt><dd id="thermalLast">—</dd></div>
+          <div><dt>Wynik próby</dt><dd id="thermalResult">—</dd></div>
+          <div><dt>Źródło promieniowania</dt><dd id="thermalSource">—</dd></div>
+          <div><dt>Archiwum promieniowania (kwadranse)</dt><dd id="thermalCoverage">—</dd></div>
+          <div><dt>Uczestniczące pary uczące</dt><dd id="thermalTrain">—</dd></div>
+          <div><dt>Kwadranse z pomiarami obiegu CO</dt><dd id="thermalInput">—</dd></div>
+          <div><dt>Uzupełnione z pełnych próbek minutowych</dt><dd id="thermalMinute">—</dd></div>
+          <div><dt>Błąd archiwum lub SQL</dt><dd id="thermalError">—</dd></div>
+          <div><dt>Ostatni zaakceptowany model</dt><dd id="thermalAccepted">—</dd></div>
+          <div><dt>Efektywne straty budynku</dt><dd id="thermalLoss">—</dd></div>
+          <div><dt>Efektywna pojemność budynku</dt><dd id="thermalCapacity">—</dd></div>
+          <div><dt>Stała czasowa obiegu/podłogi</dt><dd id="thermalDelay">—</dd></div>
+          <div><dt>Straty zależne od wiatru</dt><dd id="thermalWind">—</dd></div>
+          <div><dt>Efektywne zyski słoneczne</dt><dd id="thermalSolar">—</dd></div>
+          <div><dt>Efektywne zyski wewnętrzne</dt><dd id="thermalGain">—</dd></div>
+        </dl>
+        <h3>Walidacja ostatniej próby</h3>
+        <p class="footnote">Symulacja historyczna przy znanych danych pogody i mocy cieplnej. Nie jest to prognoza wystawiona z wyprzedzeniem. Porównanie z utrzymaniem temperatury początkowej.</p>
+        <div class="analysis-table-wrap" tabindex="0"><table class="analysis-table"><thead><tr><th>Horyzont</th><th>Bloki</th><th>RMSE (°C)</th><th>RMSE odniesienia (°C)</th><th>Maks. błąd (°C)</th><th>MAE końca (°C)</th></tr></thead><tbody>
+          <tr><td>6 h</td><td id="thermalBlocks6">—</td><td id="thermalRmse6">—</td><td id="thermalBase6">—</td><td id="thermalMax6">—</td><td id="thermalEnd6">—</td></tr>
+          <tr><td>12 h</td><td id="thermalBlocks12">—</td><td id="thermalRmse12">—</td><td id="thermalBase12">—</td><td id="thermalMax12">—</td><td id="thermalEnd12">—</td></tr>
+          <tr><td>24 h</td><td id="thermalBlocks24">—</td><td id="thermalRmse24">—</td><td id="thermalBase24">—</td><td id="thermalMax24">—</td><td id="thermalEnd24">—</td></tr>
+        </tbody></table></div>
+        <p class="footnote">Parametry pochodzą tylko z ostatniego zaakceptowanego modelu. Badawcza akumulacja ciepła jest efektywnym opóźnieniem, nie pomiarem masy ani pojemności samej posadzki. Nie zmienia sterowania CO.</p>
+      </article>
     </section>
 
     <section id="forecast" class="page hidden"><article class="card chart-card"><h2>CO EE · średnia z 7 dni (orientacyjna) · 48 h</h2><p>Średnia CO z odpowiadających kwadransów lokalnych ostatnich 7 dni; minimum 3 dni z pomiarem. Badawcza, bez sterowania i bez zapisu do archiwum modeli A–C+.</p><button id="previewRun">Oblicz prognozę z dostępnej historii</button><p id="previewStatus" role="status">Nie obliczono.</p><canvas id="previewChart" aria-label="Orientacyjna prognoza CO, kWh na 15 minut"></canvas></article>
