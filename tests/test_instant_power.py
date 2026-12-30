@@ -1,0 +1,82 @@
+from datetime import datetime,timedelta,timezone
+from unittest import TestCase
+from ems_gpt_hp.operation_power import instant_power, OperationPower, CHANNELS, TOTAL_ELECTRIC, CO_ELECTRIC, LIQUID
+from ems_gpt_hp.telemetry import UNITS
+
+T=datetime(2026,12,30,14,tzinfo=timezone.utc)
+MAPPING={k:"sensor.test_"+k for k in ("freq","heat","electric","flow","inlet","outlet","defrosting_state","threeway_valve_state","twoway_valve_state","internal_heater_state","external_heater_state","force_heater_state")}
+MAPPING["electric"]=CO_ELECTRIC
+
+def row(eid,value,unit=None,at=T):
+    return dict(entity_id=eid,state=str(value),attributes={"unit_of_measurement":unit},last_reported=at.isoformat())
+
+def fixture(mode="HEAT"):
+    vals={"freq":25,"heat":3,"electric":.5,"flow":15,"inlet":30,"outlet":33,"defrosting_state":"off",
+          "threeway_valve_state":"Tank" if mode=="DHW" else "Room",
+          "twoway_valve_state":"Cooling" if mode=="COOL" else "Heating",
+          "internal_heater_state":"off","external_heater_state":"off","force_heater_state":"off"}
+    if mode=="DEFROST":vals.update(defrosting_state="on",threeway_valve_state="Tank",electric=0,heat=0,inlet=36,outlet=32)
+    rows=[row(MAPPING[k],v,UNITS.get(k)) for k,v in vals.items()]
+    rows += [row(eid,v,"kW") for eid,v in zip(CHANNELS.values(),[.8,2.4,.6,1.8])]
+    rows += [row(TOTAL_ELECTRIC,1.2,"kW"),row(LIQUID,"Water")]
+    return rows
+
+class InstantPowerTests(TestCase):
+    def test_exactly_one_mode_and_own_channels(self):
+        for mode,ee,thermal,kind in [("HEAT",.5,3,"COP"),("DHW",.8,2.4,"COP"),("COOL",.6,1.8,"EER")]:
+            with self.subTest(mode=mode):
+                r=instant_power(fixture(mode),MAPPING,T)
+                self.assertEqual((r["mode"],r["electric_kw"],r["thermal_kw"],r["efficiency_kind"]),(mode,ee,thermal,kind))
+                self.assertAlmostEqual(r["efficiency"],thermal/ee)
+
+    def test_defrost_priority_and_heat_source(self):
+        rows=fixture("DEFROST")
+        r=instant_power(rows,MAPPING,T)
+        self.assertEqual(r["mode"],"DEFROST")
+        self.assertEqual(r["electric_kw"],1.2)
+        self.assertEqual(r["defrost_heat_source"],"CWU")
+        self.assertEqual(r["defrost_electric_channels"],["CWU","COOL"])
+        self.assertLess(r["thermal_kw"],0)
+        self.assertIsNone(r["efficiency"])
+        next(x for x in rows if x["entity_id"]==MAPPING["threeway_valve_state"])["state"]="Room"
+        self.assertEqual(instant_power(rows,MAPPING,T)["defrost_heat_source"],"CO")
+        next(x for x in rows if x["entity_id"]==MAPPING["threeway_valve_state"])["state"]="unknown"
+        self.assertIsNone(instant_power(rows,MAPPING,T)["defrost_heat_source"])
+
+    def test_defrost_total_fallback_and_missing(self):
+        rows=[r for r in fixture("DEFROST") if r["entity_id"]!=TOTAL_ELECTRIC]
+        r=instant_power(rows,MAPPING,T)
+        self.assertAlmostEqual(r["electric_kw"],1.4)
+        self.assertEqual(r["electric_source"],"CHANNEL_SUM")
+        rows=[r for r in rows if r["entity_id"]!=CHANNELS["cool_electric_kwh"]]
+        self.assertIsNone(instant_power(rows,MAPPING,T)["electric_kw"])
+
+    def test_stale_unknown_and_stale_channel(self):
+        rows=fixture()
+        self.assertEqual(instant_power(rows,MAPPING,T+timedelta(seconds=91))["mode"],"UNKNOWN")
+        next(x for x in rows if x["entity_id"]==CO_ELECTRIC)["last_reported"]=(T-timedelta(seconds=91)).isoformat()
+        r=instant_power(rows,MAPPING,T)
+        self.assertEqual(r["mode"],"HEAT")
+        self.assertIsNone(r["electric_kw"])
+        self.assertIsNone(r["efficiency"])
+
+    def test_idle_without_fabricated_efficiency(self):
+        rows=fixture()
+        for e in (MAPPING["freq"],CO_ELECTRIC,TOTAL_ELECTRIC):
+            next(r for r in rows if r["entity_id"]==e)["state"]="0"
+        r=instant_power(rows,MAPPING,T)
+        self.assertEqual(r["mode"],"IDLE");self.assertEqual(r["electric_kw"],0)
+        self.assertIsNone(r["efficiency"])
+
+    def test_cached_snapshot_no_stale_success_on_error(self):
+        calls=[]
+        def reader(token,mapping,**kwargs):
+            calls.append(kwargs)
+            if len(calls)>1:raise RuntimeError("offline")
+            return fixture("DHW")
+        power=OperationPower("test",MAPPING,request=lambda *a:None,state_reader=reader)
+        self.assertEqual(power.instant(T)["mode"],"DHW")
+        self.assertEqual(power.instant(T+timedelta(seconds=10))["mode"],"DHW")
+        self.assertEqual(len(calls),1)
+        self.assertEqual(power.instant(T+timedelta(seconds=20))["mode"],"UNKNOWN")
+        self.assertIsNone(power.instant(T+timedelta(seconds=21))["electric_kw"])

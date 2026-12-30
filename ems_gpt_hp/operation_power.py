@@ -15,6 +15,89 @@ CHANNELS={
     "cool_thermal_kwh":"sensor.panasonic_heat_pump_main_cool_power_production",
 }
 
+TOTAL_ELECTRIC="sensor.panasonic_heat_pump_consumption"
+LIQUID="sensor.panasonic_heat_pump_main_liquid_type"
+CO_ELECTRIC="sensor.panasonic_heat_pump_main_heat_power_consumption"
+INSTANT_EXTRA=(*CHANNELS.values(),TOTAL_ELECTRIC,LIQUID,CO_ELECTRIC)
+LIVE_FRESH=timedelta(seconds=90)
+
+
+def instant_power(states,mapping,at):
+    """Single read-only HA snapshot; flags determine mode, not the energy channel.
+    Defrost can be attributed to CO or DHW by the appliance, so use total EE.
+    """
+    from .learning_data import aware
+    from .telemetry import LIMITS,UNITS
+
+    by_id={}
+    for s in states:
+        eid=s.get("entity_id")
+        if eid in by_id:raise ValueError("duplicate telemetry")
+        by_id[eid]=s
+    def fresh(eid):
+        s=by_id.get(eid,{})
+        try:
+            age=aware(at)-stamp(s.get("last_reported") or s.get("last_updated") or "")
+            return s if -timedelta(seconds=30)<=age<=LIVE_FRESH else {}
+        except (ValueError,TypeError,AttributeError):
+            return {}
+    def reading(eid,unit,low=0,high=30):
+        s=fresh(eid)
+        if s.get("attributes",{}).get("unit_of_measurement")!=unit or isinstance(s.get("state"),bool):return None
+        try:v=float(s["state"])
+        except (ValueError,TypeError,KeyError,OverflowError):return None
+        return v if isfinite(v) and low<=v<=high else None
+    def mapped(key):
+        return reading(mapping.get(key),UNITS[key],*LIMITS[key])
+    def flag(key):
+        return str(fresh(mapping.get(key)).get("state","")).upper()
+    total=reading(TOTAL_ELECTRIC,"kW")
+    freq=mapped("freq")
+    defrost=flag("defrosting_state")
+    path=flag("threeway_valve_state")
+    direction=flag("twoway_valve_state")
+    mode="UNKNOWN";ee=thermal=efficiency=None;thermal_source=None;electric_source=None
+    heat_source=None;electric_channels=None
+    if defrost=="ON":
+        mode="DEFROST"
+        heat_source={"ROOM":"CO","TANK":"CWU"}.get(path)
+        # The valve identifies the hydraulic circuit, NOT the electrical channel.
+        channels=[reading(CO_ELECTRIC,"kW"),reading(CHANNELS["dhw_electric_kwh"],"kW"),reading(CHANNELS["cool_electric_kwh"],"kW")]
+        if all(v is not None for v in channels):
+            electric_channels=[name for name,v in zip(("CO","CWU","COOL"),channels) if v>0]
+        ee=total
+        if ee is None and electric_channels is not None:
+            ee=sum(channels);electric_source="CHANNEL_SUM"
+        elif ee is not None:electric_source="HP_TOTAL"
+        flow,inlet,outlet=[mapped(k) for k in ("flow","inlet","outlet")]
+        if str(fresh(LIQUID).get("state","")).upper()=="WATER" and all(v is not None for v in (flow,inlet,outlet)):
+            thermal=flow*4.186/60*(outlet-inlet)
+            thermal_source="WATER_PROXY"
+    elif defrost=="OFF":
+        if path=="TANK":
+            mode="DHW";ee=reading(CHANNELS["dhw_electric_kwh"],"kW");thermal=reading(CHANNELS["dhw_thermal_kwh"],"kW")
+        elif path=="ROOM" and direction=="COOLING":
+            mode="COOL";ee=reading(CHANNELS["cool_electric_kwh"],"kW");thermal=reading(CHANNELS["cool_thermal_kwh"],"kW")
+        elif path=="ROOM" and direction=="HEATING":
+            mode="HEAT";ee=mapped("electric");thermal=mapped("heat")
+        if mode!="UNKNOWN":
+            # A valve position alone is not evidence that the HP is running.
+            active=any(v is not None and v>0 for v in (freq,ee,total)) or any(flag(k)=="ON" for k in ("internal_heater_state","external_heater_state","force_heater_state"))
+            if not active:
+                if freq==0 and total==0:
+                    mode="IDLE";ee=total;thermal=None;electric_source="HP_TOTAL"
+                else:
+                    mode="UNKNOWN";ee=thermal=None
+            else:
+                electric_source="MODE_SENSOR";thermal_source="MODE_SENSOR"
+                if ee==0 and total is not None and total>0:ee=None
+                if ee is not None and ee>0 and thermal is not None and thermal>=0:efficiency=thermal/ee
+    return dict(mode=mode,electric_kw=ee,thermal_kw=thermal,efficiency=efficiency,
+                efficiency_kind="EER" if mode=="COOL" else "COP" if mode in ("HEAT","DHW") else None,
+                electric_source=electric_source,thermal_source=thermal_source,defrost_heat_source=heat_source,defrost_electric_channels=electric_channels,checked_at_utc=at,
+                research_only=True,actuation=False)
+
+
 def numeric(value):
     if isinstance(value,bool):return None
     try:v=float(value)
@@ -72,28 +155,38 @@ class OperationPower:
             from .learning_data import get_states
             state_reader=get_states
         self.request,self.state_reader,self.token=request,state_reader,token
-        self.mapping=dict(mapping,dhw=CHANNELS["dhw_electric_kwh"],cool=CHANNELS["cool_electric_kwh"],
-                          heat=CHANNELS["dhw_thermal_kwh"],electric=CHANNELS["cool_thermal_kwh"])
-        self.cache={};self.lock=Lock();self.archive=archive
-        self.current_at=None;self.current={}
+        self.mapping=dict(mapping)
+        self.cache={};self.lock=Lock();self.live_lock=Lock();self.archive=archive
+        self.current_at=None;self.current={};self.instant_value=None
+
+    def snapshot(self,at):
+        """One short cache for live and legacy current readings; SQL independent."""
+        with self.live_lock:
+            if self.current_at is None or not timedelta(0)<=at-self.current_at<timedelta(seconds=20):
+                current={}
+                try:
+                    states=self.state_reader(self.token,self.mapping,extra_entities=INSTANT_EXTRA)
+                    by_id={s["entity_id"]:s for s in states}
+                    for key,eid in CHANNELS.items():
+                        s=by_id.get(eid,{})
+                        if s.get("attributes",{}).get("unit_of_measurement")=="kW":
+                            current[key]=numeric(s.get("state"))
+                    instant=instant_power(states,self.mapping,at)
+                except Exception:
+                    current={}
+                    instant=instant_power([],self.mapping,at)
+                self.current=current;self.instant_value=instant;self.current_at=at
+            return dict(self.current),dict(self.instant_value),self.current_at
+
+    def instant(self,at):
+        return self.snapshot(at)[1]
 
     def report(self,at,hours,zone):
         if hours not in (24,48,168,720):raise ValueError("range")
         end=(at-timedelta(minutes=15)).astimezone(UTC).replace(minute=0,second=0,microsecond=0)
         start=end-hours*HOUR
+        current,_,current_at=self.snapshot(at)
         with self.lock:
-            if self.current_at is None or at-self.current_at>=timedelta(minutes=1):
-                self.current={}
-                try:
-                    states=self.state_reader(self.token,self.mapping)
-                    by_id={s["entity_id"]:s for s in states}
-                    for key,eid in CHANNELS.items():
-                        s=by_id.get(eid,{})
-                        if s.get("attributes",{}).get("unit_of_measurement")=="kW":
-                            self.current[key]=numeric(s.get("state"))
-                except Exception:
-                    pass
-                self.current_at=at
             source="HA_RECORDER_HOURLY_MEAN"
             if self.archive is not None:
                 rows=self.archive.hourly(start,end)
@@ -110,7 +203,7 @@ class OperationPower:
                     self.cache[hours]=(end,at,rows)
                 else:rows=cached[2]
             return dict(source=source,start_utc=start,end_utc=end,
-                        current=dict(self.current),current_checked_utc=self.current_at,
+                        current=current,current_checked_utc=current_at,
                         rows=rows,days=daily_rows(rows,zone),research_only=True,actuation=False)
 
 TABLE="ems_gpt_hp_operation_energy"

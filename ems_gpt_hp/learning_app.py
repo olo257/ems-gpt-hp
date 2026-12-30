@@ -420,6 +420,19 @@ def make_handler(store,status,tz,*,allowed_ip=INGRESS_IP,clock=now,weather_store
                 try:self._json(store.temperature_view(clock(),tz.key))
                 except Exception:self._json({"error":"TEMPERATURE_VIEW_UNAVAILABLE"},503)
                 return
+            if path=="/api/execution-report":
+                if url.query:
+                    self._json({"error":"INVALID_QUERY"},400);return
+                from .research_reporting import execution_report
+                try:self._json(execution_report(store,operation_power,clock(),tz))
+                except Exception:self._json({"error":"EXECUTION_REPORT_UNAVAILABLE"},503)
+                return
+            if path=="/api/instant-power" and operation_power is not None:
+                if url.query:
+                    self._json({"error":"INVALID_QUERY"},400);return
+                try:self._json(operation_power.instant(clock()))
+                except Exception:self._json({"error":"INSTANT_POWER_UNAVAILABLE"},503)
+                return
             if path=="/api/operation-power" and operation_power is not None:
                 q=parse_qs(url.query,keep_blank_values=True)
                 if set(q)-{"hours"} or "hours" in q and (len(q["hours"])!=1 or q["hours"][0] not in {"24","48","168","720"}):

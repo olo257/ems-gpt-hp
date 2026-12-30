@@ -1,3 +1,15 @@
+## 0.5.18
+
+- Monitor: one mutually exclusive real-time HP mode card (CO, CWU, COOL, defrost, idle/unknown); fresh mode-specific power and COP/EER, total electric draw for defrost, hydraulic circuit CO/CWU from the three-way valve and separately reported electrical channel, signed water-side thermal estimate (not a meter).
+
+- Forecast UI: readable and consistent names for A, B, C, C+, separate historical references and conditional hybrid COP model; same-batch archived comparison chart, explicit quarter-energy units, coverage and source status.
+
+- Wykonanie HP: three comparable local-day CO/CWU/COOL tables for a common closed 168-hour window, historical CO electrical forecast, measured electrical/thermal energy, COP/EER and independent coverage; explicitly missing unsupported forecast channels.
+
+- One hourly CO/CWU/COOL energy chart with carrier-specific line styles and independent defrost minute bars; union of UTC hours, no invented zero values.
+- Shadow settlement: prioritize the newest closed quarter separately from historical retry and classify the full rolling 168-hour grid into archived, missing source header, pending, and rejected; expose unique rejection counts in Economics.
+- Existing append-only evidence and strict validation remain unchanged; no actuator or SQL schema changes.
+
 ## 0.5.17
 
 - Independent append-only CWU/cooling energy archive in MariaDB, with 15-minute Recorder recovery (7 days) and hourly history (30–90 days); DBA installation of operation_power.sql and SELECT/INSERT grants required.

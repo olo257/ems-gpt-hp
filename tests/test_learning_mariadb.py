@@ -477,3 +477,22 @@ class MariaDBIntegration(unittest.TestCase):
             self.assertEqual(c.fetchone(),{"room":22.,"outdoor":-2.})
             with self.assertRaises(self.pymysql.err.OperationalError):
                 c.execute("UPDATE ems_gpt_core_temperature_15 SET temperature_c=0")
+
+    def test_zz_execution_forecast_selects_strictly_prior_archived_batch(self):
+        from datetime import timezone
+        from ems_gpt_hp.learning_data import aware
+        start=START.replace(minute=0,second=0,microsecond=0)+timedelta(days=100)
+        q=timedelta(minutes=15)
+        def record(origin,estimate,null_at=None):
+            steps=[dict(start_utc=origin+i*q,candidate_kwh=None if origin+i*q==null_at else estimate,
+                        core_proxy_kwh=0.1,persistence_24h_mean_kwh=0.2) for i in range(192)]
+            return self.store.record_forecast(dict(status="RESEARCH_PARTIAL",training_examples=100,steps=steps),origin)
+        record(start-2*q,1.0)
+        record(start-q,2.0,null_at=start)
+        record(start,3.0)
+        result={aware(r["slot_start_utc"]):r["candidate_kwh"]
+                for r in self.store.execution_forecast_slots(start,start+timedelta(hours=168))}
+        self.assertIn(start,result)
+        self.assertIsNone(result[start])  # chosen prior batch has a gap; do not backfill older 1.0
+        self.assertEqual(result[start+q],3.0)
+        self.assertEqual(len(result),192)

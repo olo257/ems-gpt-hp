@@ -5,7 +5,7 @@ import threading
 import unittest
 from unittest.mock import Mock
 from ems_gpt_hp.core_settlement import (
-    Q, PROCESSES, Missing, reconcile, verified_trace, summarize, SettlementWorker, digest)
+    Q, PROCESSES, Missing, reconcile, verified_trace, summarize, SettlementWorker, digest, classify_coverage)
 from ems_gpt_hp.learning_app import Status
 from test_core_economic_replay import payload
 from test_core_replay_archive import ATTEMPT,RUN,raw
@@ -127,9 +127,31 @@ class SettlementTests(unittest.TestCase):
         h,s,p,t=fixture();st=Mock();status=Status();stop=threading.Event()
         st.candidates.return_value=[h];st.trace_for.return_value=t
         st.read_slot.return_value=(s[:-1],p);st.summary.return_value={}
+        st.coverage_stamps.return_value=(set(),set())
         worker=SettlementWorker(True,st,status,stop)
         worker.tick()
         st.archive.assert_not_called()
         self.assertEqual(status.get()["core_settlement"]["reasons"],{"MINUTE_COVERAGE":1})
+
+    def test_coverage_partitions_whole_grid_and_excludes_stale_rejections(self):
+        start=datetime(2026,12,23,tzinfo=timezone.utc)
+        end=start+timedelta(days=7)
+        a,b,c,d=[start+i*Q for i in range(4)]
+        v=classify_coverage(start,end,{a,b,c},{a,d},
+                           {a:("OLD",None),b:("MINUTE_COVERAGE",None),d:("OLD",None)})
+        self.assertEqual((v["archived_slots"],v["source_header_missing_slots"],v["pending_slots"],v["rejected_slots"]),(2,668,1,1))
+        self.assertEqual(v["rejection_reasons"],{"MINUTE_COVERAGE":1})
+
+    def test_priority_recent_does_not_move_backfill_cursor(self):
+        h,s,p,t=fixture(); recent=dict(h,slot_start_utc=h["slot_start_utc"]+Q)
+        st=Mock();status=Status();stop=threading.Event()
+        st.candidates.side_effect=[[h],[recent]]
+        st.trace_for.side_effect=Missing("TRACE_NOT_UNIQUE_OR_PENDING")
+        st.summary.return_value={};st.coverage_stamps.return_value=(set(),set())
+        worker=SettlementWorker(True,st,status,stop)
+        worker.tick()
+        self.assertEqual(worker.cursor,h["slot_start_utc"].replace(tzinfo=timezone.utc))
+        self.assertEqual(len(worker.reason_slots),2)
+        st.archive.assert_not_called()
 
 if __name__=="__main__":unittest.main()
