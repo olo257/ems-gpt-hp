@@ -4,7 +4,7 @@ const fmt=(v,n=1,unit="")=>typeof v==="number"&&Number.isFinite(v)?v.toLocaleStr
 const put=(id,v)=>{const el=$(id);if(el)el.textContent=v??"—"};
 let uiTimezone="Europe/Warsaw";
 const date=v=>v?new Date(v).toLocaleString("pl-PL",{timeZone:uiTimezone,month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit"}):"—";
-let hours=48,history=[],forecast=[],connected=false,generation=0;
+let hours=48,history=[],forecast=[],previewRows=[],connected=false,generation=0;
 const labels={SHARED_CORE:"Odzysk zarządzany przez Core",AVAILABLE:"Dostępna",LEGACY:"Tryb dotychczasowy",WAITING_SCHEMA:"Oczekiwanie na schemat",WAITING_DB_PASSWORD:"Wprowadź hasło SQL",CONNECTED:"Połączona",COLLECTING:"Zbieranie danych",PAUSED:"Wstrzymano",WAITING:"Oczekiwanie",MISSING:"Brak próbki",RESEARCH_ACCEPTED:"Zaliczone badawczo",RESEARCH_COMPLETE:"Badanie zakończone",INSUFFICIENT_HISTORY:"Za krótka historia",INSUFFICIENT_VALID_HISTORY:"Za mało poprawnych pomiarów",RESEARCH_PARTIAL:"Niepełna prognoza",NOT_CALIBRATED_NO_IRRADIANCE:"Brak danych W/m²",CALENDAR_SLOT_MISSING:"Brak kwadransu w kalendarzu",LINKED:"Powiązany",DISABLED:"Wyłączony",CALENDAR_UNAVAILABLE:"Brak dostępu",NOT_CHECKED:"Jeszcze nie sprawdzono",HEAT:"CO",DHW:"CWU",DEFROST:"Defrost",IDLE:"Postój",MIXED:"Mieszany",AUX:"Grzałka",UNKNOWN:"Nieznany",SCHEMA_OR_CONNECTION_ERROR:"Brak schematu lub połączenia",LEARNING_OR_SQL_ERROR:"Błąd SQL/uczenia",NO_VALID_NUMERIC:"Brak poprawnych liczb",READ_OR_SQL_ERROR:"Błąd odczytu lub zapisu",NOT_CALIBRATED:"Nie skalibrowano",UNAVAILABLE:"Niedostępny",REJECTED:"Odrzucony"};
 Object.assign(labels,{RECOVERY_SCHEMA_REQUIRED:"Wymagany schemat odzysku SQL",READ_ERROR:"Błąd odczytu",WRITE_ERROR:"Błąd zapisu SQL",MISSED_DEADLINE:"Pominięta minuta",ROLLUP:"Agregacja",WAITING_ROLLUP:"Oczekiwanie na zamknięcie kwadransa",LEARNING:"Uczenie",FORECASTING:"Prognozowanie",ERROR:"Błąd",STARTING:"Rozruch",OUTAGE:"Przerwa w zapisie",GAPS:"Luki lub brak mocy CO",OK:"Zapis ciągły",MONITOR_STALE:"Brak świeżej kontroli SQL",READ_UNAVAILABLE:"Brak dostępu do odczytu bazy",SPOOL_ERROR:"Błąd kolejki lokalnej",PENDING:"Oczekujące zapisy",EMPTY:"Pusta",FULL:"Pełna",FLUSHING:"Zapisywanie kolejki",RETRYING:"Ponawianie SQL",SCANNING:"Sprawdzanie luk",GAPS_REMAIN:"Pozostały luki"});
 const label=v=>labels[v]||v||"—";
@@ -34,7 +34,7 @@ function temperatureHistory(rows){
   for(let t=start;t<=end;t+=3600000)padded.push(hours.get(t)||{hour_start_utc:new Date(t).toISOString()});
   return padded;
 }
-function draw(){plot("energyChart",history,[{key:"co_thermal_kwh",color:"--teal"},{key:"co_electric_kwh",color:"--blue"}],"hour_start_utc");
+function draw(){plot("previewChart",previewRows,[{key:"candidate_kwh",color:"--teal"}],"slot_start_utc");plot("energyChart",history,[{key:"co_thermal_kwh",color:"--teal"},{key:"co_electric_kwh",color:"--blue"}],"hour_start_utc");
   plot("temperatureChart",temperatureHistory(history),[{key:"room_c",color:"--teal"},{key:"supply_c",color:"--blue"},{key:"outdoor_c",color:"--amber"}],"hour_start_utc");
   plot("forecastChart",forecast,[{key:"candidate_kwh",color:"--teal"},{key:"core_proxy_kwh",color:"--amber"},{key:"persistence_kwh",color:"--blue"}],"slot_start_utc")}
 function clearData(){history=[];forecast=[];draw();put("historyEmpty","Brak dostępnej historii.");put("forecastEmpty","Brak dostępnej prognozy.")}
@@ -70,7 +70,7 @@ function renderAnalysis(a){
       const tr=document.createElement("tr");for(const value of cells){const td=document.createElement("td");td.textContent=value;tr.appendChild(td)}body.appendChild(tr);
     }
   }
-  rows("analysisDays",(a.days||[]).map(d=>[d.local_day+(d.partial_local_day?" *":""),cov(d),fmt(d.observed_net_pln,3),fmt(d.planned_net_pln,3),fmt(d.net_delta_pln,3),pair(d.conditioning_actual_kwh,d.conditioning_forecast_kwh)]));
+  rows("analysisDays",[...(a.days||[])].sort((a,b)=>b.local_day.localeCompare(a.local_day)).map(d=>[d.local_day+(d.partial_local_day?" *":""),cov(d),fmt(d.observed_net_pln,3),fmt(d.planned_net_pln,3),fmt(d.net_delta_pln,3),pair(d.conditioning_actual_kwh,d.conditioning_forecast_kwh),fmt(d.dhw_actual_kwh,3),pair(d.observed_import_kwh,d.planned_import_kwh),pair(d.observed_export_kwh,d.planned_export_kwh),fmt(d.missing_slots,0)]));
   rows("analysisProcesses",Object.entries(a.ppd_processes||{}).map(([name,d])=>[name,fmt(d.manual_observations,0),fmt(d.effective_changes,0),fmt(d.unknown_observations,0),fmt(d.off_running_observations,0)]));
 }
 function renderStatus(s){
@@ -260,7 +260,7 @@ async function refresh(){
     put("forecastIssued",f.batch?"Wydano: "+date(f.batch.issued_at_utc)+" · "+label(f.batch.status)+(f.batch.source==="PAST_MEASUREMENTS_WITH_HA_RECORDER"?" · historia Recorder":""):"—");draw();
   }catch(e){if(mine!==generation)return;connected=false;renderStatus({version:"?",database:"READ_UNAVAILABLE",continuity_status:"READ_ERROR"});clearData()}
 }
-for(const button of document.querySelectorAll("[data-tab]"))button.addEventListener("click",()=>{for(const other of document.querySelectorAll("[data-tab]")){const selected=other===button;other.classList.toggle("active",selected);other.setAttribute("aria-selected",String(selected));$(other.dataset.tab).classList.toggle("hidden",!selected)}draw()});
+for(const button of document.querySelectorAll("[data-tab]"))button.addEventListener("click",()=>{for(const other of document.querySelectorAll("[data-tab]")){const selected=other===button;other.classList.toggle("active",selected);other.setAttribute("aria-selected",String(selected));$(other.dataset.tab).classList.toggle("hidden",!selected)}draw();if(button.dataset.tab==="operations")loadOperations()});
 for(const button of document.querySelectorAll("[data-hours]"))button.addEventListener("click",()=>{hours=Number(button.dataset.hours);for(const b of document.querySelectorAll("[data-hours]"))b.classList.toggle("active",b===button);refresh()});
 window.addEventListener("resize",draw);refresh();setInterval(refresh,30000);
 
@@ -351,3 +351,12 @@ window.addEventListener("resize",draw);refresh();setInterval(refresh,30000);
   refresh();setInterval(()=>{if(document.visibilityState==="visible")refresh()},30000);
   document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")refresh()});
 })();
+
+async function loadOperations(){
+ const b=$("operationsRefresh");if(b.disabled)return;b.disabled=true;
+ try{const r=await get("operations-report");put("operationsStatus",date(r.start_utc)+" – "+date(r.end_utc)+" · CWU "+r.dhw_slots+"/672 · odszranianie "+r.defrost_slots+"/672");
+ const body=$("operationsDays");body.replaceChildren();for(const d of r.days){const tr=document.createElement("tr");for(const v of [d.local_day+(d.partial?" *":""),fmt(d.dhw_kwh,3),d.dhw_slots+"/"+d.expected_slots,fmt(d.defrost_minutes,0),d.defrost_slots+"/"+d.expected_slots]){const td=document.createElement("td");td.textContent=v;tr.appendChild(td)}body.appendChild(tr)}
+ }catch{put("operationsStatus","Raport niedostępny");$("operationsDays").replaceChildren()}finally{b.disabled=false}
+}
+$("operationsRefresh").addEventListener("click",loadOperations);
+$("previewRun").addEventListener("click",async()=>{const b=$("previewRun");b.disabled=true;put("previewStatus","Obliczanie…");try{const r=await get("research-preview");previewRows=r.steps;put("previewStatus",date(r.origin_utc)+" · "+r.valid_slots+"/192 kwadransów · 0–24 h: "+fmt(r.first_24h_kwh,3,"kWh")+" · 24–48 h: "+fmt(r.second_24h_kwh,3,"kWh"));draw()}catch{previewRows=[];put("previewStatus","Prognoza orientacyjna niedostępna");draw()}finally{b.disabled=false}});

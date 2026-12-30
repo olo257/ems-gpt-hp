@@ -9,9 +9,8 @@ from math import fsum
 import time
 
 from .core_replay_archive import _strict_json
-from .core_economic_replay import SUPPORTED
 from .core_settlement import (
-    ARCHIVE, CONTRACT, LAG, MONEY_METHOD, PROCESSES, Q, Missing, digest, need, number, same,
+    ARCHIVE, CONTRACT, LAG, SETTLEMENT_SUPPORTED, MONEY_METHOD, PROCESSES, Q, Missing, digest, need, number, same,
 )
 from .learning_store import Store
 from .weather_shadow import now, sql, utc, read_utc
@@ -50,7 +49,7 @@ def read_metric(row):
     need(type(raw) is str and len(raw.encode()) <= MAX_ROW_BYTES, "ANALYSIS_ROW_LIMIT")
     e = _strict_json(raw.encode())
     need(e["contract"] == CONTRACT and e["method"] == MONEY_METHOD and
-         e["core_version"] in SUPPORTED and e["actuation"] is False and
+         e["core_version"] in SETTLEMENT_SUPPORTED and e["actuation"] is False and
          digest(e) == row["evidence_sha256"], "ARCHIVE_INTEGRITY")
     s = utc(datetime.fromisoformat(e["slot_start_utc"]))
     need(s == read_utc(row["slot_start_utc"]) and

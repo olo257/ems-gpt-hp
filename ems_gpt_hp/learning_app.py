@@ -443,12 +443,21 @@ def make_handler(store,status,tz,*,allowed_ip=INGRESS_IP,clock=now,weather_store
                 try:self._json({"research_only":True,"actuation":False,"latest":shadow_store.latest(weather_settings.site_key)})
                 except Exception:self._json({"error":"SHADOW_READ_UNAVAILABLE"},503)
                 return
-            if path not in {"/api/history","/api/forecast"}:
+            if path not in {"/api/history","/api/forecast","/api/research-preview","/api/operations-report"}:
                 self._json({"error":"NOT_FOUND"},404);return
             if status.get()["database"]!="CONNECTED":
                 self._json({"status":"DATABASE_NOT_READY","steps":[],"rows":[]},503);return
             try:
-                if path=="/api/history":
+                if path in {"/api/research-preview","/api/operations-report"}:
+                    if url.query:
+                        self._json({"error":"INVALID_QUERY"},400);return
+                    from .research_reporting import preview, operations
+                    end=quarter_at(clock())
+                    if path=="/api/research-preview":
+                        self._json(preview(store.forecast_quarters(end,7),end,tz))
+                    else:
+                        self._json(operations(*store.operation_rows(end),end,tz))
+                elif path=="/api/history":
                     q=parse_qs(url.query,keep_blank_values=True)
                     if set(q)-{"hours"} or "hours" in q and (len(q["hours"])!=1 or q["hours"][0] not in {"24","48","168","720"}):
                         self._json({"error":"INVALID_RANGE"},400);return
