@@ -30,7 +30,7 @@ class MariaDBIntegration(unittest.TestCase):
             c.execute("INSERT INTO ems_gpt_core_slot_calendar VALUES (%s,%s)",("core-quarter-test",START.replace(tzinfo=None)))
             for _ in range(2):
                 for statement in ((root/"schema.sql").read_text()+"\n"+(root/"history.sql").read_text()+"\n"+
-                                   (root/"history_recovery.sql").read_text()+"\n"+(root/"room_history.sql").read_text()+"\n"+(root/"weather_shadow.sql").read_text()+"\n"+(root/"shadow_forecasts.sql").read_text()+"\n"+(root/"core_trace_archive.sql").read_text()).split(";"):
+                                   (root/"history_recovery.sql").read_text()+"\n"+(root/"room_history.sql").read_text()+"\n"+(root/"weather_shadow.sql").read_text()+"\n"+(root/"shadow_forecasts.sql").read_text()+"\n"+(root/"core_trace_archive.sql").read_text()+"\n"+(root/"operation_power.sql").read_text()).split(";"):
                     if statement.strip():c.execute(statement)
             c.execute("""CREATE TABLE ems_gpt_core_temperature_15 (
                 entity_id VARCHAR(255) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
@@ -55,6 +55,22 @@ class MariaDBIntegration(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.admin.close()
+
+    def test_operation_energy_archive_insert_only(self):
+        from ems_gpt_hp.operation_power import OperationArchive, CHANNELS, SOURCES, HOUR, Q
+        a=OperationArchive(self.store.connection)
+        t=START.replace(minute=0,second=0,microsecond=0)
+        e,h=list(CHANNELS.values())[:2]
+        records=[(e,60,t,1.25,SOURCES[60]),(h,60,t,3.75,SOURCES[60]),(e,15,t,0,SOURCES[15])]
+        self.assertEqual(a.store(records,{},t+HOUR),3)
+        self.assertEqual(a.store(records,{},t+HOUR),0)
+        self.assertEqual(a.hourly(t,t+HOUR)[0]["dhw_thermal_kwh"],3.75)
+        self.assertEqual(a.read(t,t+Q,15)[(e,t)],0)
+        self.assertIsNone(a.hourly(t,t+HOUR)[0]["cool_thermal_kwh"])
+        for sql in ("UPDATE ems_gpt_hp_operation_energy SET energy_kwh=0",
+                    "DELETE FROM ems_gpt_hp_operation_energy"):
+            with self.assertRaises(self.pymysql.MySQLError):
+                with self.store.connection() as conn,conn.cursor() as cur:cur.execute(sql)
 
     def test_end_to_end_and_permission_isolation(self):
         s=self.store
