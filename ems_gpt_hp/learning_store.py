@@ -18,12 +18,13 @@ from .forecast_inputs import A_MODEL_KIND, select_rows
 from .telemetry import UNITS, MODES, LIMITS
 from .learning_data import HP_CHANNELS, ENTITY_PATTERN
 from .temperature_view import read_temperature_view
-from .shared_temperature import (SOURCE as TEMPERATURE_SOURCE, TABLE as TEMPERATURE_TABLE,
+from .shared_temperature import (SOURCE as TEMPERATURE_SOURCE, BRIDGED_SOURCE as TEMPERATURE_BRIDGED_SOURCE, TABLE as TEMPERATURE_TABLE,
     active as temperature_active, validated as temperature_value, overlay_quarters, overlay_hours)
 
 PREFIX="ems_gpt_hp_"
 ROOM_SOURCES={15:"HA_ROOM_RECORDER_5MIN",60:"HA_ROOM_RECORDER_HOUR"}
 ROOM_HELD_SOURCE="HA_ROOM_RECORDER_HELD"
+ROOM_BRIDGED_SOURCES={15:"HA_ROOM_RECORDER_5MIN_BRIDGED",60:"HA_ROOM_RECORDER_HOUR_BRIDGED"}
 ROOM_COLS=("entity_id","period_minutes","period_start_utc","room_c","source","imported_at_utc")
 ROOM_SCHEMA_ERRORS=(1142,1146,1044)
 
@@ -273,9 +274,9 @@ class Store:
             return {}
         start=max(aware(start),self.shared_from)
         try:
-            cur.execute("SELECT entity_id,slot_start_utc,temperature_c,recorded_at_utc FROM "+TEMPERATURE_TABLE+
-                        " WHERE entity_id IN (%s,%s) AND source=%s AND slot_start_utc >=%s AND slot_start_utc <%s",
-                        (self.room_entity,self.outdoor_entity,TEMPERATURE_SOURCE,sqltime(start),sqltime(end)))
+            cur.execute("SELECT entity_id,slot_start_utc,temperature_c,recorded_at_utc,source FROM "+TEMPERATURE_TABLE+
+                        " WHERE entity_id IN (%s,%s) AND source IN (%s,%s) AND slot_start_utc >=%s AND slot_start_utc <%s",
+                        (self.room_entity,self.outdoor_entity,TEMPERATURE_SOURCE,TEMPERATURE_BRIDGED_SOURCE,sqltime(start),sqltime(end)))
             rows=cur.fetchall()
         except Exception as exc:
             if not exc.args or exc.args[0] not in ROOM_SCHEMA_ERRORS+(1054,):raise
@@ -284,11 +285,11 @@ class Store:
         result={}
         for r in rows:
             key="room" if r["entity_id"]==self.room_entity else "outdoor" if r["entity_id"]==self.outdoor_entity else None
-            if key is None:continue
+            if key is None or r["source"] not in (TEMPERATURE_SOURCE,TEMPERATURE_BRIDGED_SOURCE):continue
             t=aware(r["slot_start_utc"]);published=aware(r["recorded_at_utc"])
             value=temperature_value(r["temperature_c"],key)
             if value is not None and t==quarter_at(t) and start<=t<aware(end) and published>=t+SLOT:
-                result.setdefault(t,{})[key]=(value,published)
+                result.setdefault(t,{})[key]=(value,published,r["source"])
         self.temperature_status="AVAILABLE"
         return result
 
@@ -302,9 +303,9 @@ class Store:
         with self.connection() as conn,conn.cursor() as cur:
             try:
                 cur.execute("SELECT entity_id,COUNT(*) n FROM "+TEMPERATURE_TABLE+
-                            " WHERE entity_id IN (%s,%s) AND source=%s AND slot_start_utc >=%s AND slot_start_utc <%s"
+                            " WHERE entity_id IN (%s,%s) AND source IN (%s,%s) AND slot_start_utc >=%s AND slot_start_utc <%s"
                             " AND recorded_at_utc > DATE_ADD(slot_start_utc,INTERVAL 30 MINUTE)"
-                            " GROUP BY entity_id",(self.room_entity,self.outdoor_entity,TEMPERATURE_SOURCE,
+                            " GROUP BY entity_id",(self.room_entity,self.outdoor_entity,TEMPERATURE_SOURCE,TEMPERATURE_BRIDGED_SOURCE,
                                                        sqltime(self.shared_from),sqltime(quarter_at(now))))
                 counts={r["entity_id"]:int(r["n"]) for r in cur.fetchall()}
             except Exception as exc:
@@ -465,8 +466,8 @@ class Store:
             return None
         try:
             cur.execute("SELECT period_start_utc,room_c,source FROM "+PREFIX+
-                        "room_history WHERE entity_id=%s AND period_minutes=%s AND period_start_utc >=%s AND period_start_utc <%s AND source IN (%s,%s) ORDER BY period_start_utc",
-                        (self.room_entity,period,sqltime(start),sqltime(end),ROOM_SOURCES[period],ROOM_HELD_SOURCE))
+                        "room_history WHERE entity_id=%s AND period_minutes=%s AND period_start_utc >=%s AND period_start_utc <%s AND source IN (%s,%s,%s) ORDER BY period_start_utc",
+                        (self.room_entity,period,sqltime(start),sqltime(end),ROOM_SOURCES[period],ROOM_HELD_SOURCE,ROOM_BRIDGED_SOURCES[period]))
             return list(cur.fetchall())
         except Exception as exc:
             if strict or not exc.args or exc.args[0] not in ROOM_SCHEMA_ERRORS:raise
@@ -517,7 +518,7 @@ class Store:
             for row in rows:
                 period=row.get("period_minutes")
                 if (set(row)!=set(ROOM_COLS) or row["entity_id"]!=self.room_entity or
-                    type(period) is not int or period not in ROOM_SOURCES or row["source"] not in (ROOM_SOURCES[period],ROOM_HELD_SOURCE) or
+                    type(period) is not int or period not in ROOM_SOURCES or row["source"] not in (ROOM_SOURCES[period],ROOM_HELD_SOURCE,ROOM_BRIDGED_SOURCES[period]) or
                     room_value(row["room_c"]) is None):raise ValueError("invalid room recovery row")
                 t=aware(row["period_start_utc"])
                 if t!=(quarter_at(t) if period==15 else hour_at(t)) or t+timedelta(minutes=period)>aware(row["imported_at_utc"]):

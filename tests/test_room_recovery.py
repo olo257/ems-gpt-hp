@@ -10,7 +10,7 @@ from ems_gpt_hp.history_seed import LIVE_SOURCE,QUARTER_SOURCE,HOUR_SOURCE
 from ems_gpt_hp.learning_app import Status,ResearchWorker
 from ems_gpt_hp.learning_data import aggregate_slot
 from ems_gpt_hp.learning_service import evaluate_learning
-from ems_gpt_hp.learning_store import Store,DBConfig,ROOM_SOURCES,ROOM_HELD_SOURCE,merge_history,augment_room_history
+from ems_gpt_hp.learning_store import Store,DBConfig,ROOM_SOURCES,ROOM_BRIDGED_SOURCES,ROOM_HELD_SOURCE,merge_history,augment_room_history
 from ems_gpt_hp.recorder_recovery import (RoomRecoveryWorker,RecorderReader,room_window_valid,recover_room_rows,STATS)
 from test_learning_app import START,MAPPING,VALUES,minutes,options,states
 from test_recorder_recovery import read_reply
@@ -130,7 +130,7 @@ class RoomRows(unittest.TestCase):
                      for t,v in ((START-H,"21.8"),(START+timedelta(minutes=5),"unavailable"),
                                  (START+timedelta(minutes=7),"21.8"))]]
         five,hourly,events=RecorderReader("t",MAPPING,request=reply,state_reader=lambda *_:states(START)).room_window(START)
-        self.assertIsNone(events[1][1])
+        self.assertEqual(events[1][1],"unavailable")
         self.assertEqual(len(recover_room_rows(five,hourly,events,START,TARGET,NOW,ENTITY)),3)
     def test_future_and_misaligned_rejected(self):
         data=fixture(12)[0]
@@ -225,3 +225,54 @@ class RoomScheduler(unittest.TestCase):
         self.assertEqual(self.s.get()["room_recovery"],"GAPS_REMAIN")
         self.assertEqual(self.s.get()["room_recovery_unrecoverable"],5)
         self.store.insert_room_history.assert_not_called()
+
+class ShortGapRecovery(unittest.TestCase):
+    def evidence(self):
+        d=fixture(12)[0]
+        d["five"]["room"]["bounds"]={r[0]:(r[2],r[2],r[2]) for r in d["five"]["room"]["rows"]}
+        return d
+    def test_short_gap_recovered_with_native_quarter_and_hour(self):
+        v=VALUES["room"];d=self.evidence()
+        events=[(T-7*DAY_MS,v),(T+3*900000+588000,"unavailable"),(T+3*900000+652000,v)]
+        r=recovered(events,d)
+        self.assertEqual(len(r),5)
+        self.assertEqual(r[3]["source"],ROOM_BRIDGED_SOURCES[15])
+        self.assertEqual(r[3]["room_c"],v)
+        self.assertEqual(r[4]["source"],ROOM_BRIDGED_SOURCES[60])
+    def test_not_recovered_without_complete_matching_extrema(self):
+        v=VALUES["room"]
+        for reason in ("missing","changed","spread","long","open","invalid","initial","combined"):
+            with self.subTest(reason=reason):
+                d=self.evidence();e=[(T-1000,v),(T+1000,"unavailable"),(T+65000,v)]
+                if reason=="missing":d["five"]["room"]["bounds"].pop(T)
+                if reason=="changed":e[-1]=(T+65000,v+.1)
+                if reason=="spread":d["five"]["room"]["bounds"][T]=(v,v-.1,v+.1)
+                if reason=="long":e[-1]=(T+121001,v)
+                if reason=="open":e.pop()
+                if reason=="invalid":e[1]=(T+1000,None)
+                if reason=="initial":e.pop(0)
+                if reason=="combined":e.extend([(T+200000,"unknown"),(T+260001,v)])
+                self.assertNotIn(START,[r["period_start_utc"] for r in recovered(e,d) if r["period_minutes"]==15])
+    def test_source_persisted_insert_only(self):
+        test=RoomSQL();test.setUp()
+        integrity=type("IntegrityError",(Exception,),{})
+        with patch.dict(sys.modules,{"pymysql":SimpleNamespace(err=SimpleNamespace(IntegrityError=integrity))}):
+            self.assertEqual(test.store.insert_room_history([sample(source=ROOM_BRIDGED_SOURCES[15])]),{"quarters":1,"hours":0})
+            self.assertIn(ROOM_BRIDGED_SOURCES[15],test.cur.execute.call_args.args[1])
+
+    def test_reader_requests_extrema_and_preserves_only_explicit_status(self):
+        value=VALUES["room"]
+        def reply(token,url,body=None):
+            if url==STATS:
+                response=read_reply(token,url,body)
+                if body["period"]=="5minute":
+                    self.assertEqual(body["types"],["mean","min","max"])
+                    for row in response["service_response"]["statistics"][ENTITY]:
+                        row.update(min=value,max=value)
+                return response
+            return [[dict(entity_id=ENTITY,state=str(v),attributes={"unit_of_measurement":"°C"},
+                last_updated=(START+timedelta(seconds=t)).isoformat()) for t,v in ((0,value),(20,"unavailable"),(84,value))]]
+        five,hourly,events=RecorderReader("t",MAPPING,request=reply,state_reader=lambda *_:states(START)).room_window(START)
+        self.assertEqual(events[1][1],"unavailable")
+        rows=recover_room_rows(five,hourly,events,START,TARGET,NOW,ENTITY)
+        self.assertEqual(rows[0]["source"],ROOM_BRIDGED_SOURCES[15])

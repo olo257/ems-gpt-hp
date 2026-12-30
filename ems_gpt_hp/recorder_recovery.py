@@ -11,7 +11,8 @@ from .history_seed import build_seed, HOUR_FIELDS, FLAG_BRIDGED_SOURCE
 from .telemetry import UNITS, LIMITS, EVENT_KEYS, event_index, event_states, numeric_index, FIVE_MS, QUARTER_MS
 from .data import scalar
 from .shared_temperature import active as temperature_active, CHANNELS as TEMPERATURE_CHANNELS
-from .learning_store import ROOM_SOURCES, ROOM_HELD_SOURCE, RecoverySchemaMissing, room_value
+from .learning_store import ROOM_SOURCES, ROOM_BRIDGED_SOURCES, ROOM_HELD_SOURCE, RecoverySchemaMissing, room_value
+from .temperature_gap import AVAILABILITY_STATES, bridge_constant_quarter
 
 BASE="http://supervisor/core/api"
 STATS=BASE+"/services/recorder/get_statistics?return_response"
@@ -62,7 +63,7 @@ class RecorderReader:
             seen[eid]=state.get("attributes",{}).get("unit_of_measurement")
         return {k for k,u in UNITS.items() if seen.get(self.mapping[k])==u}
 
-    def _statistics(self,start,end,period,valid,keys):
+    def _statistics(self,start,end,period,valid,keys,*,extrema=False):
         result={}
         size=300000 if period=="5minute" else 3600000
         lo,hi=stamp(start.isoformat()),stamp(end.isoformat())
@@ -72,11 +73,11 @@ class RecorderReader:
             if not selected:continue
             ids=[self.mapping[k] for k in selected]
             response=self.request(self.token,STATS,dict(start_time=start.isoformat(),end_time=end.isoformat(),
-                statistic_ids=ids,period=period,types=["mean"],units={"power":power}))
+                statistic_ids=ids,period=period,types=["mean","min","max"] if extrema else ["mean"],units={"power":power}))
             data=response["service_response"]["statistics"]
             if not isinstance(data,dict) or not set(data)<=set(ids):raise ValueError("unexpected statistics")
             for k,eid in zip(selected,ids):
-                rows=[];seen=set()
+                rows=[];seen=set();bounds={}
                 for r in data.get(eid,[]):
                     a,b=stamp(r["start"]),stamp(r["end"])
                     if a%size or b-a!=size or not lo<=a<b<=hi or a in seen:
@@ -85,7 +86,12 @@ class RecorderReader:
                     # A bad channel value is missing, never a manufactured zero.
                     if v is not None and not LIMITS[k][0]<=v<=LIMITS[k][1]:v=None
                     rows.append([a,b,v])
+                    if extrema:
+                        # Keep missing/invalid extrema separate: native means remain
+                        # usable on continuous history, but cannot certify a gap.
+                        bounds[a]=(v,room_value(r.get("min")),room_value(r.get("max")))
                 result[k]={"unit":UNITS[k],"rows":rows}
+                if extrema:result[k]["bounds"]=bounds
         return result
 
     def _events(self,start,end):
@@ -127,7 +133,7 @@ class RecorderReader:
         end=start+HOUR
         valid=self._units()
         if "room" not in valid:return {},{},[]
-        five=self._statistics(start,end,"5minute",valid,("room",))
+        five=self._statistics(start,end,"5minute",valid,("room",),extrema=True)
         hourly=self._statistics(start,end,"hour",valid,("room",)) if hour else {}
         lo=start
         eid=self.mapping["room"]
@@ -147,7 +153,11 @@ class RecorderReader:
                 if t<lower and seq:
                     raise ValueError("unexpected room predecessor")
                 attrs=r.get("attributes") or {}
-                v=room_value(r.get("state")) if attrs.get("unit_of_measurement")==UNITS["room"] else None
+                raw_value=r.get("state")
+                unit=attrs.get("unit_of_measurement")
+                v=room_value(raw_value) if unit==UNITS["room"] else None
+                if isinstance(raw_value,str) and raw_value in AVAILABILITY_STATES and unit in (None,UNITS["room"]):
+                    v=raw_value
                 if seq and t<=seq[-1][0]:
                     if t==seq[-1][0] and v==seq[-1][1]:continue
                     raise ValueError("room history order")
@@ -337,10 +347,12 @@ def held_room_value(events,a,b):
 
 def recover_room_rows(five,hourly,events,start,targets,now,entity_id):
     """Prefer native statistics; fill missing statistics only with a proven
-    continuous constant HA state. Never replace a native or stored value.
+    continuous constant HA state, or certify a short availability gap using
+    all three native mean/min/max statistics. Never replace a stored value.
     """
     if start!=hour_at(start) or start+HOUR>now:raise ValueError("invalid closed room window")
     ni=numeric_index(five)["room"]
+    bounds=five.get("room",{}).get("bounds",{})
     hour_rows=hourly.get("room",{"unit":UNITS["room"],"rows":[]})
     if hour_rows["unit"]!=UNITS["room"]:raise ValueError("invalid hourly room unit")
     a=stamp(start.isoformat())
@@ -358,9 +370,13 @@ def recover_room_rows(five,hourly,events,start,targets,now,entity_id):
         if all(v is not None for v in vals) and room_window_valid(events,lo,lo+900000):
             known[t]=(mean(vals),ROOM_SOURCES[15])
         else:
-            held=held_room_value(events,lo,lo+900000)
-            if consistent(vals,held):
-                known[t]=(held,ROOM_HELD_SOURCE)
+            bridged=bridge_constant_quarter(events,lo,bounds) if all(v is not None for v in vals) else None
+            if bridged is not None and consistent(vals,bridged):
+                known[t]=(bridged,ROOM_BRIDGED_SOURCES[15])
+            else:
+                held=held_room_value(events,lo,lo+900000)
+                if consistent(vals,held):
+                    known[t]=(held,ROOM_HELD_SOURCE)
         if t in known and t in targets["quarters"]:add(t,15,*known[t])
     native=None;seen=set()
     for lo,hi,v in hour_rows["rows"]:
@@ -372,6 +388,10 @@ def recover_room_rows(five,hourly,events,start,targets,now,entity_id):
         values=[v for v,_ in known.values()]
         if native is not None and all_native:
             add(start,60,native,ROOM_SOURCES[60])
+        elif (native is not None and any(source==ROOM_BRIDGED_SOURCES[15] for _,source in known.values())
+              and all(source in (ROOM_SOURCES[15],ROOM_BRIDGED_SOURCES[15]) for _,source in known.values())
+              and abs(mean(values)-native)<=1e-6):
+            add(start,60,native,ROOM_BRIDGED_SOURCES[60])
         elif consistent(values+[native],held):
             add(start,60,held,ROOM_HELD_SOURCE)
     return rows
