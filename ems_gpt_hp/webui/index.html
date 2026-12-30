@@ -22,7 +22,7 @@
     <div class="tabs" aria-label="Widoki">
       <button data-tab="monitor" class="active" aria-selected="true">Monitor</button>
       <button data-tab="temperatures" aria-selected="false">Temperatury</button>
-      <button data-tab="operations" aria-selected="false">CWU, chłodzenie i odszranianie</button>
+      <button data-tab="operations" aria-selected="false">Wykonanie HP</button>
       <button data-tab="model" aria-selected="false">Uczenie i COP</button>
       <button data-tab="forecast" aria-selected="false">Prognoza</button>
       <button data-tab="economics" aria-selected="false">Ekonomika</button>
@@ -117,9 +117,13 @@
           <div class="legend"><span><i class="teal"></i> Salon</span><span><i class="blue"></i> Zasilanie</span><span><i class="amber"></i> Zewnętrzna</span></div>
           <canvas id="temperatureChart" aria-label="Wykres temperatur"></canvas>
         </article></section>
-<section id="operations" class="page hidden"><article class="card analysis-table-card"><h2>CWU, chłodzenie i odszranianie · ostatnie 168 h</h2><p id="operationsStatus" role="status">Otwórz zakładkę, aby pobrać dane.</p><button id="operationsRefresh">Odśwież</button>
-<div class="analysis-table-wrap"><table class="analysis-table"><thead><tr><th>Dzień lokalny</th><th>CWU (kWh)</th><th>Pokrycie CWU</th><th>Odszranianie (min)</th><th>Pokrycie odszraniania</th></tr></thead><tbody id="operationsDays"></tbody></table></div><p class="footnote">* Niepełna doba. Minuty odszraniania z kompletnych kwadransów live; brak danych nie jest zerem. Nie jest to pomiar energii odszraniania ani liczba cykli.</p></article>
-<article class="card analysis-table-card"><h2>CWU i chłodzenie · pełne godziny Recorder (168 h)</h2><p id="operationDailyStatus" role="status">Oczekiwanie na dane.</p><div class="analysis-table-wrap"><table class="analysis-table"><thead><tr><th>Dzień lokalny</th><th>CWU EE (kWh)</th><th>CWU E cieplna (kWh)</th><th>COP CWU</th><th>Chłodzenie EE (kWh)</th><th>Energia chłodnicza (kWh)</th><th>EER</th><th>Pokrycie EE/E cieplnej CWU · chłodzenie (h)</th></tr></thead><tbody id="operationPowerDays"></tbody></table></div><p class="footnote">* Niepełna doba. COP/EER tylko gdy oba kanały mają wszystkie godziny danego okresu i EE jest dodatnia. Sumy obejmują dostępne godziny; nie są pełnym bilansem przy lukach.</p></article></section>
+<section id="operations" class="page hidden"><article class="card analysis-table-card"><h2>Wykonanie HP · ostatnie 168 h</h2><p id="operationsStatus" role="status">Otwórz zakładkę, aby pobrać dane.</p><button id="operationsRefresh">Odśwież</button>
+<p class="footnote">Dni lokalne, wspólne okno zamkniętych godzin. * Niepełna doba. Pokrycie: godziny EE oraz energii cieplnej/chłodniczej względem godzin w oknie. Sumy obejmują dostępne pełne godziny; COP/EER = suma energii cieplnej lub chłodniczej / suma EE, tylko przy pełnym pokryciu obu kanałów i dodatniej EE oraz nieujemnej energii cieplnej/chłodniczej. — oznacza brak danych lub brak modelu, nie zero.</p>
+<p class="footnote">Prognoza EE CO: archiwalny model historyczny (A), najnowszy zapis z początkiem prognozy przed danym kwadransem (4 kwadranse na godzinę). Archiwum nie zawiera oddzielnych prognoz energii cieplnej, CWU ani chłodzenia. Nie zastępujemy ich pomiarami.</p></article>
+<article class="card analysis-table-card"><h2>CO</h2><div class="analysis-table-wrap"><table class="analysis-table"><thead><tr><th rowspan="2">Dzień lokalny</th><th colspan="2">EE (kWh)</th><th colspan="2">E cieplna (kWh)</th><th colspan="2">COP</th><th colspan="2">Pokrycie EE / E (h)</th><th rowspan="2">Odszranianie (min)</th><th rowspan="2">Pokrycie odszraniania (h)</th></tr><tr><th>Prognoza</th><th>Wykonanie</th><th>Prognoza</th><th>Wykonanie</th><th>Prognoza</th><th>Wykonanie</th><th>Prognoza</th><th>Wykonanie</th></tr></thead><tbody id="executionCoDays"></tbody></table></div><p class="footnote">Odszranianie: minuty z pełnych godzin danych live; nie oznacza energii ani liczby cykli.</p></article>
+<article class="card analysis-table-card"><h2>CWU</h2><div class="analysis-table-wrap"><table class="analysis-table"><thead><tr><th rowspan="2">Dzień lokalny</th><th colspan="2">EE (kWh)</th><th colspan="2">E cieplna (kWh)</th><th colspan="2">COP</th><th colspan="2">Pokrycie EE / E (h)</th></tr><tr><th>Prognoza</th><th>Wykonanie</th><th>Prognoza</th><th>Wykonanie</th><th>Prognoza</th><th>Wykonanie</th><th>Prognoza</th><th>Wykonanie</th></tr></thead><tbody id="executionDhwDays"></tbody></table></div></article>
+<article class="card analysis-table-card"><h2>Chłodzenie</h2><div class="analysis-table-wrap"><table class="analysis-table"><thead><tr><th rowspan="2">Dzień lokalny</th><th colspan="2">EE (kWh)</th><th colspan="2">E chłodnicza (kWh)</th><th colspan="2">EER</th><th colspan="2">Pokrycie EE / E (h)</th></tr><tr><th>Prognoza</th><th>Wykonanie</th><th>Prognoza</th><th>Wykonanie</th><th>Prognoza</th><th>Wykonanie</th><th>Prognoza</th><th>Wykonanie</th></tr></thead><tbody id="executionCoolDays"></tbody></table></div></article>
+</section>
 <section id="model" class="page hidden">
       <div class="layout">
         <article class="card">
@@ -130,35 +134,35 @@
             <div><dt>Historia HA — kwadranse</dt><dd id="seedQuarters">—</dd></div>
             <div><dt>Historia HA — godziny</dt><dd id="seedHours">—</dd></div>
             <div><dt>Kwadranse historii</dt><dd id="trainingSlots">—</dd></div>
-            <div><dt>Model COP</dt><dd id="hybridStatus">—</dd></div>
+            <div><dt>Model warunkowy COP (hybrydowy)</dt><dd id="hybridStatus">—</dd></div>
             <div><dt>Kalibracja termiczna</dt><dd id="physicalStatus">—</dd></div>
-            <div><dt>Ostatni przyjęty model badawczy</dt><dd id="acceptedModel">—</dd></div>
+            <div><dt>Ostatni przyjęty model warunkowy COP</dt><dd id="acceptedModel">—</dd></div>
           </dl>
           <p class="footnote">Nieudane uczenie nie zastępuje poprzedniego przyjętego modelu. Żaden model nie wykonuje poleceń.</p>
         </article>
-        <article class="card"><h2>Walidacja COP</h2><p>Warunkowa estymacja mocy, wspólne punkty holdout.</p>
+        <article class="card"><h2>Walidacja modelu warunkowego COP</h2><p>Model hybrydowy: charakterystyka katalogowa pompy skorygowana pomiarami. MAE dotyczy mocy elektrycznej (W), nie bezwymiarowego COP. Porównanie na wspólnych punktach zbioru testowego; nie jest to prognoza 48 h.</p>
           <dl class="stats">
             <div><dt>Pokrycie domeny</dt><dd id="copCoverage">—</dd></div>
             <div><dt>Wspólne punkty</dt><dd id="copPoints">—</dd></div>
-            <div><dt>Referencja — MAE</dt><dd id="copRef">—</dd></div>
-            <div><dt>Hybryda — MAE</dt><dd id="copHybrid">—</dd></div>
-            <div><dt>Empiryczny — MAE</dt><dd id="copEmpirical">—</dd></div>
+            <div><dt>Model katalogowy / fizyczny — MAE (W)</dt><dd id="copRef">—</dd></div>
+            <div><dt>Model warunkowy COP (hybrydowy) — MAE (W)</dt><dd id="copHybrid">—</dd></div>
+            <div><dt>Model empiryczny — MAE (W)</dt><dd id="copEmpirical">—</dd></div>
             <div><dt>Pilot domu — RMSE</dt><dd id="roomRmse">—</dd></div>
           </dl>
         </article>
       </div>
     </section>
 
-    <section id="forecast" class="page hidden"><article class="card chart-card"><h2>Prognoza orientacyjna · 48 h</h2><p>Średnia CO z odpowiadających kwadransów lokalnych ostatnich 7 dni; minimum 3 dni z pomiarem. Badawcza, bez sterowania i bez zapisu do archiwum A/B/C.</p><button id="previewRun">Oblicz prognozę z dostępnej historii</button><p id="previewStatus" role="status">Nie obliczono.</p><canvas id="previewChart" aria-label="Orientacyjna prognoza CO, kWh na 15 minut"></canvas></article>
+    <section id="forecast" class="page hidden"><article class="card chart-card"><h2>CO EE · średnia z 7 dni (orientacyjna) · 48 h</h2><p>Średnia CO z odpowiadających kwadransów lokalnych ostatnich 7 dni; minimum 3 dni z pomiarem. Badawcza, bez sterowania i bez zapisu do archiwum modeli A–C+.</p><button id="previewRun">Oblicz prognozę z dostępnej historii</button><p id="previewStatus" role="status">Nie obliczono.</p><canvas id="previewChart" aria-label="Orientacyjna prognoza CO, kWh na 15 minut"></canvas></article>
       <article class="card chart-card">
-        <div class="card-head"><div><h2>Prognoza badawcza CO · 48 godzin</h2><p>Model kwadransowy na danych przeszłych (192 sloty); bez wysyłania planu do Core.</p></div><span class="pill" id="forecastStatus">—</span></div>
-        <div class="legend"><span><i class="teal"></i> Kandydat HP</span><span><i class="amber"></i> Historyczne proxy Core</span><span><i class="blue"></i> Średnia 24 h</span></div>
+        <div class="card-head"><div><h2>CO EE · model historyczny (A) · 48 h</h2><p>Regresja z historii zużycia i temperatury, bez przyszłej pogody. 192 kwadranse; wszystkie serie to EE CO (kWh/15 min), bez wysyłania planu do Core.</p></div><span class="pill" id="forecastStatus">—</span></div>
+        <div class="legend"><span><i class="teal"></i> Model historyczny (A)</span><span><i class="amber"></i> Odniesienie Core (proxy 7/14/28 dni)</span><span><i class="blue"></i> Odniesienie — średnia EE ostatnich 24 h</span></div>
         <canvas id="forecastChart" aria-label="Wykres prognozy CO, kWh na 15 minut"></canvas>
         <p class="empty" id="forecastEmpty">Wymagane co najmniej 14 dni historii i poprawne dane.</p>
-        <p id="forecastIssued" class="footnote">—</p>
+        <p id="forecastIssued" class="footnote">—</p><p id="forecastCoverage" class="footnote">—</p><p class="footnote">Proxy Core jest obliczane przez HP z historycznych aktywnych kwadransów; nie jest prognozą faktycznie opublikowaną przez Core. Obie serie odniesienia nie są modelami B ani C.</p>
         <dl class="stats">
-          <div><dt>Poprawne pary CO / temperatura</dt><dd id="inputPairs">—</dd></div>
-          <div><dt>Kontekst modelu A (24 h)</dt><dd id="inputContext">—</dd></div>
+          <div><dt>Ostatnia próba A — poprawne pary CO / temperatura</dt><dd id="inputPairs">—</dd></div>
+          <div><dt>Model historyczny (A) — kontekst 24 h</dt><dd id="inputContext">—</dd></div>
           <div><dt>Rzeczywiste zera CO</dt><dd id="inputZeros">—</dd></div>
           <div><dt>Dane CO z Recorder (pary)</dt><dd id="inputRecorder">—</dd></div>
         </dl>
@@ -174,33 +178,39 @@
           <div><dt>Kolejna próba</dt><dd id="weatherNext">—</dd></div>
           <div><dt>Błąd kolektora</dt><dd id="weatherError">—</dd></div>
         </dl>
-        <p class="footnote">Tylko badawcze gromadzenie danych. Czas publikacji modelu nieznany; zachowany rzeczywisty czas odbioru. Bez wpływu na prognozę CO, Core ani pompę.</p>
+        <p class="footnote">Tylko badawcze gromadzenie danych. Czas publikacji modelu nieznany; zachowany rzeczywisty czas odbioru. Pogoda zasila badawcze modele B, C i C+; nie jest wejściem modelu A ani poleceniem dla Core lub pompy.</p>
       </article>
       <article class="card">
-        <h2>Porównanie modeli CO · shadow</h2>
+        <h2>CO EE · modele porównawcze (shadow)</h2><p>Model historyczny (A) — bez przyszłej pogody; model pogodowy (B) — archiwalna prognoza Open-Meteo; model pogodowo-odszraniania (C) — B rozszerzony o ryzyko odszraniania; model pogodowo-modulacyjny (C+) — dodatkowo częstotliwość sprężarki i kontekst odszraniania. Wszystkie przewidują EE CO, nie energię cieplną ani COP.</p>
         <p id="modelShadowState" class="notice" role="status">Oczekiwanie na archiwum porównawcze.</p>
+        <h3>Ostatnia wspólna partia A–C+ · 48 h</h3>
+        <div class="legend"><span><i class="teal"></i> Model historyczny (A)</span><span><i class="blue"></i> Model pogodowy (B)</span><span><i class="amber"></i> Model pogodowo-odszraniania (C)</span><span><i class="model-cplus"></i> Model pogodowo-modulacyjny (C+)</span></div>
+        <canvas id="shadowForecastChart" aria-label="Archiwalne prognozy A, B, C, C+ EE CO, kWh na 15 minut"></canvas>
+        <p id="shadowForecastStatus" class="footnote" role="status">Oczekiwanie na dane.</p>
+        <p id="shadowForecastCoverage" class="footnote">—</p>
+        <p class="footnote">A pochodzi z tej samej zarchiwizowanej partii co B–C+. Nie łączymy najnowszego A z inną partią pogody ani nie przeliczamy historii.</p>
         <dl class="stats">
-          <div><dt>Ostatnie porównanie</dt><dd id="modelShadowIssued">—</dd></div>
-          <div><dt>Wynik B / przyczyna braku</dt><dd id="modelShadowReason">—</dd></div>
-          <div><dt>Dostępność B (dojrzałe A)</dt><dd id="modelShadowAvailability">—</dd></div>
-          <div><dt>Kontekst B dostępny w chwili decyzji</dt><dd id="inputBContext">—</dd></div>
-          <div><dt>Etykiety CO dostępne dla B</dt><dd id="inputBLabels">—</dd></div>
-          <div><dt>Kwadranse z wilgotnością i defrost (C)</dt><dd id="inputCDuty">—</dd></div>
+          <div><dt>Początek ostatniej partii porównawczej</dt><dd id="modelShadowIssued">—</dd></div>
+          <div><dt>Model pogodowy (B) — status / przyczyna braku</dt><dd id="modelShadowReason">—</dd></div>
+          <div><dt>Model pogodowy (B) — pełne partie / dojrzałe pełne A</dt><dd id="modelShadowAvailability">—</dd></div>
+          <div><dt>Model pogodowy (B) — kontekst 24 h dostępny w chwili decyzji</dt><dd id="inputBContext">—</dd></div>
+          <div><dt>Model pogodowy (B) — dostępne pomiary EE CO do uczenia</dt><dd id="inputBLabels">—</dd></div>
+          <div><dt>Model pogodowo-odszraniania (C) — kwadranse z wilgotnością i odszranianiem</dt><dd id="inputCDuty">—</dd></div>
           <div><dt>Kontrakt walidacji</dt><dd id="modelShadowContract">—</dd></div>
-          <div><dt>Dni z dojrzałymi partiami</dt><dd id="modelShadowDays">—</dd></div>
-          <div><dt>Wspólne kwadranse A/B</dt><dd id="modelShadowPairs">—</dd></div>
-          <div><dt>MAE A / B (kWh)</dt><dd id="modelShadowMae">—</dd></div>
-          <div><dt>Wspólne kwadranse B/C</dt><dd id="modelShadowCPairs">—</dd></div>
-          <div><dt>MAE B dopasowany / C (kWh)</dt><dd id="modelShadowCMae">—</dd></div>
-          <div><dt>C+ — modulacja i defrost</dt><dd id="modulationState">—</dd></div>
-          <div><dt>Prognozowane kwadranse C+</dt><dd id="modulationCoverage">—</dd></div>
+          <div><dt>Dni UTC z zakończonymi horyzontami 48 h</dt><dd id="modelShadowDays">—</dd></div>
+          <div><dt>Pary prognoza–pomiar: A i B</dt><dd id="modelShadowPairs">—</dd></div>
+          <div><dt>MAE A / B (kWh/15 min)</dt><dd id="modelShadowMae">—</dd></div>
+          <div><dt>Pary prognoza–pomiar: B i C</dt><dd id="modelShadowCPairs">—</dd></div>
+          <div><dt>MAE B dopasowany / C (kWh/15 min)</dt><dd id="modelShadowCMae">—</dd></div>
+          <div><dt>Model pogodowo-modulacyjny (C+) — status</dt><dd id="modulationState">—</dd></div>
+          <div><dt>Model pogodowo-modulacyjny (C+) — prognozowane kwadranse</dt><dd id="modulationCoverage">—</dd></div>
           <div><dt>Kwadranse z częstotliwością CO / IDLE</dt><dd id="modulationFrequency">—</dd></div>
-          <div><dt>Kontekst częstotliwości / defrost (6 h)</dt><dd id="modulationContext">—</dd></div>
+          <div><dt>Kontekst częstotliwości / odszraniania (6 h)</dt><dd id="modulationContext">—</dd></div>
           <div><dt>Dni emisji / unikalne etykiety uczenia C+</dt><dd id="modulationTraining">—</dd></div>
-          <div><dt>Wspólne dojrzałe kwadranse C / C+</dt><dd id="modulationPairs">—</dd></div>
-          <div><dt>MAE C dopasowany / C+ (kWh)</dt><dd id="modulationMae">—</dd></div>
+          <div><dt>Pary prognoza–pomiar: C i C+</dt><dd id="modulationPairs">—</dd></div>
+          <div><dt>MAE C dopasowany / C+ (kWh/15 min)</dt><dd id="modulationMae">—</dd></div>
         </dl>
-        <p class="footnote">Rzeczywiste, zakończone kwadranse; okna prognoz mogą się nakładać. Brak danych nie jest zerem. Brak wpływu na Core i sterowanie.</p>
+        <p class="footnote">MAE — średni błąd bezwzględny EE w jednym kwadransie. B dopasowany i C dopasowany to modele odniesienia uczone na tej samej próbie co odpowiedni model rozszerzony. Porównania tylko z późniejszymi pomiarami; okna emisji mogą się nakładać, więc liczniki par nie są liczbą unikalnych kwadransów. Brak danych nie jest zerem. Bez sterowania.</p>
       </article>
       <article class="card">
         <h2>Dowody ekonomiczne Core · shadow</h2>

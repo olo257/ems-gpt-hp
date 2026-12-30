@@ -36,3 +36,5 @@
 .operation-legend .line-dashed{border-top-style:dashed}
 #energyChart{height:320px;max-height:none}
 @media(max-width:460px){#energyChart{height:255px}}
+
+.legend .model-cplus{background:var(--defrost)}

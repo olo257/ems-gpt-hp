@@ -16,13 +16,16 @@ class SettlementRecoveryWindowTests(unittest.TestCase):
         store = Mock()
         store.candidates.return_value = []
         store.summary.return_value = {}
+        store.coverage_stamps.return_value = ([], [])
         worker = SettlementWorker(
             True, store, Mock(), threading.Event(), clock=lambda: at
         )
 
         worker.tick()
 
-        start, end, after = store.candidates.call_args.args
+        self.assertEqual(store.candidates.call_count, 2)
+        start, end, after = store.candidates.call_args_list[0].args
+        self.assertEqual(store.candidates.call_args_list[1].args, (end-timedelta(minutes=15), end, end))
         self.assertEqual(end - start, timedelta(hours=168))
         self.assertEqual(after, end)
         store.archive.assert_not_called()
@@ -34,6 +37,7 @@ class SettlementRecoveryWindowTests(unittest.TestCase):
                 store = Mock()
                 store.candidates.return_value = []
                 store.summary.return_value = {}
+                store.coverage_stamps.return_value = ([], [])
                 worker = SettlementWorker(
                     True, store, Mock(), threading.Event(),
                     lookback=timedelta(hours=hours), clock=lambda: at
@@ -41,7 +45,9 @@ class SettlementRecoveryWindowTests(unittest.TestCase):
 
                 worker.tick()
 
-                start, end, _ = store.candidates.call_args.args
+                self.assertEqual(store.candidates.call_count, 2)
+                start, end, _ = store.candidates.call_args_list[0].args
+                self.assertEqual(store.candidates.call_args_list[1].args, (end-timedelta(minutes=15), end, end))
                 self.assertEqual(end - start, timedelta(hours=hours))
                 self.assertEqual(int((end - start).total_seconds() // 900), expected_slots)
 

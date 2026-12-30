@@ -684,6 +684,25 @@ class Store:
                     "persistence_kwh":s["persistence_24h_mean_kwh"]})
         return forecast_id
 
+    def execution_forecast_slots(self,start,end):
+        """One archived research prediction per target quarter; no recomputation.
+        Only origins strictly before the target are eligible. An unavailable
+        value in the chosen batch is not replaced by an older estimate.
+        """
+        start,end=aware(start),aware(end)
+        if end-start!=timedelta(hours=168):raise ValueError("execution window")
+        with self.connection() as conn,conn.cursor() as cur:
+            cur.execute("SELECT slot_start_utc,candidate_kwh FROM (SELECT s.slot_start_utc,s.candidate_kwh,"
+                        "ROW_NUMBER() OVER (PARTITION BY s.slot_start_utc ORDER BY b.issued_at_utc DESC,"
+                        "(b.status='RESEARCH_COMPLETE') DESC,b.training_examples DESC,b.forecast_id DESC) AS rn "
+                        "FROM "+PREFIX+"forecast_slots s JOIN "+PREFIX+"forecast_batches b ON b.forecast_id=s.forecast_id "
+                        "WHERE s.slot_start_utc >=%s AND s.slot_start_utc <%s AND b.issued_at_utc >=%s "
+                        "AND b.issued_at_utc <s.slot_start_utc AND s.slot_start_utc <b.issued_at_utc+INTERVAL 48 HOUR "
+                        "AND b.model_kind=%s AND b.status IN ('RESEARCH_COMPLETE','RESEARCH_PARTIAL')) ranked "
+                        "WHERE rn=1 ORDER BY slot_start_utc LIMIT 672",
+                        (sqltime(start),sqltime(end),sqltime(start-timedelta(hours=48)),A_MODEL_KIND))
+            return list(cur.fetchall())
+
     def forecast_view(self):
         batch=self.latest_forecast_batch()
         if not batch:return {"batch":None,"steps":[],"resolution_minutes":15}
