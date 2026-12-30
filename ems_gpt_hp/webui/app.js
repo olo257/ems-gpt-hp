@@ -4,7 +4,7 @@ const fmt=(v,n=1,unit="")=>typeof v==="number"&&Number.isFinite(v)?v.toLocaleStr
 const put=(id,v)=>{const el=$(id);if(el)el.textContent=v??"—"};
 let uiTimezone="Europe/Warsaw";
 const date=v=>v?new Date(v).toLocaleString("pl-PL",{timeZone:uiTimezone,month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit"}):"—";
-let hours=48,history=[],forecast=[],previewRows=[],connected=false,generation=0;
+let hours=48,history=[],operationHistory=[],forecast=[],previewRows=[],connected=false,generation=0;
 const labels={SHARED_CORE:"Odzysk zarządzany przez Core",AVAILABLE:"Dostępna",LEGACY:"Tryb dotychczasowy",WAITING_SCHEMA:"Oczekiwanie na schemat",WAITING_DB_PASSWORD:"Wprowadź hasło SQL",CONNECTED:"Połączona",COLLECTING:"Zbieranie danych",PAUSED:"Wstrzymano",WAITING:"Oczekiwanie",MISSING:"Brak próbki",RESEARCH_ACCEPTED:"Zaliczone badawczo",RESEARCH_COMPLETE:"Badanie zakończone",INSUFFICIENT_HISTORY:"Za krótka historia",INSUFFICIENT_VALID_HISTORY:"Za mało poprawnych pomiarów",RESEARCH_PARTIAL:"Niepełna prognoza",NOT_CALIBRATED_NO_IRRADIANCE:"Brak danych W/m²",CALENDAR_SLOT_MISSING:"Brak kwadransu w kalendarzu",LINKED:"Powiązany",DISABLED:"Wyłączony",CALENDAR_UNAVAILABLE:"Brak dostępu",NOT_CHECKED:"Jeszcze nie sprawdzono",HEAT:"CO",DHW:"CWU",DEFROST:"Defrost",IDLE:"Postój",MIXED:"Mieszany",AUX:"Grzałka",UNKNOWN:"Nieznany",SCHEMA_OR_CONNECTION_ERROR:"Brak schematu lub połączenia",LEARNING_OR_SQL_ERROR:"Błąd SQL/uczenia",NO_VALID_NUMERIC:"Brak poprawnych liczb",READ_OR_SQL_ERROR:"Błąd odczytu lub zapisu",NOT_CALIBRATED:"Nie skalibrowano",UNAVAILABLE:"Niedostępny",REJECTED:"Odrzucony"};
 Object.assign(labels,{RECOVERY_SCHEMA_REQUIRED:"Wymagany schemat odzysku SQL",READ_ERROR:"Błąd odczytu",WRITE_ERROR:"Błąd zapisu SQL",MISSED_DEADLINE:"Pominięta minuta",ROLLUP:"Agregacja",WAITING_ROLLUP:"Oczekiwanie na zamknięcie kwadransa",LEARNING:"Uczenie",FORECASTING:"Prognozowanie",ERROR:"Błąd",STARTING:"Rozruch",OUTAGE:"Przerwa w zapisie",GAPS:"Luki lub brak mocy CO",OK:"Zapis ciągły",MONITOR_STALE:"Brak świeżej kontroli SQL",READ_UNAVAILABLE:"Brak dostępu do odczytu bazy",SPOOL_ERROR:"Błąd kolejki lokalnej",PENDING:"Oczekujące zapisy",EMPTY:"Pusta",FULL:"Pełna",FLUSHING:"Zapisywanie kolejki",RETRYING:"Ponawianie SQL",SCANNING:"Sprawdzanie luk",GAPS_REMAIN:"Pozostały luki"});
 const label=v=>labels[v]||v||"—";
@@ -34,10 +34,13 @@ function temperatureHistory(rows){
   for(let t=start;t<=end;t+=3600000)padded.push(hours.get(t)||{hour_start_utc:new Date(t).toISOString()});
   return padded;
 }
-function draw(){plot("previewChart",previewRows,[{key:"candidate_kwh",color:"--teal"}],"slot_start_utc");plot("energyChart",history,[{key:"co_thermal_kwh",color:"--teal"},{key:"co_electric_kwh",color:"--blue"}],"hour_start_utc");
+function draw(){plot("previewChart",previewRows,[{key:"candidate_kwh",color:"--teal"}],"slot_start_utc");plot("energyChart",temperatureHistory(history),[{key:"co_thermal_kwh",color:"--teal"},{key:"co_electric_kwh",color:"--blue"}],"hour_start_utc");
+  plot("dhwEnergyChart",temperatureHistory(operationHistory),[{key:"dhw_electric_kwh",color:"--blue"},{key:"dhw_thermal_kwh",color:"--teal"}],"hour_start_utc");
+  plot("coolEnergyChart",temperatureHistory(operationHistory),[{key:"cool_electric_kwh",color:"--blue"},{key:"cool_thermal_kwh",color:"--teal"}],"hour_start_utc");
+  plot("defrostEnergyChart",temperatureHistory(history),[{key:"defrost_sample_minutes",color:"--amber"}],"hour_start_utc");
   plot("temperatureChart",temperatureHistory(history),[{key:"room_c",color:"--teal"},{key:"supply_c",color:"--blue"},{key:"outdoor_c",color:"--amber"}],"hour_start_utc");
   plot("forecastChart",forecast,[{key:"candidate_kwh",color:"--teal"},{key:"core_proxy_kwh",color:"--amber"},{key:"persistence_kwh",color:"--blue"}],"slot_start_utc")}
-function clearData(){history=[];forecast=[];draw();put("historyEmpty","Brak dostępnej historii.");put("forecastEmpty","Brak dostępnej prognozy.")}
+function clearData(){history=[];operationHistory=[];forecast=[];draw();put("historyEmpty","Brak dostępnej historii.");put("forecastEmpty","Brak dostępnej prognozy.")}
 // Installation-specific entity mappings remain in local HA options, not in this UI.
 function renderAnalysis(a){
   const n=$("settlementAnalysisState"),states={DISABLED:"Wyłączony — włącz kolektor rozliczeń shadow",WAITING:"Oczekiwanie na pierwszy raport",PARTIAL:"Raport częściowy — wyłącznie dostępne kwadranse",COMPLETE:"Pełne pokrycie okna",NO_DATA:"Brak rozliczonych kwadransów",UNAVAILABLE:"Raport niedostępny",RETRYING:"Ponawianie odczytu",STALE:"Raport nieaktualny"};
@@ -118,6 +121,8 @@ function renderStatus(s){
   put("roomRecoveryMissing",fmt(s.room_recovery_unrecoverable,0));put("roomRecoveryPending",fmt(s.room_recovery_pending,0));
   const deferred=sample.quality?.deferred_channels||[];
   for(const k of ["outdoor","heat","electric"])put(k,fmt(deferred.includes(k)?null:sample[k],k==="heat"||k==="electric"?2:1));
+  put("dhwPower",fmt(deferred.includes("dhw")?null:sample.dhw,2));
+  put("defrostNow",sample.defrosting_state==="ON"?"Aktywne":sample.defrosting_state==="OFF"?"Nieaktywne":"—");
   // A held valid HA room state can be learning input without a new Zigbee report.
   const room=sample.quality?.room_report;
   const validRoom=room&&typeof room.value_c==="number"&&Number.isFinite(room.value_c)&&
@@ -244,6 +249,8 @@ function renderStatus(s){
   const soc=a=>a?fmt(a.first_soc_pct,1)+" → "+fmt(a.last_soc_pct,1)+"%":"—";
   put("settlementSoc",soc(settleLatest.actual)+" / "+soc(settleLatest.plan));
   put("settlementReasons",Object.entries(se.reasons||{}).map(([k,v])=>k+": "+v).join(" · ")||"—");
+  put("settlementReasons168",Number.isInteger(se.rejection_unique_slots)?se.rejection_unique_slots+" · "+(Object.entries(se.rejection_reasons||{}).map(([k,v])=>k+": "+v).join(" · ")||"brak odrzuceń"):"—");
+  put("settlementForecastFields",Object.entries(se.forecast_changed_fields||{}).map(([k,v])=>k+": "+v).join(" · ")||"—");
   renderAnalysis(s.core_settlement_analysis||{});
 
 }
@@ -251,16 +258,21 @@ async function refresh(){
   const mine=++generation;
   try{const s=await get("status");if(mine!==generation)return;renderStatus(s);
     if(!connected){clearData();return}
-    const results=await Promise.allSettled([get("history?hours="+hours),get("forecast")]);if(mine!==generation)return;
+    const results=await Promise.allSettled([get("history?hours="+hours),get("forecast"),get("operation-power?hours="+hours)]);if(mine!==generation)return;
     history=results[0].status==="fulfilled"?results[0].value.rows||[]:[];
+    const op=results[2].status==="fulfilled"?results[2].value:null;
+    operationHistory=op?.rows||[];
+    const current=op?.current||{};
+    for(const [id,key] of [["dhwPower","dhw_electric_kwh"],["dhwThermalPower","dhw_thermal_kwh"],["coolElectricPower","cool_electric_kwh"],["coolThermalPower","cool_thermal_kwh"]])put(id,fmt(current[key],2));
+    put("operationPowerStatus",op?"MariaDB · archiwum Recorder HA · "+date(op.start_utc)+" – "+date(op.end_utc)+" · tylko zamknięte godziny":"Statystyki CWU/chłodzenia niedostępne");
     const f=results[1].status==="fulfilled"?results[1].value:{batch:null,steps:[]};
     forecast=f.steps||[];
-    put("historyEmpty",history.some(r=>r.co_electric_kwh!==null||r.co_thermal_kwh!==null)?"":"Brak pełnych godzin z pomiarami.");
+    put("historyEmpty",history.some(r=>["co_electric_kwh","co_thermal_kwh","dhw_electric_kwh","defrost_sample_minutes"].some(k=>Number.isFinite(r[k])))?"":"Brak pełnych godzin z pomiarami.");
     put("forecastEmpty",forecast.some(r=>r.candidate_kwh!==null)?"":"Brak wiarygodnej prognozy — aplikacja gromadzi historię.");
     put("forecastIssued",f.batch?"Wydano: "+date(f.batch.issued_at_utc)+" · "+label(f.batch.status)+(f.batch.source==="PAST_MEASUREMENTS_WITH_HA_RECORDER"?" · historia Recorder":""):"—");draw();
   }catch(e){if(mine!==generation)return;connected=false;renderStatus({version:"?",database:"READ_UNAVAILABLE",continuity_status:"READ_ERROR"});clearData()}
 }
-for(const button of document.querySelectorAll("[data-tab]"))button.addEventListener("click",()=>{for(const other of document.querySelectorAll("[data-tab]")){const selected=other===button;other.classList.toggle("active",selected);other.setAttribute("aria-selected",String(selected));$(other.dataset.tab).classList.toggle("hidden",!selected)}draw();if(button.dataset.tab==="operations")loadOperations()});
+for(const button of document.querySelectorAll("[data-tab]"))button.addEventListener("click",()=>{for(const other of document.querySelectorAll("[data-tab]")){const selected=other===button;other.classList.toggle("active",selected);other.setAttribute("aria-selected",String(selected));$(other.dataset.tab).classList.toggle("hidden",!selected)}draw();if(button.dataset.tab==="operations"){loadOperations();loadPowerDays()}});
 for(const button of document.querySelectorAll("[data-hours]"))button.addEventListener("click",()=>{hours=Number(button.dataset.hours);for(const b of document.querySelectorAll("[data-hours]"))b.classList.toggle("active",b===button);refresh()});
 window.addEventListener("resize",draw);refresh();setInterval(refresh,30000);
 
@@ -271,7 +283,15 @@ async function loadOperations(){
  const body=$("operationsDays");body.replaceChildren();for(const d of r.days){const tr=document.createElement("tr");for(const v of [d.local_day+(d.partial?" *":""),fmt(d.dhw_kwh,3),d.dhw_slots+"/"+d.expected_slots,fmt(d.defrost_minutes,0),d.defrost_slots+"/"+d.expected_slots]){const td=document.createElement("td");td.textContent=v;tr.appendChild(td)}body.appendChild(tr)}
  }catch{put("operationsStatus","Raport niedostępny");$("operationsDays").replaceChildren()}finally{b.disabled=false}
 }
-$("operationsRefresh").addEventListener("click",loadOperations);
+async function loadPowerDays(){
+  try{const r=await get("operation-power?hours=168");put("operationDailyStatus",date(r.start_utc)+" – "+date(r.end_utc)+" · MariaDB / statystyki godzinowe Recorder");
+    const body=$("operationPowerDays");body.replaceChildren();
+    for(const d of r.days){const tr=document.createElement("tr");const keys=["dhw_electric_kwh","dhw_thermal_kwh","cool_electric_kwh","cool_thermal_kwh"];
+      const coverage=keys.map(k=>d[k+"_hours"]+"/"+d.expected_hours);
+      for(const v of [d.local_day+(d.partial?" *":""),fmt(d.dhw_electric_kwh,3),fmt(d.dhw_thermal_kwh,3),fmt(d.cop,2),fmt(d.cool_electric_kwh,3),fmt(d.cool_thermal_kwh,3),fmt(d.eer,2),coverage[0]+" / "+coverage[1]+" · "+coverage[2]+" / "+coverage[3]]){const td=document.createElement("td");td.textContent=v;tr.appendChild(td)}body.appendChild(tr)}
+  }catch{put("operationDailyStatus","Statystyki niedostępne");$("operationPowerDays").replaceChildren()}
+}
+$("operationsRefresh").addEventListener("click",()=>{loadOperations();loadPowerDays()});
 $("previewRun").addEventListener("click",async()=>{const b=$("previewRun");b.disabled=true;put("previewStatus","Obliczanie…");try{const r=await get("research-preview");previewRows=r.steps;put("previewStatus",date(r.origin_utc)+" · "+r.valid_slots+"/192 kwadransów · 0–24 h: "+fmt(r.first_24h_kwh,3,"kWh")+" · 24–48 h: "+fmt(r.second_24h_kwh,3,"kWh"));draw()}catch{previewRows=[];put("previewStatus","Prognoza orientacyjna niedostępna");draw()}finally{b.disabled=false}});
 
 /* Identical read-only shared temperature presentation used by both apps. */
@@ -314,15 +334,15 @@ $("previewRun").addEventListener("click",async()=>{const b=$("previewRun");b.dis
     put("stWindow",data.expected_quarters>0?"Okno wspólne: "+date(data.window_start_utc)+" – "+date(data.window_end_utc)+
       " · oczekiwane "+count(data.expected_quarters)+" kwadransów · sprawdzono "+date(data.checked_at_utc):
       (data.cutover_utc?"Aktywacja: "+date(data.cutover_utc):status==="LEGACY"?"Brak aktywacji wspólnego zapisu":"Nie można ustalić okna wspólnego zapisu"));
-    put("stSource","Źródło: Core · Recorder HA · "+(data.source==="HA_RECORDER_TIME_WEIGHTED_V1"?"średnia ważona czasem":"odczyt niepotwierdzony"));
+    put("stSource","Źródło: Core · Recorder HA · "+(data.source==="HA_RECORDER_TIME_WEIGHTED_V1"?"średnia ważona czasem; pojedyncze luki: średnia sąsiadów":"odczyt niepotwierdzony"));
     for(const [suffix,channel] of [["Room",r],["Outdoor",o]]){
       const last=channel.latest,behind=Boolean(due&&(!last||last.slot_start_utc!==due));
-      put("st"+suffix+"Value",last?fmt(last.value_c)+" °C":"—",behind||status==="UNAVAILABLE");
+      put("st"+suffix+"Value",last?fmt(last.value_c)+" °C"+(last.estimated?" (szacunek)":""):"—",behind||status==="UNAVAILABLE");
       put("st"+suffix+"Slot",last?(behind?"Ostatni potwierdzony (opóźniony) · ":"Kwadrans · ")+date(last.slot_start_utc):
         due?"Brak potwierdzonego kwadransa":"Brak odczytu",behind);
       put("st"+suffix+"Published",last?"Zapisano: "+date(last.recorded_at_utc)+(last.late?" · opóźniony zapis":""):"Zapisano: —",Boolean(last?.late));
       put("st"+suffix+"Entity",channel.entity_id||"Czujnik: —");
-      put("st"+suffix+"Coverage","Pokrycie: "+count(channel.available)+" / "+count(channel.expected)+" · braki: "+count(channel.missing),
+      put("st"+suffix+"Coverage","Pokrycie: "+count(channel.available)+" / "+count(channel.expected)+" · braki: "+count(channel.missing)+(Number.isInteger(channel.estimated)?" · szacunki: "+channel.estimated:""),
         Number.isInteger(channel.missing)&&channel.missing>0);
       put("st"+suffix+"Late","Opóźnione zapisy: "+count(channel.late),Number.isInteger(channel.late)&&channel.late>0);
     }
@@ -336,7 +356,7 @@ $("previewRun").addEventListener("click",async()=>{const b=$("previewRun");b.dis
       const tr=document.createElement("tr");
       const time=document.createElement("td");time.textContent=date(row.slot_start_utc);tr.appendChild(time);
       for(const key of ["room","outdoor"]){
-        const td=document.createElement("td"),v=row[key];td.textContent=v?fmt(v.value_c)+(v.late?" *":""):"Brak";
+        const td=document.createElement("td"),v=row[key];td.textContent=v?fmt(v.value_c)+(v.estimated?" (szac.)":"")+(v.late?" *":""):"Brak";
         if(!v)td.className="st-missing st-warning";
         else if(v.late)td.className="st-warning";
         tr.appendChild(td);

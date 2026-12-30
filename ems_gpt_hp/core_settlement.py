@@ -18,7 +18,7 @@ from .core_trace_audit import audit_call
 from .core_economic_replay import SUPPORTED
 
 # Settlement only: unchanged V1 trace and independent evidence validation.
-SETTLEMENT_SUPPORTED = SUPPORTED | {"0.41.9", "0.41.10", "0.41.11"}
+SETTLEMENT_SUPPORTED = SUPPORTED | {"0.41.9", "0.41.10", "0.41.11", "0.41.12"}
 from .learning_store import Store
 from .weather_shadow import now, sql, utc, read_utc
 
@@ -122,7 +122,10 @@ def reconcile(header, samples, processes, trace):
     for field in FIELDS:
         need(same(number(header[field]),number(committed[field]),1e-9),"COMMITTED_FLOW_CHANGED")
     for field in ("forecast_pv_total_kwh","forecast_load_kwh","forecast_heat_pump_load_kwh"):
-        need(same(number(header[field]),number(original[field]),2e-6),"FORECAST_CHANGED")
+        if not same(number(header[field]),number(original[field]),2e-6):
+            exc=Missing("FORECAST_CHANGED")
+            exc.field=field
+            raise exc
     # PPD may redirect the optimizer's flexible PV to CWU/EV instead of export.
     # Check conservation against the exact selected solver remainder.
     pv_export,cwu,ev,curtail=(number(header[k]) for k in ("planned_pv_export_kwh",
@@ -308,6 +311,7 @@ class SettlementWorker:
         self.clock,self.monotonic=clock,monotonic
         self.next=self.cursor=None
         self.reasons=Counter()
+        self.reason_slots={}
         self.publish(dict(state="WAITING" if enabled else "DISABLED"))
 
     def publish(self,report):
@@ -320,6 +324,7 @@ class SettlementWorker:
         self.next=t+timedelta(seconds=INTERVAL)
         end=(t-LAG).replace(minute=((t-LAG).minute//15)*15,second=0,microsecond=0)
         start=end-self.lookback
+        self.reason_slots={k:v for k,v in self.reason_slots.items() if start<=k<end}
         if self.cursor is None or self.cursor<start:
             self.cursor=end
             self.reasons.clear()
@@ -336,14 +341,22 @@ class SettlementWorker:
                     if run not in traces:traces[run]=self.store.trace_for(run)
                     samples,processes=self.store.read_slot(h)
                     self.store.archive(reconcile(h,samples,processes,traces[run]),t)
+                    self.reason_slots.pop(read_utc(h["slot_start_utc"]),None)
                 except Missing as exc:
                     self.reasons[str(exc)]+=1
+                    self.reason_slots[read_utc(h["slot_start_utc"])]=(str(exc),getattr(exc,"field",None))
                 except (KeyError,TypeError,ValueError,OverflowError,RecursionError):
                     self.reasons["INVALID_EVIDENCE"]+=1
+                    self.reason_slots[read_utc(h["slot_start_utc"])]=("INVALID_EVIDENCE",None)
                 self.cursor=read_utc(h["slot_start_utc"])
             summary=self.store.summary(end-timedelta(hours=24),end)
             self.publish(dict(state="IDLE" if not candidates else "SCANNING",
-                checked_at_utc=t,reasons=dict(self.reasons),**summary))
+                checked_at_utc=t,reasons=dict(self.reasons),
+                rejection_window_start_utc=start,rejection_window_end_utc=end,
+                rejection_unique_slots=len(self.reason_slots),
+                rejection_reasons=dict(Counter(v[0] for v in self.reason_slots.values())),
+                forecast_changed_fields=dict(Counter(v[1] for v in self.reason_slots.values() if v[1])),
+                **summary))
         except Exception as exc:
             code=getattr(exc,"args",())[0] if getattr(exc,"args",()) else None
             self.publish(dict(state="RETRYING",reason="SCHEMA_OR_GRANTS" if code in (1044,1142,1146,1356,1449) else "SQL_OR_INTEGRITY",

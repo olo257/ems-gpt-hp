@@ -18,7 +18,7 @@ from .forecast_inputs import A_MODEL_KIND, select_rows
 from .telemetry import UNITS, MODES, LIMITS
 from .learning_data import HP_CHANNELS, ENTITY_PATTERN
 from .temperature_view import read_temperature_view
-from .shared_temperature import (SOURCE as TEMPERATURE_SOURCE, TABLE as TEMPERATURE_TABLE,
+from .shared_temperature import (SOURCE as TEMPERATURE_SOURCE, ESTIMATED_SOURCE, TABLE as TEMPERATURE_TABLE,
     active as temperature_active, validated as temperature_value, overlay_quarters, overlay_hours)
 
 PREFIX="ems_gpt_hp_"
@@ -273,8 +273,8 @@ class Store:
             return {}
         start=max(aware(start),self.shared_from)
         try:
-            cur.execute("SELECT entity_id,slot_start_utc,temperature_c,recorded_at_utc FROM "+TEMPERATURE_TABLE+
-                        " WHERE entity_id IN (%s,%s) AND source=%s AND slot_start_utc >=%s AND slot_start_utc <%s",
+            cur.execute("SELECT entity_id,slot_start_utc,temperature_c,recorded_at_utc,source FROM "+TEMPERATURE_TABLE+
+                        " WHERE entity_id IN (%s,%s) AND source IN (%s,'NEIGHBOR_MEAN_15M_V1') AND slot_start_utc >=%s AND slot_start_utc <%s",
                         (self.room_entity,self.outdoor_entity,TEMPERATURE_SOURCE,sqltime(start),sqltime(end)))
             rows=cur.fetchall()
         except Exception as exc:
@@ -288,7 +288,9 @@ class Store:
             t=aware(r["slot_start_utc"]);published=aware(r["recorded_at_utc"])
             value=temperature_value(r["temperature_c"],key)
             if value is not None and t==quarter_at(t) and start<=t<aware(end) and published>=t+SLOT:
-                result.setdefault(t,{})[key]=(value,published)
+                source=r.get("source",TEMPERATURE_SOURCE)
+                if source in (TEMPERATURE_SOURCE,ESTIMATED_SOURCE):
+                    result.setdefault(t,{})[key]=(value,published,source)
         self.temperature_status="AVAILABLE"
         return result
 
@@ -302,7 +304,7 @@ class Store:
         with self.connection() as conn,conn.cursor() as cur:
             try:
                 cur.execute("SELECT entity_id,COUNT(*) n FROM "+TEMPERATURE_TABLE+
-                            " WHERE entity_id IN (%s,%s) AND source=%s AND slot_start_utc >=%s AND slot_start_utc <%s"
+                            " WHERE entity_id IN (%s,%s) AND source IN (%s,'NEIGHBOR_MEAN_15M_V1') AND slot_start_utc >=%s AND slot_start_utc <%s"
                             " AND recorded_at_utc > DATE_ADD(slot_start_utc,INTERVAL 30 MINUTE)"
                             " GROUP BY entity_id",(self.room_entity,self.outdoor_entity,TEMPERATURE_SOURCE,
                                                        sqltime(self.shared_from),sqltime(quarter_at(now))))
@@ -604,6 +606,15 @@ class Store:
             seed=self._history(cur,"history_hourly","hour_start_utc",start,end,HOUR_SOURCE)
             recovered=self._history(cur,"history_hourly_recovery","hour_start_utc",start,end,HOUR_SOURCE)
             merged=merge_history(live,seed,"hour_start_utc",recovered,self.shared_from)
+            # The monitor must not lose an independently complete CWU/defrost
+            # channel because the CO-oriented row selector preferred history.
+            by_hour={aware(r["hour_start_utc"]):r for r in live}
+            for r in merged:
+                measured=by_hour.get(aware(r["hour_start_utc"]),{})
+                for key in ("dhw_electric_kwh","defrost_sample_minutes"):
+                    if r.get(key) is None and measured.get(key) is not None:
+                        r[key]=measured[key]
+                        r[key+"_source"]=LIVE_SOURCE
             if self.room_entity is None:return merged
             backfill=self._room_history(cur,start,end,60) or []
             merged=augment_room_history(merged,live,seed,backfill,"hour_start_utc")
@@ -684,7 +695,7 @@ class Store:
     def overview(self,tz,now):
         with self.connection() as conn,conn.cursor() as cur:
             # Explicit selected columns, no token/password/config exposed.
-            cur.execute("SELECT minute_start_utc,captured_at_utc,"+",".join(NUMERIC)+",numeric_present,quality_json FROM "+PREFIX+
+            cur.execute("SELECT minute_start_utc,captured_at_utc,"+",".join(NUMERIC)+",defrosting_state,numeric_present,quality_json FROM "+PREFIX+
                         "samples ORDER BY minute_start_utc DESC LIMIT 1")
             sample=cur.fetchone()
             if sample:
@@ -727,8 +738,8 @@ class Store:
                 for key in ("room","outdoor"):
                     available=[(t,v[key]) for t,v in temperatures.items() if key in v]
                     if available:
-                        t,(value,published)=max(available)
-                        shared_latest[key]={"value":value,"slot_start_utc":t,"recorded_at_utc":published}
+                        t,record=max(available)
+                        shared_latest[key]={"value":record[0],"slot_start_utc":t,"recorded_at_utc":record[1],"source":record[2] if len(record)>2 else TEMPERATURE_SOURCE}
             return {"shared_temperature_latest":shared_latest,"seed_history":seed,"flag_bridged_quarters_40d":bridged,"latest_sample":sample,"latest_slot":slot,"today":day,"coverage_40d":coverage,
                     "latest_model":model,"latest_run":run,"core_calendar":self.core_status,
                     "room_coverage":self._room_coverage(cur,now)}
