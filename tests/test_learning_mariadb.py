@@ -30,7 +30,7 @@ class MariaDBIntegration(unittest.TestCase):
             c.execute("INSERT INTO ems_gpt_core_slot_calendar VALUES (%s,%s)",("core-quarter-test",START.replace(tzinfo=None)))
             for _ in range(2):
                 for statement in ((root/"schema.sql").read_text()+"\n"+(root/"history.sql").read_text()+"\n"+
-                                   (root/"history_recovery.sql").read_text()+"\n"+(root/"room_history.sql").read_text()+"\n"+(root/"weather_shadow.sql").read_text()+"\n"+(root/"shadow_forecasts.sql").read_text()+"\n"+(root/"core_trace_archive.sql").read_text()+"\n"+(root/"operation_power.sql").read_text()).split(";"):
+                                   (root/"history_recovery.sql").read_text()+"\n"+(root/"room_history.sql").read_text()+"\n"+(root/"weather_shadow.sql").read_text()+"\n"+(root/"shadow_forecasts.sql").read_text()+"\n"+(root/"core_trace_archive.sql").read_text()+"\n"+(root/"operation_power.sql").read_text()+"\n"+(root/"thermal_calibration.sql").read_text()).split(";"):
                     if statement.strip():c.execute(statement)
             c.execute("""CREATE TABLE ems_gpt_core_temperature_15 (
                 entity_id VARCHAR(255) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
@@ -49,6 +49,10 @@ class MariaDBIntegration(unittest.TestCase):
             replay_spec=(root/"core_trace_archive_grants.example.sql").read_text().replace(
                 "REPLACE_APP_HOST","%").replace("ON ems_gpt.","ON ems_gpt_hp_ci.")
             for statement in replay_spec.split(";"):
+                if statement.strip():c.execute(statement)
+            thermal_spec=(root/"thermal_calibration_grants.example.sql").read_text().replace(
+                "REPLACE_APP_HOST","%").replace("ON ems_gpt.","ON ems_gpt_hp_ci.")
+            for statement in thermal_spec.split(";"):
                 if statement.strip():c.execute(statement)
         cls.store=Store(DBConfig("127.0.0.1",3306,"ems_gpt_hp_ci","ems_gpt_hp_app",app_password,True))
 
@@ -69,6 +73,46 @@ class MariaDBIntegration(unittest.TestCase):
         self.assertIsNone(a.hourly(t,t+HOUR)[0]["cool_thermal_kwh"])
         for sql in ("UPDATE ems_gpt_hp_operation_energy SET energy_kwh=0",
                     "DELETE FROM ems_gpt_hp_operation_energy"):
+            with self.assertRaises(self.pymysql.MySQLError):
+                with self.store.connection() as conn,conn.cursor() as cur:cur.execute(sql)
+
+    def _delete_test_samples(self,start,end):
+        with self.admin.cursor() as cur:cur.execute("DELETE FROM ems_gpt_hp_samples WHERE minute_start_utc >=%s AND minute_start_utc <%s",(start.replace(tzinfo=None),end.replace(tzinfo=None)))
+
+    def test_thermal_archive_and_circuit_permissions(self):
+        from ems_gpt_hp.thermal_worker import ThermalStore
+        from ems_gpt_hp.thermal_calibration import evaluate
+        a=ThermalStore(self.store.connection);t=START+timedelta(days=100);q=timedelta(minutes=15);site='a'*64
+        rows={t:(0.,900,'b'*64),t+q:(120.,900,'c'*64)}
+        self.assertEqual(a.append_radiation(site,rows,t+2*q),2)
+        self.assertEqual(a.append_radiation(site,{t:(80.,900,'d'*64)},t+2*q),0)
+        self.assertEqual(a.radiation(site,t,t+2*q),rows)
+        report=evaluate([],{},t+q,40)
+        ident=a.append_run(site,report,t+2*q)
+        self.assertEqual(a.append_run(site,report,t+3*q),ident)
+        self.assertEqual(a.latest(site)['status'],'INSUFFICIENT_HISTORY')
+        self.assertIsNone(a.latest(site,accepted=True))
+        from test_thermal_calibration import series
+        raw,rad,end=series()
+        accepted=evaluate(raw,rad,end,40)
+        self.assertTrue(accepted['accepted'])
+        prior=a.append_run(site,accepted,t+3*q)
+        later=evaluate([],{},t+2*q,40)
+        a.append_run(site,later,t+4*q)
+        self.assertFalse(a.latest(site)['accepted'])
+        self.assertEqual(a.latest(site,accepted=True)['run_id'],prior)
+        # Exactly 15 real live minutes, half ROOM and half TANK, not missing
+        # values. A second partial quarter cannot masquerade as complete.
+        self.addCleanup(self._delete_test_samples,t,t+2*q)
+        for i,row in enumerate(minutes(t)):
+            if i>=7:row['threeway_valve_state']='TANK'
+            self.store.add_sample(row)
+        self.store.add_sample(minutes(t+q,n=1)[0])
+        p=a.minute_circuit(t,t+2*q)
+        self.assertEqual(set(p),{t});self.assertAlmostEqual(p[t],.06977*12*4*7/15)
+        for sql in ('UPDATE ems_gpt_hp_thermal_radiation_15 SET irradiance_w_m2=77',
+                    'DELETE FROM ems_gpt_hp_thermal_runs',
+                    'CREATE TABLE ems_gpt_hp_thermal_forbidden (id INT)'):
             with self.assertRaises(self.pymysql.MySQLError):
                 with self.store.connection() as conn,conn.cursor() as cur:cur.execute(sql)
 

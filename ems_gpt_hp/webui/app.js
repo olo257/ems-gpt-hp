@@ -270,10 +270,21 @@ function renderStatus(s){
   put("dayCoverage",day.expected_slots!==undefined?day.complete_slots+" / "+day.expected_slots:"—");
   $("dayProgress").style.width=(day.expected_slots?Math.min(100,100*day.complete_slots/day.expected_slots):0)+"%";
   put("seedQuarters",fmt(d.seed_history?.quarters,0));put("seedHours",fmt(d.seed_history?.hours,0));
-  put("learningStatus",label(run.status||s.learning));put("lastRun",date(run.finished_at_utc));put("trainingSlots",fmt(run.training_slots,0));put("hybridStatus",label(run.hybrid_status));put("physicalStatus",label(run.physical_status));put("acceptedModel",date(model.created_at_utc));
+  put("learningStatus",label(run.status||s.learning));put("lastRun",date(run.finished_at_utc));put("trainingSlots",fmt(run.training_slots,0));put("hybridStatus",label(run.hybrid_status));put("acceptedModel",date(model.created_at_utc));
   put("copCoverage",fmt(typeof metrics.coverage==="number"?metrics.coverage*100:null,1,"%"));put("copPoints",fmt(metrics.common_test_points,0));
   for(const [id,key] of [["copHybrid","hybrid"],["copRef","reference"],["copEmpirical","empirical"]])put(id,fmt(typeof metrics[key]?.mae_kw==="number"?metrics[key].mae_kw*1000:null,1,"W"));
   put("roomRmse",fmt(run.house_pilot?.room_rmse_c,3,"°C"));
+  const th=s.thermal_calibration||{},tr=th.latest||{},ta=th.accepted||{},tp=ta.parameters||{};
+  const thermalLabels={STALE:"Kontrola nieświeża",DISABLED:"Wyłączona",LOCATION_NOT_ENABLED:"Włącz archiwum pogody z właściwą lokalizacją",UNAVAILABLE:"Brak dostępu do danych / schematu",WAITING:"Oczekiwanie",MISSING_RADIATION:"Brak promieniowania",INSUFFICIENT_HISTORY:"Za krótka historia",INSUFFICIENT_VALID_HISTORY:"Za mało poprawnych par",UNIDENTIFIABLE_PARAMETERS:"Nieidentyfikowalne parametry",INSUFFICIENT_HOLDOUT:"Za mało pełnych bloków walidacji",UNSTABLE_HOLDOUT:"Niestabilna symulacja",HOLDOUT_REJECTED:"Walidacja odrzucona",RESEARCH_ACCEPTED:"Zaakceptowana badawczo"};
+  put("thermalLast",date(tr.finished_at_utc));put("thermalResult",thermalLabels[tr.status||th.state]||"—");
+  put("physicalStatus",thermalLabels[tr.status||th.state]||label(run.physical_status));
+  put("thermalSource",th.source?"Open-Meteo · satelita (W/m²)":"—");
+  put("thermalCoverage",th.expected_quarters==null?"—":fmt(th.radiation_quarters,0)+" / "+fmt(th.expected_quarters,0));
+  put("thermalTrain",fmt(tr.training_pairs,0));put("thermalInput",fmt(tr.heat_input_quarters,0));put("thermalMinute",fmt(tr.minute_circuit_quarters,0));
+  put("thermalError",th.error_code||th.archive_error||(th.state==="IDLE"?"Brak":"—"));put("thermalAccepted",date(ta.finished_at_utc));
+  for(const [id,key,digits,unit] of [["thermalLoss","loss_kw_k",3,"kW/K"],["thermalCapacity","room_capacity_kwh_k",2,"kWh/K"],["thermalDelay","floor_delay_h",1,"h"],["thermalWind","wind_loss_kw_k_per_kmh",4,"kW/K/(km/h)"],["thermalSolar","solar_gain_kw_per_kwm2",2,"kW/(kW/m²)"],["thermalGain","internal_gain_kw",2,"kW"]])put(id,fmt(tp[key],digits,unit));
+  for(const h of [6,12,24]){const v=tr.validation?.[h]||{};for(const [id,key,digits] of [["thermalBlocks","blocks",0],["thermalRmse","rmse_c",3],["thermalBase","persistence_rmse_c",3],["thermalMax","max_abs_c",3],["thermalEnd","terminal_mae_c",3]])put(id+h,fmt(v[key],digits));}
+
   put("core",label(d.core_calendar));put("qTotal",fmt(cov.n,0));put("qFull",fmt(Number.isFinite(cov.full_slots)?cov.full_slots:Number(cov.full_slots??NaN),0));put("qLinked",fmt(Number.isFinite(cov.linked_slots)?cov.linked_slots:Number(cov.linked_slots??NaN),0));put("presentCount",sample.numeric_present!==undefined?sample.numeric_present+" / "+(sample.quality?.numeric_expected??14)+" poprawnych pól liczbowych":"Brak próbki");
   const list=$("issues");list.replaceChildren();const problems=Object.entries(sample.quality?.issues||{});
   if(!problems.length){const li=document.createElement("li");li.textContent=sample.numeric_present===undefined?"Brak danych":"Brak zgłoszonych problemów w ostatnim odczycie";list.append(li)}

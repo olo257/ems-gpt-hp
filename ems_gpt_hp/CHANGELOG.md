@@ -1,3 +1,10 @@
+## 0.5.20
+
+- Opt-in independent thermal research worker and separate immutable historical irradiance archive (Open-Meteo satellite native interval means, no PV or forecast substitution).
+- Effective energy-balanced delay model for room heat loss, room thermal capacity and hydronic/floor heat release; canonical quarter temperatures and signed ROOM power, including strict full-minute attribution of CO/CWU transitions.
+- Chronological 80/20 fit, physically plausible/identifiable parameters, conditional independent 6/12/24 h validation vs persistence; failed fits preserve previously accepted research results. No promotion or actuator.
+- New learning panel with coverage, result, accepted parameters and validation metrics. Optional two-table DBA schema and exact SELECT/INSERT grants; disabled until explicitly enabled.
+
 ## 0.5.19
 
 - Collector: bounded retries of transient HA API errors in the original minute, with fixed diagnostic codes and no exception text. The 35s poll-start and 50s capture deadlines remain enforced.
