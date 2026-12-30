@@ -1,5 +1,7 @@
 ## 0.5.18
 
+- Monitor: one mutually exclusive real-time HP mode card (CO, CWU, COOL, defrost, idle/unknown); fresh mode-specific power and COP/EER, total electric draw for defrost, hydraulic circuit CO/CWU from the three-way valve and separately reported electrical channel, signed water-side thermal estimate (not a meter).
+
 - Forecast UI: readable and consistent names for A, B, C, C+, separate historical references and conditional hybrid COP model; same-batch archived comparison chart, explicit quarter-energy units, coverage and source status.
 
 - Wykonanie HP: three comparable local-day CO/CWU/COOL tables for a common closed 168-hour window, historical CO electrical forecast, measured electrical/thermal energy, COP/EER and independent coverage; explicitly missing unsupported forecast channels.

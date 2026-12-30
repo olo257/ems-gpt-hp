@@ -33,13 +33,16 @@
       <div class="metrics monitor-metrics">
         <article class="card kpi" id="legacyRoomCard" hidden><span>Temperatura salonu · tryb dotychczasowy</span><strong id="room">—</strong><small>°C</small><span class="reading-note" id="roomStatus">Brak odczytu</span></article>
         <article class="card kpi" id="legacyOutdoorCard" hidden><span>Temperatura zewnętrzna · tryb dotychczasowy</span><strong id="outdoor">—</strong><small>°C</small></article>
-        <article class="card kpi"><span>Moc cieplna CO</span><strong id="heat">—</strong><small>kW</small></article>
-        <article class="card kpi"><span>Moc elektryczna CO</span><strong id="electric">—</strong><small>kW</small></article>
-        <article class="card kpi"><span>Moc elektryczna CWU</span><strong id="dhwPower">—</strong><small>kW</small></article>
-        <article class="card kpi"><span>Moc cieplna CWU</span><strong id="dhwThermalPower">—</strong><small>kW</small></article>
-        <article class="card kpi"><span>Moc elektryczna chłodzenia</span><strong id="coolElectricPower">—</strong><small>kW</small></article>
-        <article class="card kpi"><span>Moc chłodnicza</span><strong id="coolThermalPower">—</strong><small>kW</small></article>
-        <article class="card kpi"><span>Odszranianie</span><strong id="defrostNow">—</strong></article>
+        <article class="card hp-live" id="hpLiveCard" data-mode="UNKNOWN" aria-labelledby="hpLiveTitle">
+          <div class="hp-live-head"><h2 id="hpLiveTitle">Pompa ciepła · aktualny tryb</h2><strong id="hpLiveMode" role="status">Oczekiwanie na odczyt</strong></div>
+          <div class="hp-live-values">
+            <div><span>Moc elektryczna (EE)</span><strong id="hpLiveElectric">—</strong><small>kW</small></div>
+            <div><span id="hpLiveThermalLabel">Moc cieplna / chłodnicza</span><strong id="hpLiveThermal">—</strong><small>kW</small></div>
+            <div><span id="hpLiveEfficiencyLabel">COP / EER</span><strong id="hpLiveEfficiency">—</strong></div>
+          </div>
+          <p id="hpLiveDefrostSource" class="hp-live-source" hidden></p>
+          <p id="hpLiveNote" class="footnote" role="status">Odczyt chwilowy z HASS, niezależny od historii MariaDB.</p>
+        </article>
       </div>
 
 
@@ -57,7 +60,7 @@
           </div>
           <canvas id="energyChart" aria-label="CO, CWU i chłodzenie: energia godzinowa w kWh; odszranianie: słupki minut na prawej osi"></canvas>
           <p id="operationPowerStatus" role="status">Oczekiwanie na statystyki Recorder.</p>
-          <p class="footnote">Wspólna oś czasu: energia na lewej osi (kWh), zaobserwowany czas odszraniania na prawej (0–60 min). CWU i chłodzenie: statystyki godzinowe Recorder HA z MariaDB. Brak pomiaru to przerwa, nie zero. Energia odszraniania nie jest osobno mierzona.</p>
+          <p class="footnote">Wspólna oś czasu: energia na lewej osi (kWh), zaobserwowany czas odszraniania na prawej (0–60 min). CWU i chłodzenie: statystyki godzinowe Recorder HA z MariaDB. Brak pomiaru to przerwa, nie zero. Słupki odszraniania pokazują czas; osobne rozliczenie energii odszraniania nie jest jeszcze archiwizowane.</p>
           <p id="historyEmpty" class="empty">Oczekiwanie na dane.</p>
         </article>
         <article class="card">
@@ -80,7 +83,6 @@
             <div><dt>Zasilanie / powrót</dt><dd id="water">—</dd></div>
             <div><dt>Sprężarka</dt><dd id="freq">—</dd></div>
             <div><dt>Przepływ</dt><dd id="flow">—</dd></div>
-            <div><dt>Tryb ostatniego kwadransa</dt><dd id="mode">—</dd></div>
             <div><dt>Ostatni zapis</dt><dd id="lastSample">—</dd></div>
           </dl>
         </article>

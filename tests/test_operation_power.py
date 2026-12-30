@@ -44,7 +44,7 @@ class OperationPowerTests(TestCase):
         def request(token,url,body):
             calls.append((url,body))
             return {"service_response":{"statistics":{}}}
-        def state(token,mapping):
+        def state(token,mapping,**kwargs):
             return [{"entity_id":eid,"state":"0","attributes":{"unit_of_measurement":"kW"}}
                     for eid in CHANNELS.values()]
         report=OperationPower("test",{},request=request,state_reader=state)

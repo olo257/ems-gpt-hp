@@ -233,9 +233,7 @@ function renderStatus(s){
   put("roomRecoveryChecked",date(s.room_recovery_checked_utc));put("roomRecoveryError",s.room_recovery_error_code||"Brak");
   put("roomRecoveryMissing",fmt(s.room_recovery_unrecoverable,0));put("roomRecoveryPending",fmt(s.room_recovery_pending,0));
   const deferred=sample.quality?.deferred_channels||[];
-  for(const k of ["outdoor","heat","electric"])put(k,fmt(deferred.includes(k)?null:sample[k],k==="heat"||k==="electric"?2:1));
-  put("dhwPower",fmt(deferred.includes("dhw")?null:sample.dhw,2));
-  put("defrostNow",sample.defrosting_state==="ON"?"Aktywne":sample.defrosting_state==="OFF"?"Nieaktywne":"—");
+  put("outdoor",fmt(deferred.includes("outdoor")?null:sample.outdoor,1));
   // A held valid HA room state can be learning input without a new Zigbee report.
   const room=sample.quality?.room_report;
   const validRoom=room&&typeof room.value_c==="number"&&Number.isFinite(room.value_c)&&
@@ -250,7 +248,7 @@ function renderStatus(s){
     ((expired||held)?" · "+Math.floor(room.age_seconds/60)+" min temu":"")+
     (expired?" · nie do uczenia":""):sample.room==null?"Brak odczytu":"Pomiar");
 
-  put("water",fmt(sample.outlet,1)+" / "+fmt(sample.inlet,1)+" °C");put("freq",fmt(sample.freq,0,"Hz"));put("flow",fmt(sample.flow,1,"l/min"));put("mode",label(q.mode));put("lastSample",date(sample.captured_at_utc));
+  put("water",fmt(sample.outlet,1)+" / "+fmt(sample.inlet,1)+" °C");put("freq",fmt(sample.freq,0,"Hz"));put("flow",fmt(sample.flow,1,"l/min"));put("lastSample",date(sample.captured_at_utc));
   put("dayElectric",fmt(day.known_co_electric_kwh,2,"kWh"));put("dayHeat",fmt(day.known_co_thermal_kwh,2,"kWh"));put("dayDhw",fmt(day.dhw_electric_kwh,2,"kWh"));put("dayCop",fmt(day.cop,2));
   put("dayCoverage",day.expected_slots!==undefined?day.complete_slots+" / "+day.expected_slots:"—");
   $("dayProgress").style.width=(day.expected_slots?Math.min(100,100*day.complete_slots/day.expected_slots):0)+"%";
@@ -374,6 +372,31 @@ function renderStatus(s){
   renderAnalysis(s.core_settlement_analysis||{});
 
 }
+const HP_LIVE_MODES={HEAT:"CO",DHW:"CWU",COOL:"Chłodzenie (COOL)",DEFROST:"Odszranianie",IDLE:"Postój",UNKNOWN:"Tryb nieznany"};
+function renderInstantPower(data,failed=false){
+  const mode=Object.hasOwn(HP_LIVE_MODES,data?.mode)?data.mode:"UNKNOWN",defrost=mode==="DEFROST",idle=mode==="IDLE";
+  $("hpLiveCard").dataset.mode=mode;
+  put("hpLiveMode",failed?"Odczyt niedostępny":HP_LIVE_MODES[mode]);
+  put("hpLiveElectric",fmt(data?.electric_kw,3));
+  put("hpLiveThermalLabel",defrost?"Moc cieplna obiegu (szacunek)":mode==="COOL"?"Moc chłodnicza":mode==="HEAT"||mode==="DHW"?"Moc cieplna":"Moc cieplna / chłodnicza");
+  put("hpLiveThermal",fmt(data?.thermal_kw,3));
+  put("hpLiveEfficiencyLabel",mode==="COOL"?"EER":mode==="HEAT"||mode==="DHW"?"COP":"COP / EER");
+  put("hpLiveEfficiency",defrost||idle?"Nie dotyczy":fmt(data?.efficiency,2));
+  $("hpLiveDefrostSource").hidden=!defrost;
+  const hydraulic=data?.defrost_heat_source==="CO"?"CO":data?.defrost_heat_source==="CWU"?"CWU":"Nieznane";
+  const channels=Array.isArray(data?.defrost_electric_channels)?data.defrost_electric_channels.join(" + ")||"Brak dodatniego poboru":"Nieznany";
+  put("hpLiveDefrostSource","Źródło ciepła (obieg): "+hydraulic+" · kanał raportowania EE: "+channels);
+  const source=defrost?(data?.electric_source==="HP_TOTAL"?"EE: całkowity pobór HP":data?.electric_source==="CHANNEL_SUM"?"EE: suma trzech kanałów":"EE: brak potwierdzonego pomiaru")+
+    " · moc cieplna: "+(data?.thermal_source==="WATER_PROXY"?"szacunek z przepływu i różnicy temperatur; znak ujemny oznacza pobór ciepła z obiegu":"brak danych do oszacowania")+
+    " · COP/EER nie dotyczy odszraniania":idle?"Brak aktywnego trybu pracy":mode==="UNKNOWN"?"Brak świeżych lub jednoznacznych danych trybu":"COP/EER = moc cieplna lub chłodnicza / moc elektryczna";
+  put("hpLiveNote",failed?"Nie udało się odczytać bieżącej telemetrii.":source+(data?.checked_at_utc?" · odczyt "+date(data.checked_at_utc):""));
+}
+let instantRequest=0;
+async function refreshInstant(){
+  const mine=++instantRequest;
+  try{const r=await get("instant-power");if(mine===instantRequest)renderInstantPower(r)}
+  catch{if(mine===instantRequest)renderInstantPower(null,true)}
+}
 async function refresh(){
   const mine=++generation;
   try{const s=await get("status");if(mine!==generation)return;renderStatus(s);
@@ -382,8 +405,6 @@ async function refresh(){
     history=results[0].status==="fulfilled"?results[0].value.rows||[]:[];
     const op=results[2].status==="fulfilled"?results[2].value:null;
     operationHistory=op?.rows||[];
-    const current=op?.current||{};
-    for(const [id,key] of [["dhwPower","dhw_electric_kwh"],["dhwThermalPower","dhw_thermal_kwh"],["coolElectricPower","cool_electric_kwh"],["coolThermalPower","cool_thermal_kwh"]])put(id,fmt(current[key],2));
     put("operationPowerStatus",op?"MariaDB · archiwum Recorder HA · "+date(op.start_utc)+" – "+date(op.end_utc)+" · tylko zamknięte godziny":"Statystyki CWU/chłodzenia niedostępne");
     const f=results[1].status==="fulfilled"?results[1].value:{batch:null,steps:[]};
     renderForecastBatch(f,results[1].status!=="fulfilled");
@@ -392,9 +413,9 @@ async function refresh(){
     if(!$("forecast").classList.contains("hidden"))loadShadowForecast();
   }catch(e){if(mine!==generation)return;connected=false;renderStatus({version:"?",database:"READ_UNAVAILABLE",continuity_status:"READ_ERROR"});clearData()}
 }
-for(const button of document.querySelectorAll("[data-tab]"))button.addEventListener("click",()=>{for(const other of document.querySelectorAll("[data-tab]")){const selected=other===button;other.classList.toggle("active",selected);other.setAttribute("aria-selected",String(selected));$(other.dataset.tab).classList.toggle("hidden",!selected)}draw();if(button.dataset.tab==="operations"){loadExecution()}if(button.dataset.tab==="forecast"){loadShadowForecast()}});
+for(const button of document.querySelectorAll("[data-tab]"))button.addEventListener("click",()=>{for(const other of document.querySelectorAll("[data-tab]")){const selected=other===button;other.classList.toggle("active",selected);other.setAttribute("aria-selected",String(selected));$(other.dataset.tab).classList.toggle("hidden",!selected)}draw();if(button.dataset.tab==="operations"){loadExecution()}if(button.dataset.tab==="forecast"){loadShadowForecast()}if(button.dataset.tab==="monitor"){refreshInstant()}});
 for(const button of document.querySelectorAll("[data-hours]"))button.addEventListener("click",()=>{hours=Number(button.dataset.hours);for(const b of document.querySelectorAll("[data-hours]"))b.classList.toggle("active",b===button);refresh()});
-window.addEventListener("resize",draw);refresh();setInterval(refresh,30000);
+window.addEventListener("resize",draw);refresh();refreshInstant();setInterval(refresh,30000);setInterval(()=>{if(!$("monitor").classList.contains("hidden"))refreshInstant()},20000);
 
 
 const executionTables={co:"executionCoDays",dhw:"executionDhwDays",cool:"executionCoolDays"};

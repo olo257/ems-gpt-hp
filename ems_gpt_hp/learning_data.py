@@ -65,13 +65,16 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):
         raise ValueError("HA redirect denied")
 
-def get_states(token,mapping,*,skip=frozenset()):
+def get_states(token,mapping,*,skip=frozenset(),extra_entities=()):
     """Fixed read-only HA template evaluation; never call a service or state-write endpoint.
     Rendering the state object avoids stale serialized last_reported timestamps.
     """
     if not token:
         raise ValueError("Supervisor token missing")
-    ids=json.dumps([v for k,v in validate_entities(mapping).items() if k not in skip],ensure_ascii=True)
+    extra=tuple(extra_entities)
+    if len(extra)>16 or any(not isinstance(e,str) or not e.startswith("sensor.") or not ENTITY_PATTERN.fullmatch(e) for e in extra):
+        raise ValueError("invalid extra read-only telemetry entities")
+    ids=json.dumps(list(dict.fromkeys([v for k,v in validate_entities(mapping).items() if k not in skip]+list(extra))),ensure_ascii=True)
     template=("{% set ns = namespace(rows=[]) %}{% for eid in "+ids+
         " %}{% set s = states[eid] %}{% if s is defined and s is not none %}"
         "{% set ns.rows = ns.rows + [{'entity_id':eid,'state':s.state,"

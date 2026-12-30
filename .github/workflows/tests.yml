@@ -144,6 +144,7 @@ jobs:
       - run: node tests/test_operation_chart.cjs
       - run: node tests/test_execution_ui.cjs
       - run: node tests/test_forecast_ui.cjs
+      - run: node tests/test_instant_ui.cjs
   webui:
     name: WebUI desktop/mobile
     runs-on: ubuntu-24.04

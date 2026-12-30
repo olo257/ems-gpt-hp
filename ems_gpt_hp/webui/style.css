@@ -38,3 +38,18 @@
 @media(max-width:460px){#energyChart{height:255px}}
 
 .legend .model-cplus{background:var(--defrost)}
+
+.hp-live{grid-column:1/-1;border-left:4px solid var(--line);min-width:0}
+.hp-live[data-mode="HEAT"]{border-left-color:var(--co)}
+.hp-live[data-mode="DHW"]{border-left-color:var(--dhw)}
+.hp-live[data-mode="COOL"]{border-left-color:var(--cool)}
+.hp-live[data-mode="DEFROST"]{border-left-color:var(--defrost)}
+.hp-live-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.hp-live-head strong{font-size:clamp(20px,3vw,30px);line-height:1.2}
+.hp-live-values{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.hp-live-values>div{background:var(--bg);border:1px solid var(--line);padding:12px;border-radius:10px;min-width:0}
+.hp-live-values span{display:block;color:var(--muted);font-size:13px}
+.hp-live-values strong{display:inline-block;font-size:clamp(18px,3vw,30px);font-variant-numeric:tabular-nums;overflow-wrap:anywhere;line-height:1.3}
+.hp-live-values small{margin-left:5px;color:var(--muted)}
+.hp-live .hp-live-source{margin:12px 0 0;color:var(--text);font-weight:550}
+@media(max-width:520px){.hp-live-values{grid-template-columns:1fr}.hp-live-values>div{padding:9px 12px}.hp-live-values strong{font-size:22px}}
