@@ -73,6 +73,8 @@ class BrowserSmoke(unittest.TestCase):
         store.hourly.return_value=[dict(hour_start_utc=START+timedelta(hours=i),co_electric_kwh=1.2+i*.03,
           co_thermal_kwh=4.2+i*.06,room_c=21,supply_c=32,outdoor_c=-3) for i in range(24)]
         store.forecast_view.return_value=dict(batch=None,steps=[])
+        store.operation_rows.return_value=([],[],[])
+        store.forecast_quarters.return_value=[]
         store.temperature_view.return_value=dict(contract="CORE_TEMPERATURE_VIEW_V1",status="LEGACY",
             recovery_status="NOT_APPLICABLE",expected_quarters=0,channels={},quarters=[])
         server=ThreadingHTTPServer(("127.0.0.1",0),make_handler(store,s,TZ,allowed_ip="127.0.0.1",clock=lambda:START))
@@ -190,6 +192,9 @@ class BrowserSmoke(unittest.TestCase):
                         quarters=[dict(slot_start_utc=slot,room=reading(21.3,slot),outdoor=None)])
                     page.reload()
                     page.wait_for_function("document.getElementById('stRoomValue').textContent.includes('21,30')")
+                    self.assertFalse(page.locator("#sharedTemperaturePanel").is_visible())
+                    page.locator("[data-tab=\'temperatures\']").click()
+                    self.assertTrue(page.locator("#sharedTemperaturePanel").is_visible())
                     self.assertIn("różnych kwadransów",page.locator("#stStatus").inner_text())
                     self.assertIn("opóźniony",page.locator("#stOutdoorSlot").inner_text())
                     self.assertIn("Brak",page.locator("#stRows").inner_text())

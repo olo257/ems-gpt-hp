@@ -1,3 +1,7 @@
+## 0.5.16
+
+- Separate temperature tab; read-only 48-hour research preview and 168-hour CWU/defrost coverage; extended shadow daily table and explicit settlement version compatibility.
+
 ## 0.5.15
 - Jednolity panel wspólnych temperatur Core/HP: źródło, czas kwadransa i jego publikacji, pokrycie 24 h, osobne luki i opóźnione zapisy dla obu czujników.
 - Nowy GET /api/temperatures, tylko SELECT z istniejącej tabeli. Brak uprawnień odróżniony od rzeczywistych luk; bez starych wartości udających aktualne.

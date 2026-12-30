@@ -21,6 +21,8 @@
     <div id="notice" role="status" class="notice">Łączenie z aplikacją…</div>
     <div class="tabs" aria-label="Widoki">
       <button data-tab="monitor" class="active" aria-selected="true">Monitor</button>
+      <button data-tab="temperatures" aria-selected="false">Temperatury</button>
+      <button data-tab="operations" aria-selected="false">CWU i odszranianie</button>
       <button data-tab="model" aria-selected="false">Uczenie i COP</button>
       <button data-tab="forecast" aria-selected="false">Prognoza</button>
       <button data-tab="economics" aria-selected="false">Ekonomika</button>
@@ -34,33 +36,7 @@
         <article class="card kpi"><span>Moc cieplna CO</span><strong id="heat">—</strong><small>kW</small></article>
         <article class="card kpi"><span>Moc elektryczna CO</span><strong id="electric">—</strong><small>kW</small></article>
       </div>
-<section class="card shared-temp" id="sharedTemperaturePanel" aria-labelledby="stTitle">
-  <h2 id="stTitle">Wspólne temperatury · 15 min</h2>
-  <p id="stStatus" role="status" class="st-state">Oczekiwanie na odczyt…</p>
-  <div class="st-grid">
-    <article class="st-tile">
-      <h3>Salon</h3><strong id="stRoomValue">—</strong>
-      <p id="stRoomSlot">Brak odczytu</p><p id="stRoomPublished">—</p>
-      <p id="stRoomEntity" class="st-muted">—</p>
-      <p id="stRoomCoverage">—</p><p id="stRoomLate">—</p>
-    </article>
-    <article class="st-tile">
-      <h3>Temperatura zewnętrzna</h3><strong id="stOutdoorValue">—</strong>
-      <p id="stOutdoorSlot">Brak odczytu</p><p id="stOutdoorPublished">—</p>
-      <p id="stOutdoorEntity" class="st-muted">—</p>
-      <p id="stOutdoorCoverage">—</p><p id="stOutdoorLate">—</p>
-    </article>
-  </div>
-  <p id="stRecovery" class="st-state">Odzyskiwanie: —</p>
-  <p id="stWindow" class="st-muted">—</p>
-  <p id="stSource" class="st-muted">Źródło: Core · Recorder HA · średnia ważona czasem</p>
-  <div class="st-table-wrap"><table class="st-table">
-    <caption>Ostatnie zamknięte kwadranse (początek przedziału)</caption>
-    <thead><tr><th scope="col">Czas lokalny</th><th scope="col">Salon (°C)</th><th scope="col">Zewnętrzna (°C)</th></tr></thead>
-    <tbody id="stRows"><tr><td colspan="3">Oczekiwanie na dane</td></tr></tbody>
-  </table></div>
-  <p class="st-muted">Odczyt po zamknięciu kwadransa z 2-minutowym buforem. Niezmienna, potwierdzona temperatura nie jest luką. Opóźniony zapis: ponad 15 minut po zamknięciu.</p>
-</section>
+
 
       <div class="layout">
         <article class="card chart-card">
@@ -88,10 +64,7 @@
         </article>
       </div>
       <div class="layout">
-        <article class="card chart-card"><h2>Temperatury godzinowe</h2><p>Po aktywacji wspólnego zapisu salon i zewnętrzna: średnie z czterech potwierdzonych kwadransów. Brak nie jest zerem.</p>
-          <div class="legend"><span><i class="teal"></i> Salon</span><span><i class="blue"></i> Zasilanie</span><span><i class="amber"></i> Zewnętrzna</span></div>
-          <canvas id="temperatureChart" aria-label="Wykres temperatur"></canvas>
-        </article>
+        
         <article class="card"><h2>Aktualny odczyt</h2>
           <dl class="stats">
             <div><dt>Zasilanie / powrót</dt><dd id="water">—</dd></div>
@@ -104,7 +77,39 @@
       </div>
     </section>
 
-    <section id="model" class="page hidden">
+    <section id="temperatures" class="page hidden"><section class="card shared-temp" id="sharedTemperaturePanel" aria-labelledby="stTitle">
+  <h2 id="stTitle">Wspólne temperatury · 15 min</h2>
+  <p id="stStatus" role="status" class="st-state">Oczekiwanie na odczyt…</p>
+  <div class="st-grid">
+    <article class="st-tile">
+      <h3>Salon</h3><strong id="stRoomValue">—</strong>
+      <p id="stRoomSlot">Brak odczytu</p><p id="stRoomPublished">—</p>
+      <p id="stRoomEntity" class="st-muted">—</p>
+      <p id="stRoomCoverage">—</p><p id="stRoomLate">—</p>
+    </article>
+    <article class="st-tile">
+      <h3>Temperatura zewnętrzna</h3><strong id="stOutdoorValue">—</strong>
+      <p id="stOutdoorSlot">Brak odczytu</p><p id="stOutdoorPublished">—</p>
+      <p id="stOutdoorEntity" class="st-muted">—</p>
+      <p id="stOutdoorCoverage">—</p><p id="stOutdoorLate">—</p>
+    </article>
+  </div>
+  <p id="stRecovery" class="st-state">Odzyskiwanie: —</p>
+  <p id="stWindow" class="st-muted">—</p>
+  <p id="stSource" class="st-muted">Źródło: Core · Recorder HA · średnia ważona czasem</p>
+  <div class="st-table-wrap"><table class="st-table">
+    <caption>Ostatnie zamknięte kwadranse (początek przedziału)</caption>
+    <thead><tr><th scope="col">Czas lokalny</th><th scope="col">Salon (°C)</th><th scope="col">Zewnętrzna (°C)</th></tr></thead>
+    <tbody id="stRows"><tr><td colspan="3">Oczekiwanie na dane</td></tr></tbody>
+  </table></div>
+  <p class="st-muted">Odczyt po zamknięciu kwadransa z 2-minutowym buforem. Niezmienna, potwierdzona temperatura nie jest luką. Opóźniony zapis: ponad 15 minut po zamknięciu.</p>
+</section><article class="card chart-card"><h2>Temperatury godzinowe</h2><p>Po aktywacji wspólnego zapisu salon i zewnętrzna: średnie z czterech potwierdzonych kwadransów. Brak nie jest zerem.</p>
+          <div class="legend"><span><i class="teal"></i> Salon</span><span><i class="blue"></i> Zasilanie</span><span><i class="amber"></i> Zewnętrzna</span></div>
+          <canvas id="temperatureChart" aria-label="Wykres temperatur"></canvas>
+        </article></section>
+<section id="operations" class="page hidden"><article class="card analysis-table-card"><h2>CWU i odszranianie · ostatnie 168 h</h2><p id="operationsStatus" role="status">Otwórz zakładkę, aby pobrać dane.</p><button id="operationsRefresh">Odśwież</button>
+<div class="analysis-table-wrap"><table class="analysis-table"><thead><tr><th>Dzień lokalny</th><th>CWU (kWh)</th><th>Pokrycie CWU</th><th>Odszranianie (min)</th><th>Pokrycie odszraniania</th></tr></thead><tbody id="operationsDays"></tbody></table></div><p class="footnote">* Niepełna doba. Minuty odszraniania z kompletnych kwadransów live; brak danych nie jest zerem. Nie jest to pomiar energii odszraniania ani liczba cykli.</p></article></section>
+<section id="model" class="page hidden">
       <div class="layout">
         <article class="card">
           <h2>Status uczenia</h2>
@@ -133,7 +138,7 @@
       </div>
     </section>
 
-    <section id="forecast" class="page hidden">
+    <section id="forecast" class="page hidden"><article class="card chart-card"><h2>Prognoza orientacyjna · 48 h</h2><p>Średnia CO z odpowiadających kwadransów lokalnych ostatnich 7 dni; minimum 3 dni z pomiarem. Badawcza, bez sterowania i bez zapisu do archiwum A/B/C.</p><button id="previewRun">Oblicz prognozę z dostępnej historii</button><p id="previewStatus" role="status">Nie obliczono.</p><canvas id="previewChart" aria-label="Orientacyjna prognoza CO"></canvas></article>
       <article class="card chart-card">
         <div class="card-head"><div><h2>Prognoza badawcza CO · 48 godzin</h2><p>Model kwadransowy na danych przeszłych (192 sloty); bez wysyłania planu do Core.</p></div><span class="pill" id="forecastStatus">—</span></div>
         <div class="legend"><span><i class="teal"></i> Kandydat HP</span><span><i class="amber"></i> Historyczne proxy Core</span><span><i class="blue"></i> Średnia 24 h</span></div>
@@ -297,7 +302,7 @@
         <h2>Dni lokalne</h2>
         <div class="analysis-table-wrap" tabindex="0" aria-label="Tabela rozliczeń dni lokalnych">
           <table class="analysis-table">
-            <thead><tr><th>Dzień</th><th>Pokrycie</th><th>Pomiary (zł)</th><th>Plan (zł)</th><th>Różnica (zł)</th><th>CO/chł. pom. / prog. (kWh)</th></tr></thead>
+            <thead><tr><th>Dzień</th><th>Pokrycie</th><th>Pomiary (zł)</th><th>Plan (zł)</th><th>Różnica (zł)</th><th>CO/chł. pom. / prog. (kWh)</th><th>CWU (kWh)</th><th>Import pom. / plan (kWh)</th><th>Eksport pom. / plan (kWh)</th><th>Brak kwadransów</th></tr></thead>
             <tbody id="analysisDays"></tbody>
           </table>
         </div>

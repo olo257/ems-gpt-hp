@@ -42,6 +42,16 @@ def fixture(case=None, index=0):
     return h,samples,processes,trace
 
 class SettlementTests(unittest.TestCase):
+    def test_settlement_explicit_core_version_compatibility(self):
+        for version in ("0.41.8","0.41.9","0.41.10","0.41.11"):
+            p=payload()
+            p["runtime_provenance"]["app_version"]=version
+            self.assertEqual(verified_trace(raw(p),ATTEMPT,RUN)["core_version"],version)
+        p=payload()
+        p["runtime_provenance"]["app_version"]="0.41.99"
+        with self.assertRaisesRegex(Missing,"UNSUPPORTED_CORE"):
+            verified_trace(raw(p),ATTEMPT,RUN)
+
     def test_sign_separated_and_signed_tariff(self):
         h,s,p,t=fixture()
         e=reconcile(h,s,p,t)

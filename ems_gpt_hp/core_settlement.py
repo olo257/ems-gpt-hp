@@ -16,6 +16,9 @@ from .core_publication_evidence import linked_entry, runtime_status
 from .core_published_rows import verify_rows, FIELDS
 from .core_trace_audit import audit_call
 from .core_economic_replay import SUPPORTED
+
+# Settlement only: unchanged V1 trace and independent evidence validation.
+SETTLEMENT_SUPPORTED = SUPPORTED | {"0.41.9", "0.41.10", "0.41.11"}
 from .learning_store import Store
 from .weather_shadow import now, sql, utc, read_utc
 
@@ -77,7 +80,7 @@ def verified_trace(raw, attempt, run):
     need(raw is not None, "TRACE_NOT_ARCHIVED")
     need(inspect_trace(raw,attempt,run)["trace_quality"]=="INPUT_EVIDENCE_PRESENT","INCOMPLETE_TRACE")
     p=_strict_json(raw)
-    need(runtime_status(p)=="DECLARED_FINGERPRINT" and p["runtime_provenance"]["app_version"] in SUPPORTED,
+    need(runtime_status(p)=="DECLARED_FINGERPRINT" and p["runtime_provenance"]["app_version"] in SETTLEMENT_SUPPORTED,
          "UNSUPPORTED_CORE")
     corrected=_stage(p["stages"],"HP_ENERGY_INPUT")["rows"]
     stamps=_grid(corrected)

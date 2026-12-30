@@ -584,6 +584,16 @@ class Store:
                 live,seed,recovered=(overlay_quarters(rows,canonical,self.shared_from) for rows in (live,seed,recovered))
             return select_rows(live,seed,recovered)
 
+    def operation_rows(self,end):
+        """Read independent channel sources without CO/temperature selection."""
+        start=aware(end)-timedelta(days=7)
+        with self.connection() as conn,conn.cursor() as cur:
+            cur.execute("SELECT * FROM "+PREFIX+"slot_15 WHERE slot_start_utc >=%s AND slot_start_utc <%s ORDER BY slot_start_utc",(sqltime(start),sqltime(end)))
+            live=list(cur.fetchall())
+            seed=self._history(cur,"history_15","slot_start_utc",start,end,QUARTER_SOURCES)
+            recovered=self._history(cur,"history_15_recovery","slot_start_utc",start,end,QUARTER_SOURCES)
+            return live,seed,recovered
+
     def hourly(self,end,hours):
         if not 1<=hours<=2160:raise ValueError("history range")
         start=aware(end)-timedelta(hours=hours)
