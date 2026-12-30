@@ -81,7 +81,7 @@ class MariaDBIntegration(unittest.TestCase):
 
     def test_thermal_archive_and_circuit_permissions(self):
         from ems_gpt_hp.thermal_worker import ThermalStore
-        from ems_gpt_hp.thermal_calibration import evaluate
+        from ems_gpt_hp.thermal_calibration import evaluate, FireplaceSettings, FIREPLACE_CONTRACT
         a=ThermalStore(self.store.connection);t=START+timedelta(days=100);q=timedelta(minutes=15);site='a'*64
         rows={t:(0.,900,'b'*64),t+q:(120.,900,'c'*64)}
         self.assertEqual(a.append_radiation(site,rows,t+2*q),2)
@@ -101,6 +101,12 @@ class MariaDBIntegration(unittest.TestCase):
         a.append_run(site,later,t+4*q)
         self.assertFalse(a.latest(site)['accepted'])
         self.assertEqual(a.latest(site,accepted=True)['run_id'],prior)
+        fireplace=evaluate([],{},t+q,40,fireplace=FireplaceSettings(enabled=True))
+        fire_id=a.append_run(site,fireplace,t+5*q)
+        self.assertNotEqual(fire_id,ident)
+        self.assertEqual(a.latest(site,contract=FIREPLACE_CONTRACT)["run_id"],fire_id)
+        self.assertIsNone(a.latest(site,accepted=True,contract=FIREPLACE_CONTRACT))
+        self.assertEqual(a.latest(site,accepted=True)["run_id"],prior)
         # Exactly 15 real live minutes, half ROOM and half TANK, not missing
         # values. A second partial quarter cannot masquerade as complete.
         self.addCleanup(self._delete_test_samples,t,t+2*q)

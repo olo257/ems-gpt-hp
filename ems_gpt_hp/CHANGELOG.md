@@ -1,3 +1,9 @@
+## 0.5.21
+
+- Opcjonalny, badawczy profil codziennego kominka w czasie lokalnym (domyślnie 18:00–22:00), z wykładniczym wygaszaniem po zakończeniu.
+- Osobny nieujemny efektywny współczynnik zysku, porównanie bez kominka na identycznych danych, diagnostyka bilansu poza nominalnym profilem.
+- Oddzielna tożsamość modelu i harmonogramu; zachowane poprzednie wyniki, kryteria walidacji, brak migracji SQL i sterowania.
+
 ## 0.5.20
 
 - Opt-in independent thermal research worker and separate immutable historical irradiance archive (Open-Meteo satellite native interval means, no PV or forecast substitution).

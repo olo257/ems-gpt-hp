@@ -69,7 +69,7 @@ class Satellite:
         params=dict(latitude=settings.latitude,longitude=settings.longitude,
                     models=MODEL,temporal_resolution="native",hourly="shortwave_radiation",
                     past_days=days,forecast_days=1,timezone="GMT",timeformat="unixtime")
-        req=Request(ENDPOINT+"?"+urlencode(params),headers={"Accept":"application/json","User-Agent":"EMS-GPT-HP/0.5.20"})
+        req=Request(ENDPOINT+"?"+urlencode(params),headers={"Accept":"application/json","User-Agent":"EMS-GPT-HP/0.5.21"})
         with self.opener(req,timeout=20) as response:
             if response.status!=200 or response.geturl().split("?",1)[0]!=ENDPOINT:
                 raise ValueError("radiation response origin")

@@ -283,6 +283,11 @@ function renderStatus(s){
   put("thermalTrain",fmt(tr.training_pairs,0));put("thermalInput",fmt(tr.heat_input_quarters,0));put("thermalMinute",fmt(tr.minute_circuit_quarters,0));
   put("thermalError",th.error_code||th.archive_error||(th.state==="IDLE"?"Brak":"—"));put("thermalAccepted",date(ta.finished_at_utc));
   for(const [id,key,digits,unit] of [["thermalLoss","loss_kw_k",3,"kW/K"],["thermalCapacity","room_capacity_kwh_k",2,"kWh/K"],["thermalDelay","floor_delay_h",1,"h"],["thermalWind","wind_loss_kw_k_per_kmh",4,"kW/K/(km/h)"],["thermalSolar","solar_gain_kw_per_kwm2",2,"kW/(kW/m²)"],["thermalGain","internal_gain_kw",2,"kW"]])put(id,fmt(tp[key],digits,unit));
+  const fp=th.fireplace||tr.fireplace,fb=tr.outside_fireplace_schedule_balance,fc=tr.fireplace_comparison;
+  put("thermalFireplace",fp?fp.start_local+"–"+fp.end_local+" ("+fp.timezone+"), wygaszanie τ "+fmt(fp.tail_time_constant_h,0,"h")+", do "+fmt(fp.tail_cutoff_h,0,"h")+"; niepotwierdzony":"Wyłączony / brak danych");
+  put("thermalFireplaceGain",fmt(tp.fireplace_gain_kw,2,"kW"));
+  put("thermalFireplaceBalance",fb?fmt(fb.blocks,0)+" bloków "+fmt(fb.window_h,0,"h")+"; mediana "+fmt(fb.apparent_w_per_k_median,0,"W/K")+" (nie pomiar strat)":"—");
+  put("thermalFireplaceComparison",fp?(fc?.status==="SAME_COHORT_FIXED_FLOOR_DELAY"?"RMSE modelu bez kominka (te same dane i opóźnienie): "+[6,12,24].map(h=>h+" h: "+fmt(fc.validation?.[h]?.rmse_c,3,"°C")).join(" · "):fc?.status==="UNIDENTIFIABLE_BASELINE"?"Model bez kominka nieidentyfikowalny na tej samej próbie.":"Porównanie z modelem bez kominka oczekuje na poprawne dopasowanie."):"");
   for(const h of [6,12,24]){const v=tr.validation?.[h]||{};for(const [id,key,digits] of [["thermalBlocks","blocks",0],["thermalRmse","rmse_c",3],["thermalBase","persistence_rmse_c",3],["thermalMax","max_abs_c",3],["thermalEnd","terminal_mae_c",3]])put(id+h,fmt(v[key],digits));}
 
   put("core",label(d.core_calendar));put("qTotal",fmt(cov.n,0));put("qFull",fmt(Number.isFinite(cov.full_slots)?cov.full_slots:Number(cov.full_slots??NaN),0));put("qLinked",fmt(Number.isFinite(cov.linked_slots)?cov.linked_slots:Number(cov.linked_slots??NaN),0));put("presentCount",sample.numeric_present!==undefined?sample.numeric_present+" / "+(sample.quality?.numeric_expected??14)+" poprawnych pól liczbowych":"Brak próbki");

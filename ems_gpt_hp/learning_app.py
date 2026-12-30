@@ -25,6 +25,7 @@ from .recorder_recovery import RecoveryWorker,RoomRecoveryWorker,RecorderReader,
 from .model_shadow import ShadowWorker, ShadowStore
 from .weather_shadow import WeatherSettings, WeatherStore, WeatherWorker, read_utc
 from .thermal_worker import ThermalStore, ThermalWorker
+from .thermal_calibration import FireplaceSettings
 from .core_replay_archive import ReplayArchive, ReplayWorker
 from .core_trace_audit import AuditWorker
 from .core_economic_replay import EconomicReplayWorker
@@ -58,6 +59,7 @@ class Options:
     core_settlement_enabled:bool=False
     shared_temperature_from:datetime|None=None
     thermal_calibration_enabled:bool=False
+    fireplace:FireplaceSettings=FireplaceSettings()
     @classmethod
     def load(cls,raw):
         if raw.get("mode")!="learning":
@@ -82,7 +84,7 @@ class Options:
                      raw["db_name"],raw["db_user"],raw["db_password"],cal),
                    ZoneInfo(raw["timezone"]),bounded_int("history_days",14,90),
                    bounded_int("learning_interval_hours",6,168),bounded_int("forecast_interval_hours",1,24),
-                   validate_entities(raw["entities"]),recovery,bounded_int("recorder_recovery_hours",12,168),WeatherSettings.load(raw),replay,settlement,temperature_activation(raw.get("shared_temperature_from_utc")),thermal)
+                   validate_entities(raw["entities"]),recovery,bounded_int("recorder_recovery_hours",12,168),WeatherSettings.load(raw),replay,settlement,temperature_activation(raw.get("shared_temperature_from_utc")),thermal,FireplaceSettings.load(raw))
 
 class Status:
     def __init__(self,spool=None):

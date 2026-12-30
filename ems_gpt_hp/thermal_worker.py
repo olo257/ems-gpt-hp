@@ -4,7 +4,7 @@ from hashlib import sha256
 import json
 from .learning_data import aware, quarter_at, sqltime
 from .thermal_radiation import Satellite, SOURCE, GRACE, site_key
-from .thermal_calibration import evaluate, CONTRACT
+from .thermal_calibration import evaluate, CONTRACT, CONTRACTS, FIREPLACE_CONTRACT
 from .weather_shadow import dump, now
 
 RADIATION="ems_gpt_hp_thermal_radiation_15"
@@ -69,25 +69,28 @@ class ThermalStore:
                         f"GROUP BY {slot} HAVING COUNT(*)=15 AND COUNT({power})=15",(sqltime(start),sqltime(end)))
             return {aware(r["slot_start_utc"]):float(r["power_kw"]) for r in cur.fetchall()}
 
-    def latest(self,site,accepted=False):
+    def latest(self,site,accepted=False,*,contract=CONTRACT):
+        if contract not in CONTRACTS:raise ValueError("thermal report contract")
         with self.connection() as conn,conn.cursor() as cur:
-            cur.execute(f"SELECT run_id,finished_at_utc,report_json,report_sha256 FROM {RUNS} WHERE site_key=%s AND contract=%s"+ (" AND accepted=1" if accepted else "")+" ORDER BY finished_at_utc DESC,run_id DESC LIMIT 1",(site,CONTRACT))
+            cur.execute(f"SELECT run_id,finished_at_utc,report_json,report_sha256 FROM {RUNS} WHERE site_key=%s AND contract=%s"+ (" AND accepted=1" if accepted else "")+" ORDER BY finished_at_utc DESC,run_id DESC LIMIT 1",(site,contract))
             row=cur.fetchone()
         if row is None:return None
         raw=row["report_json"]
         if sha256(raw.encode()).hexdigest()!=row["report_sha256"]:raise ValueError("thermal report integrity")
         report=json.loads(raw)
-        if report.get("contract")!=CONTRACT or (accepted and report.get("accepted") is not True):raise ValueError("thermal report contract")
+        if report.get("contract")!=contract or (accepted and report.get("accepted") is not True):raise ValueError("thermal report contract")
         return {**report,"run_id":row["run_id"],"finished_at_utc":aware(row["finished_at_utc"]).isoformat()}
 
     def append_run(self,site,report,finished):
         import pymysql
         # Same immutable input, site and algorithm produces same result.
-        ident=sha256(dump([site,CONTRACT,report["input_sha256"],report["window_end_utc"]]).encode()).hexdigest()
+        contract=report["contract"]
+        if contract not in CONTRACTS:raise ValueError("thermal report contract")
+        ident=sha256(dump([site,contract,report["input_sha256"],report["window_end_utc"]]).encode()).hexdigest()
         raw=dump(report);digest=sha256(raw.encode()).hexdigest()
         with self.connection() as conn,conn.cursor() as cur:
             try:
-                cur.execute(f"INSERT INTO {RUNS} (run_id,site_key,contract,finished_at_utc,accepted,report_json,report_sha256) VALUES (%s,%s,%s,%s,%s,%s,%s)",(ident,site,CONTRACT,sqltime(finished),int(report["accepted"]),raw,digest))
+                cur.execute(f"INSERT INTO {RUNS} (run_id,site_key,contract,finished_at_utc,accepted,report_json,report_sha256) VALUES (%s,%s,%s,%s,%s,%s,%s)",(ident,site,contract,sqltime(finished),int(report["accepted"]),raw,digest))
             except pymysql.err.IntegrityError as e:
                 if e.args[0]!=1062:raise
         return ident
@@ -110,8 +113,15 @@ class ThermalWorker:
             self.status.update(thermal_calibration=state);return
         site=site_key(self.opts.weather)
         # Do not present an accepted model from another temperature mapping.
-        scope=sha256(dump([site,sorted(self.opts.entities.items()),
-            self.opts.shared_temperature_from.isoformat() if self.opts.shared_temperature_from is not None else None]).encode()).hexdigest()
+        scope_data=[site,sorted(self.opts.entities.items()),
+            self.opts.shared_temperature_from.isoformat() if self.opts.shared_temperature_from is not None else None]
+        fireplace=getattr(self.opts,"fireplace",None)
+        enabled=fireplace is not None and fireplace.enabled
+        contract=FIREPLACE_CONTRACT if enabled else CONTRACT
+        if enabled:
+            scope_data.extend([contract,fireplace.metadata()])
+            state["fireplace"]=fireplace.metadata()
+        scope=sha256(dump(scope_data).encode()).hexdigest()
         end=quarter_at(at-GRACE);start=quarter_at(at)-timedelta(days=self.opts.history_days)
         try:
             radiation=self.store.radiation(site,start,end)
@@ -128,8 +138,8 @@ class ThermalWorker:
                     # Read only durable, verified rows, never uncommitted fetched values.
                     radiation=self.store.radiation(site,start,end)
                     self.last_imported=len(missing)
-            latest=self.store.latest(scope)
-            accepted=self.store.latest(scope,accepted=True)
+            latest=self.store.latest(scope,contract=contract)
+            accepted=self.store.latest(scope,accepted=True,contract=contract)
             # Run immediately on first enable, then at the configured learning cadence.
             # A new backfill allows a retry after 6h without replaying on each quarter.
             due=(latest is None or at-aware(latest["finished_at_utc"])>=timedelta(hours=self.opts.learning_interval_hours))
@@ -141,10 +151,10 @@ class ThermalWorker:
                 raw=[r for r in raw if start<=aware(r["slot_start_utc"])<end]
                 inputs={t:(v,sha256(dump([seconds,digest]).encode()).hexdigest()) for t,(v,seconds,digest) in radiation.items()}
                 minute_heat=self.store.minute_circuit(start,end)
-                report=evaluate(raw,inputs,end,self.opts.history_days,minute_heat)
+                report=evaluate(raw,inputs,end,self.opts.history_days,minute_heat,fireplace=fireplace)
                 if self.stop.is_set():return
                 self.store.append_run(scope,report,self.clock());self.last_imported=0
-                latest=self.store.latest(scope);accepted=self.store.latest(scope,accepted=True)
+                latest=self.store.latest(scope,contract=contract);accepted=self.store.latest(scope,accepted=True,contract=contract)
             self.status.update(thermal_calibration={**state,"state":"IDLE","archive_error":self.archive_error,
                 "radiation_quarters":len(radiation),"expected_quarters":int((end-start)/timedelta(minutes=15)),
                 "window_start_utc":start.isoformat(),"window_end_utc":end.isoformat(),"latest":latest,"accepted":accepted,

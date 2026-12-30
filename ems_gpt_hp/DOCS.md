@@ -540,3 +540,36 @@ lub po nowym imporcie, nie częściej niż co 6 h dla tego wyzwalacza. Tabele
 opcjonalne, niedostępność jest widoczna, bez wpływu na kolektor/planowanie.
 Nie używać parametrów jako podstawy do sterowania bez niezależnej przyszłej
 walidacji prognozy komfortu oraz osobnej autoryzacji.
+
+
+## 0.5.21 — opcjonalny profil kominka
+
+W konfiguracji dodatku włączyć `thermal_fireplace_enabled: true` tylko wtedy,
+gdy kominek rzeczywiście jest używany w podobnym oknie większość dni.
+`thermal_fireplace_start_local: "18:00"`, `thermal_fireplace_end_local: "22:00"`,
+`thermal_fireplace_tail_hours: 2` (1–4 h). Domyślnie wyłączony; czasy na
+siatce 15 minut w zakresie 04:00–23:45, okno 1–12 h w tej samej dobie, w
+skonfigurowanej strefie `timezone`. Stosujemy rzeczywisty upływ czasu w
+wygaszaniu, w tym przy zmianie czasu letniego. W oknie profil = 1, po nim
+zanik exp(-t/tau) obcięty po 3*tau; średnia po przedziale UTC. Domyślne
+tau=2 h to **założenie**, nie pomiar. Model dodaje do bilansu osobny
+nieujemny współczynnik zysku [kW] razy bezwymiarowy profil; nie określa
+zmierzonej mocy kominka, spalania, zużycia drewna ani rzeczywistej energii.
+Dni bez palenia mogą skutkować odrzuceniem walidacji. Nie imputujemy mocy CO.
+
+Porównanie z wariantem bez profilu wykorzystuje te same pary, wybrane tau
+podłogi i bloki walidacji (ablacja, nie niezależnie optymalizowany model).
+Brak fizycznie poprawnego dopasowania wariantu odniesienia jest raportowany.
+Model z profilem nadal wymaga tych samych progów 672 par i walidacji 6/12/24 h.
+Nie interpretować akceptacji jako potwierdzenia faktycznego działania kominka.
+Dodatkowo raportujemy medianę i zakres pozornego bilansu CO / różnica temperatur
+w pełnych, niepokrywających się blokach 3 h (słabe słońce <=10 W/m²,
+T pokoju w zakresie 0,3°C, różnica >=5 K, nominalny profil zero). Nie jest
+to pomiar współczynnika strat ani dowód, że w tych godzinach nie palono:
+nieznane zyski i akumulacja nadal wpływają na wynik.
+
+`THERMAL_INTERVAL_RC_FIREPLACE_V1` ma oddzielną tożsamość i zakres
+zależny od konfiguracji harmonogramu/strefy. Zmiana harmonogramu nie
+nadpisuje wyników i nie miesza zaakceptowanych parametrów. Przy wyłączeniu
+dotychczasowy kontrakt i hashe pozostają niezmienione. Bez dodatkowych
+tabel, grantów i bez zmian sterowania, prognoz Core czy HP.
