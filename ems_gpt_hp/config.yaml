@@ -1,5 +1,5 @@
 name: EMS-GPT HP
-version: "0.5.20"
+version: "0.5.21"
 slug: ems_gpt_hp
 description: Uczenie offline/shadow pompy ciepła bez sterowania
 url: https://github.com/olo257/ems-gpt-hp
@@ -33,6 +33,10 @@ options:
   core_replay_enabled: false
   core_settlement_enabled: false
   thermal_calibration_enabled: false
+  thermal_fireplace_enabled: false
+  thermal_fireplace_start_local: "18:00"
+  thermal_fireplace_end_local: "22:00"
+  thermal_fireplace_tail_hours: 2
   weather_shadow_enabled: false
   weather_latitude: 0.0
   weather_longitude: 0.0
@@ -76,6 +80,10 @@ schema:
   core_replay_enabled: bool
   core_settlement_enabled: bool
   thermal_calibration_enabled: bool
+  thermal_fireplace_enabled: bool
+  thermal_fireplace_start_local: str
+  thermal_fireplace_end_local: str
+  thermal_fireplace_tail_hours: int(1,4)
   weather_shadow_enabled: bool
   weather_latitude: float(-90,90)
   weather_longitude: float(-180,180)

@@ -6,7 +6,9 @@ not a measurement of slab temperature or capacity. No PV proxy or filled gaps.
 """
 from __future__ import annotations
 
-from datetime import timedelta
+from dataclasses import dataclass
+from datetime import datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
 from math import exp, isfinite, sqrt
 from hashlib import sha256
 import numpy as np
@@ -15,6 +17,8 @@ from .learning_data import as_quarters, aware
 from .weather_shadow import dump
 
 CONTRACT = "THERMAL_INTERVAL_RC_V1"
+FIREPLACE_CONTRACT = "THERMAL_INTERVAL_RC_FIREPLACE_V1"
+CONTRACTS = (CONTRACT, FIREPLACE_CONTRACT)
 DT = .25
 TAUS = (.5, 1., 2., 3., 4., 6.)
 BURN_IN = 96  # maximum 24 h; four storage time constants per candidate
@@ -24,6 +28,82 @@ MIN_BLOCKS = 2
 ROOM_RMSE_LIMIT = .5
 ROOM_MAX_LIMIT = 1.5
 MIN_IMPROVEMENT = .10
+
+
+@dataclass(frozen=True)
+class FireplaceSettings:
+    """Nominal daily profile, never a measurement of combustion or its energy."""
+    enabled: bool = False
+    start_local: str = "18:00"
+    end_local: str = "22:00"
+    tail_hours: int = 2
+    timezone: str = "Europe/Warsaw"
+
+    def __post_init__(self):
+        if type(self.enabled) is not bool or type(self.tail_hours) is not int or not 1 <= self.tail_hours <= 4:
+            raise ValueError("invalid fireplace enabled/tail option")
+        def minute(value):
+            if not isinstance(value, str) or len(value) != 5 or value[2] != ":" or not (value[:2]+value[3:]).isascii() or not (value[:2]+value[3:]).isdigit():
+                raise ValueError("fireplace time must be HH:MM")
+            h,m = map(int,value.split(":"))
+            if not 4 <= h <= 23 or m not in (0,15,30,45):
+                raise ValueError("fireplace times must be quarter-aligned between 04:00 and 23:45")
+            return 60*h+m
+        if not 60 <= minute(self.end_local)-minute(self.start_local) <= 720:
+            raise ValueError("fireplace requires a same-day 1–12 h window")
+        ZoneInfo(self.timezone)
+
+    @classmethod
+    def load(cls, raw):
+        return cls(raw.get("thermal_fireplace_enabled",False),
+                   raw.get("thermal_fireplace_start_local","18:00"),
+                   raw.get("thermal_fireplace_end_local","22:00"),
+                   raw.get("thermal_fireplace_tail_hours",2),raw["timezone"])
+
+    def metadata(self):
+        return {"source":"ASSUMED_LOCAL_DAILY_SCHEDULE","measured":False,
+                "start_local":self.start_local,"end_local":self.end_local,
+                "timezone":self.timezone,"tail_time_constant_h":self.tail_hours,
+                "tail_cutoff_h":3*self.tail_hours}
+
+    def profile(self, start):
+        """Mean dimensionless profile in a UTC quarter; tail in elapsed, not wall-clock hours."""
+        if not self.enabled:
+            return 0.
+        start=aware(start).astimezone(timezone.utc)
+        end=start+SLOT
+        tz=ZoneInfo(self.timezone)
+        local_day=start.astimezone(tz).date()
+        total=0.
+        for day in (local_day-timedelta(days=1),local_day,local_day+timedelta(days=1)):
+            a=datetime.combine(day,time.fromisoformat(self.start_local),tz).astimezone(timezone.utc)
+            b=datetime.combine(day,time.fromisoformat(self.end_local),tz).astimezone(timezone.utc)
+            active=max(0.,(min(end,b)-max(start,a)).total_seconds()/3600)
+            lo=max(0.,(start-b).total_seconds()/3600)
+            hi=min(3*self.tail_hours,(end-b).total_seconds()/3600)
+            tail=self.tail_hours*(exp(-lo/self.tail_hours)-exp(-hi/self.tail_hours)) if hi>lo else 0.
+            total+=active+tail
+        return total/DT
+
+
+def _outside_schedule_balance(rows, values, inputs, profiles):
+    """Apparent balance on full, stable, dark three-hour blocks outside the assumed profile."""
+    blocks=[]
+    n=12
+    i=0
+    while i+n<=len(rows):
+        rr=rows[i:i+n]; vv=values[i:i+n]; uu=inputs[i:i+n]; pp=profiles[i:i+n]
+        if (all(r.room is not None and r.outdoor is not None for r in rr)
+                and all(v is not None and 0<=v<=10 for v in vv)
+                and all(u is not None for u in uu) and all(f==0 for f in pp)
+                and max(r.room for r in rr)-min(r.room for r in rr)<=.3
+                and all(r.room-r.outdoor>=5 for r in rr) and sum(uu)>0):
+            blocks.append(1000*sum(uu)/sum(r.room-r.outdoor for r in rr));i+=n
+        else:i+=1
+    return {"blocks":len(blocks),"window_h":3,"apparent_w_per_k_median":float(np.median(blocks)) if blocks else None,
+            "apparent_w_per_k_min":min(blocks) if blocks else None,
+            "apparent_w_per_k_max":max(blocks) if blocks else None,
+            "interpretation":"OUTSIDE_ASSUMED_PROFILE_NOT_MEASURED_HEAT_LOSS"}
 
 
 def heat_input(r):
@@ -63,24 +143,24 @@ def _track(rows, tau, inputs):
     return out
 
 
-def _forcing(row, radiation, track):
+def _forcing(row, radiation, track, fireplace=None):
     if track is None or any(v is None for v in (row.outdoor, row.wind, radiation)):
         return None
     if type(radiation) not in (int, float) or not isfinite(radiation) or not 0 <= radiation <= 1600:
         return None
     # W/m² -> kW/m²; wind remains km/h (HA canonical unit).
-    return (row.outdoor, row.wind, radiation/1000., track[0])
+    return (row.outdoor, row.wind, radiation/1000., track[0]) + ((fireplace,) if fireplace is not None else ())
 
 
 def _pair(a, b, fa, fb):
     if a.room is None or b.room is None or fa is None or fb is None:
         return None
-    ta, wa, sa, qa = fa; tb, wb, sb, qb = fb
+    ta, wa, sa, qa = fa[:4]; tb, wb, sb, qb = fb[:4]
     # Midpoint balance between two adjacent *interval means*, not boundary
     # temperature. The two exogenous means approximate this centre-to-centre arc.
     x = ((ta-a.room+tb-b.room)/2, (wa*(ta-a.room)+wb*(tb-b.room))/2,
          (sa+sb)/2, 1., (qa+qb)/2)
-    return x, (b.room-a.room)/DT
+    return x + (((fa[4]+fb[4])/2,) if len(fa)==5 else ()), (b.room-a.room)/DT
 
 
 def _fit(pairs, tau):
@@ -93,7 +173,7 @@ def _fit(pairs, tau):
     if rank != x.shape[1] or singular[-1] <= 0 or singular[0]/singular[-1] > 1e4:
         return None
     coef = coef/scale
-    a, b, solar, gain, inv_c = map(float, coef)
+    a, b, solar, gain, inv_c = map(float, coef[:5])
     if inv_c <= 0:
         return None
     c = 1/inv_c
@@ -103,6 +183,9 @@ def _fit(pairs, tau):
     bounds = {"loss_kw_k":(.005,3.), "wind_loss_kw_k_per_kmh":(0.,.1),
               "room_capacity_kwh_k":(.5,200.), "solar_gain_kw_per_kwm2":(0.,20.),
               "internal_gain_kw":(0.,10.), "floor_delay_h":(.5,6.)}
+    if len(coef)==6:
+        p["fireplace_gain_kw"]=float(coef[5])*c
+        bounds["fireplace_gain_kw"]=(0.,20.)
     if any(not isfinite(p[k]) or not lo <= p[k] <= hi for k,(lo,hi) in bounds.items()):
         return None
     return float(np.mean((x@coef-y)**2)), p, float(singular[0]/singular[-1])
@@ -110,11 +193,12 @@ def _fit(pairs, tau):
 
 def step(room, fa, fb, p):
     """Implicit midpoint energy balance, no future measured room temperature."""
-    ta, wa, sa, qa = fa; tb, wb, sb, qb = fb
+    ta, wa, sa, qa = fa[:4]; tb, wb, sb, qb = fb[:4]
     ua = p["loss_kw_k"] + p["wind_loss_kw_k_per_kmh"]*wa
     ub = p["loss_kw_k"] + p["wind_loss_kw_k_per_kmh"]*wb
     c = p["room_capacity_kwh_k"]/DT
     forcing = (ua*ta+ub*tb+p["solar_gain_kw_per_kwm2"]*(sa+sb)+qa+qb)/2 + p["internal_gain_kw"]
+    if len(fa)==5:forcing+=p["fireplace_gain_kw"]*(fa[4]+fb[4])/2
     return (room*(c-ua/2)+forcing)/(c+ub/2)
 
 
@@ -146,7 +230,7 @@ def _score(rows, forcing, cut, p, hours):
             "terminal_mae_c":sum(terminal)/len(terminal)}
 
 
-def evaluate(raw, radiation, end, days, minute_heat=None):
+def evaluate(raw, radiation, end, days, minute_heat=None, *, fireplace=None):
     """Chronological 80/20 split; tau chosen by training only, no holdout tuning.
 
     Radiation maps UTC quarter starts to (mean W/m², provenance digest).
@@ -163,7 +247,10 @@ def evaluate(raw, radiation, end, days, minute_heat=None):
     data = [[r.start.isoformat(),r.room,r.outdoor,r.wind,r.mode,u,source,
              raw_by_time.get(r.start,{}).get("source"),raw_by_time.get(r.start,{}).get("room_source"),
              *radiation.get(r.start,(None,None))] for r,u,source in zip(rows,inputs,input_sources)]
-    out = {"contract":CONTRACT,"research_only":True,"actuation":False,
+    enabled=fireplace is not None and fireplace.enabled
+    profiles=[fireplace.profile(r.start) for r in rows] if enabled else None
+    if enabled:data=[FIREPLACE_CONTRACT,fireplace.metadata(),data,profiles]
+    out = {"contract":FIREPLACE_CONTRACT if enabled else CONTRACT,"research_only":True,"actuation":False,
            "status":"INSUFFICIENT_HISTORY","accepted":False,
            "input_sha256":sha256(dump(data).encode()).hexdigest(),
            "window_start_utc":rows[0].start.isoformat() if rows else None,
@@ -177,12 +264,17 @@ def evaluate(raw, radiation, end, days, minute_heat=None):
                          "rmse_c":ROOM_RMSE_LIMIT,"max_abs_c":ROOM_MAX_LIMIT,
                          "minimum_improvement_pct":100*MIN_IMPROVEMENT},
            "validation":{},"training_pairs":0,"parameters":None}
+    if enabled:
+        out["fireplace"]=fireplace.metadata()
+        out["validation_kind"]="CONDITIONAL_HINDCAST_ASSUMED_FIREPLACE_SCHEDULE"
+        out["outside_fireplace_schedule_balance"]=_outside_schedule_balance(rows,values,inputs,profiles)
     if not rows:return out
     # Trailing intervals without radiation (provider latency) are not counted as
     # holdout; internal gaps stay explicit. Cut is fixed before model fitting.
     last=max((i for i,v in enumerate(values) if v is not None),default=-1)+1
     if not last:return {**out,"status":"MISSING_RADIATION"}
     rows,values,inputs=rows[:last],values[:last],inputs[:last]
+    if enabled:profiles=profiles[:last]
     cut=int(.8*len(rows))
     if cut<len(rows):out["holdout_from_utc"]=rows[cut].start.isoformat()
     if cut < MIN_TRAIN or len(rows)-cut < 2*96+2:
@@ -192,7 +284,7 @@ def evaluate(raw, radiation, end, days, minute_heat=None):
     candidates=[]
     for tau in TAUS:
         tracked = _track(rows,tau,inputs)
-        forcing = [_forcing(r,v,t) for r,v,t in zip(rows,values,tracked)]
+        forcing = [_forcing(r,v,t,profiles[i] if enabled else None) for i,(r,v,t) in enumerate(zip(rows,values,tracked))]
         pairs = {i:p for i in range(cut-1)
                  if (p:=_pair(rows[i],rows[i+1],forcing[i],forcing[i+1])) is not None}
         out["training_pairs"] = max(out["training_pairs"],len(pairs))
@@ -210,6 +302,18 @@ def evaluate(raw, radiation, end, days, minute_heat=None):
     _,p,cond,forcing,n=best
     validation={str(h):_score(rows,forcing,cut,p,h) for h in HORIZONS}
     out.update(validation=validation,training_pairs=n,condition_number=cond)
+    if enabled:
+        # Fixed selected floor delay, identical training pairs and holdout arcs.
+        # This is an ablation, not a separately optimized baseline or a measured fire.
+        pairs=next(pairs for tau,_,pairs in candidates if tau==p["floor_delay_h"])
+        baseline=_fit([(pairs[i][0][:5],pairs[i][1]) for i in sorted(common)],p["floor_delay_h"])
+        if baseline is None:
+            out["fireplace_comparison"]={"status":"UNIDENTIFIABLE_BASELINE"}
+        else:
+            _,bp,_=baseline
+            bf=[f[:4] if f is not None else None for f in forcing]
+            out["fireplace_comparison"]={"status":"SAME_COHORT_FIXED_FLOOR_DELAY",
+                "validation":{str(h):_score(rows,bf,cut,bp,h) for h in HORIZONS}}
     if any(m.get("unstable") for m in validation.values()):return {**out,"status":"UNSTABLE_HOLDOUT"}
     if any(m["blocks"]<MIN_BLOCKS for m in validation.values()):return {**out,"status":"INSUFFICIENT_HOLDOUT"}
     # All horizons must improve persistence, not just one selected winner.

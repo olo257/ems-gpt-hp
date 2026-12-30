@@ -25,9 +25,9 @@ class BrowserSmoke(unittest.TestCase):
             room_recovery="GAPS_REMAIN",room_recovery_imported={"quarters":8,"hours":3},
             room_recovery_unrecoverable=1,room_recovery_pending=0,
             thermal_calibration=dict(state="IDLE",source="OPEN_METEO_SATELLITE_NATIVE_V1",radiation_quarters=1000,expected_quarters=1100,
-                checked_at_utc=START,latest=dict(status="HOLDOUT_REJECTED",finished_at_utc=START,training_pairs=794,heat_input_quarters=1000,
-                    minute_circuit_quarters=12,validation={"24":dict(blocks=2,rmse_c=.7,persistence_rmse_c=.73,max_abs_c=2.1,terminal_mae_c=.5)}),
-                accepted=dict(finished_at_utc=START-timedelta(days=1),parameters=dict(loss_kw_k=.14,room_capacity_kwh_k=8.,floor_delay_h=2.))),
+                checked_at_utc=START,fireplace=dict(source="ASSUMED_LOCAL_DAILY_SCHEDULE",measured=False,start_local="18:00",end_local="22:00",timezone="Europe/Warsaw",tail_time_constant_h=2,tail_cutoff_h=6),latest=dict(status="HOLDOUT_REJECTED",finished_at_utc=START,training_pairs=794,heat_input_quarters=1000,
+                    minute_circuit_quarters=12,outside_fireplace_schedule_balance=dict(blocks=3,window_h=3,apparent_w_per_k_median=150),fireplace_comparison=dict(status="UNIDENTIFIABLE_BASELINE"),validation={"24":dict(blocks=2,rmse_c=.7,persistence_rmse_c=.73,max_abs_c=2.1,terminal_mae_c=.5)}),
+                accepted=dict(finished_at_utc=START-timedelta(days=1),parameters=dict(loss_kw_k=.14,room_capacity_kwh_k=8.,floor_delay_h=2.,fireplace_gain_kw=2.5))),
             research="LEARNING", weather_shadow=dict(state="IDLE",provider="open-meteo",model="icon_eu",
               interval_hours=3,snapshots=7,latest=dict(received_at_utc=START,valid_to_utc=START+timedelta(hours=60)),
               next_attempt_utc=START+timedelta(hours=3)),
@@ -104,6 +104,11 @@ class BrowserSmoke(unittest.TestCase):
                     self.assertIn("Walidacja odrzucona",page.locator("#thermalResult").inner_text())
                     self.assertIn("kW/K",page.locator("#thermalLoss").inner_text())
                     self.assertEqual(page.locator("#thermalBlocks24").inner_text(),"2")
+                    self.assertIn("18:00–22:00",page.locator("#thermalFireplace").inner_text())
+                    self.assertIn("niepotwierdzony",page.locator("#thermalFireplace").inner_text())
+                    self.assertIn("kW",page.locator("#thermalFireplaceGain").inner_text())
+                    self.assertIn("150",page.locator("#thermalFireplaceBalance").inner_text())
+                    self.assertIn("nieidentyfikowalny",page.locator("#thermalFireplaceComparison").inner_text())
                     page.locator("[data-tab='forecast']").click()
                     self.assertEqual(page.locator("#weatherCount").inner_text(),"7")
                     self.assertIn("Archiwum aktualne",page.locator("#weatherNotice").inner_text())

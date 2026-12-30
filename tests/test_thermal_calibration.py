@@ -7,7 +7,7 @@ from hashlib import sha256
 from types import SimpleNamespace
 from unittest.mock import Mock
 from ems_gpt_hp.thermal_radiation import parse, Satellite, ENDPOINT, MODEL
-from ems_gpt_hp.thermal_calibration import evaluate, heat_input, step
+from ems_gpt_hp.thermal_calibration import evaluate, heat_input, step, FireplaceSettings, FIREPLACE_CONTRACT, CONTRACT
 from ems_gpt_hp.thermal_worker import ThermalWorker
 from ems_gpt_hp.learning_app import Status
 from ems_gpt_hp.weather_shadow import WeatherSettings
@@ -22,7 +22,7 @@ def payload(times, values, units='W/m²', offset=0):
                        'hourly':{'time':times,'shortwave_radiation':values}}).encode()
 
 
-def series(days=20):
+def series(days=20, *, fireplace_gain=0., variable=False):
     # Synthetic consistency exercise, not measurements from user installation.
     # Independently integrate effective storage and room midpoint equations.
     raw=[];rad={};forces=[];q=2.;room=22.;dt=.25;tau=2.
@@ -35,11 +35,17 @@ def series(days=20):
         if i%96 in range(20,25):heat=0
         mode='DHW' if heat==0 else 'HEAT'
         d=heat+(q-heat)*(1-math.exp(-dt/tau))*tau/dt;q=heat+(q-heat)*math.exp(-dt/tau)
-        forces.append((outdoor,wind,ghi/1000,d))
+        # Independent synthetic nominal fire: Warsaw winter (UTC+1).
+        hour=((i%96)/4+1)%24
+        elapsed=(hour-22)%24
+        f=1. if 18<=hour<22 else (2/.25*(math.exp(-elapsed/2)-math.exp(-(elapsed+.25)/2)) if elapsed<6 else 0.)
+        # Keep last-quarter tail across UTC midnight, including local 00:00.
+        if variable and (i//96)%2==0:f*=.15
+        forces.append((outdoor,wind,ghi/1000,d,f))
         if i:
-            a,w,s,h=forces[-2];b,v,z,j=forces[-1]
+            a,w,s,h,f0=forces[-2];b,v,z,j,f1=forces[-1]
             ua=.14+.0015*w;ub=.14+.0015*v;c=8/dt
-            room=(room*(c-ua/2)+(ua*a+ub*b+2*(s+z)+h+j)/2+.35)/(c+ub/2)
+            room=(room*(c-ua/2)+(ua*a+ub*b+2*(s+z)+h+j)/2+.35+fireplace_gain*(f0+f1)/2)/(c+ub/2)
         raw.append(dict(slot_start_utc=t,room=room,outdoor=outdoor,wind=wind,mode=mode,
                         signed_water_proxy_kw=heat if mode=='HEAT' else None,dhw=0,cool=0,source='SYNTHETIC'))
         rad[t]=(ghi,'a'*64)
@@ -107,6 +113,96 @@ class TestThermalModel(unittest.TestCase):
         self.assertEqual(r['minute_circuit_quarters'],1);self.assertEqual(r['status'],'RESEARCH_ACCEPTED',r)
 
 
+class TestFireplace(unittest.TestCase):
+    def setUp(self):self.fp=FireplaceSettings(enabled=True)
+
+    def test_schedule_local_time_exact_quarter_decay(self):
+        def t(hour):return START+timedelta(hours=hour)
+        self.assertEqual(self.fp.profile(t(16.75)),0)
+        self.assertEqual(self.fp.profile(t(17)),1)
+        self.assertEqual(self.fp.profile(t(20.75)),1)
+        self.assertAlmostEqual(self.fp.profile(t(21)),8*(1-math.exp(-.125)))
+        self.assertGreater(self.fp.profile(t(24)),0)
+        self.assertEqual(self.fp.profile(t(27)),0)
+        # 18:00 Warsaw = 16:00 UTC in summer.
+        summer=datetime(2026,7,1,tzinfo=timezone.utc)
+        self.assertEqual(self.fp.profile(summer+timedelta(hours=16)),1)
+        self.assertEqual(self.fp.profile(summer+timedelta(hours=15.75)),0)
+
+    def test_tail_elapsed_across_dst(self):
+        # DST fall-back: 22:00 on Oct 24 is 20:00 UTC; the following local
+        # 02:00 occurs twice, but tail must continue to decay in real time.
+        a=datetime(2026,10,25,0,tzinfo=timezone.utc)
+        self.assertAlmostEqual(self.fp.profile(a+timedelta(hours=1))/self.fp.profile(a),math.exp(-.5))
+        self.assertEqual(self.fp.profile(a+timedelta(hours=2)),0)
+
+    def test_config_validations(self):
+        from test_learning_app import options
+        self.assertFalse(options().fireplace.enabled)
+        self.assertTrue(options(thermal_fireplace_enabled=True).fireplace.enabled)
+        for kwargs in ({"enabled":"yes"},{"start_local":"18:05"},{"end_local":"17:00"},{"tail_hours":True},{"tail_hours":5},{"start_local":"02:00"}):
+            with self.subTest(kwargs=kwargs),self.assertRaises(ValueError):FireplaceSettings(**kwargs)
+
+    def test_synthetic_known_fire_gain_and_same_cohort_ablation(self):
+        raw,rad,end=series(fireplace_gain=2.5)
+        r=evaluate(raw,rad,end,40,fireplace=self.fp)
+        self.assertEqual(r["status"],"RESEARCH_ACCEPTED",r)
+        self.assertEqual(r["contract"],FIREPLACE_CONTRACT)
+        self.assertFalse(r["fireplace"]["measured"])
+        self.assertAlmostEqual(r["parameters"]["fireplace_gain_kw"],2.5,places=3)
+        self.assertAlmostEqual(r["parameters"]["loss_kw_k"],.14,places=3)
+        self.assertAlmostEqual(r["parameters"]["room_capacity_kwh_k"],8,places=2)
+        for h in ("6","12","24"):self.assertLess(r["validation"][h]["rmse_c"],.001)
+        comparison=r["fireplace_comparison"]
+        if comparison["status"]=="SAME_COHORT_FIXED_FLOOR_DELAY":
+            for h in ("6","12","24"):
+                self.assertEqual(comparison["validation"][h]["blocks"],r["validation"][h]["blocks"])
+                self.assertGreater(comparison["validation"][h]["rmse_c"],r["validation"][h]["rmse_c"])
+        else:self.assertEqual(comparison["status"],"UNIDENTIFIABLE_BASELINE")
+
+    def test_disabled_identical_and_scope_input_changes(self):
+        raw,rad,end=series()
+        a=evaluate(raw,rad,end,40)
+        self.assertEqual(a,evaluate(raw,rad,end,40,fireplace=FireplaceSettings()))
+        self.assertEqual(a["contract"],CONTRACT)
+        b=evaluate(raw,rad,end,40,fireplace=self.fp)
+        c=evaluate(raw,rad,end,40,fireplace=FireplaceSettings(enabled=True,tail_hours=3))
+        self.assertNotEqual(b["input_sha256"],c["input_sha256"])
+        self.assertNotEqual(a["input_sha256"],b["input_sha256"])
+
+    def test_incomplete_history_no_invented_gain(self):
+        raw,rad,_=series(fireplace_gain=2.5)
+        r=evaluate(raw[:96],rad,START+96*Q,40,fireplace=self.fp)
+        self.assertFalse(r["accepted"]);self.assertIsNone(r["parameters"])
+        self.assertEqual(r["contract"],FIREPLACE_CONTRACT)
+        self.assertIn("outside_fireplace_schedule_balance",r)
+
+    def test_outside_profile_uses_complete_dark_three_hour_blocks(self):
+        # 04:00–07:00 local, complete stable rows (outside the nominal tail).
+        start=START+timedelta(hours=3)
+        raw=[dict(slot_start_utc=start+i*Q,room=23.,outdoor=3.,wind=0.,
+                  mode="HEAT",signed_water_proxy_kw=3.,dhw=0,cool=0) for i in range(12)]
+        rad={r["slot_start_utc"]:(0.,"a"*64) for r in raw}
+        r=evaluate(raw,rad,start+12*Q,40,fireplace=self.fp)
+        b=r["outside_fireplace_schedule_balance"]
+        self.assertEqual(b["blocks"],1);self.assertEqual(b["window_h"],3)
+        self.assertAlmostEqual(b["apparent_w_per_k_median"],150.)
+        raw[4]["room"]=None
+        self.assertEqual(evaluate(raw,rad,start+12*Q,40,fireplace=self.fp)["outside_fireplace_schedule_balance"]["blocks"],0)
+        # Identical temperatures and power during the fire do not qualify.
+        raw[4]["room"]=23.
+        for r in raw:r["slot_start_utc"]+=timedelta(hours=15)
+        rad={r["slot_start_utc"]:(0.,"a"*64) for r in raw}
+        self.assertEqual(evaluate(raw,rad,start+timedelta(hours=18),40,fireplace=self.fp)["outside_fireplace_schedule_balance"]["blocks"],0)
+
+    def test_unmodelled_large_holdout_disturbance_is_rejected(self):
+        raw,rad,end=series(fireplace_gain=2.5)
+        for i in range(int(.8*len(raw)),len(raw)):raw[i]["room"]+=2*math.sin(i/6)
+        r=evaluate(raw,rad,end,40,fireplace=self.fp)
+        self.assertEqual(r["status"],"HOLDOUT_REJECTED",r)
+        self.assertIsNone(r["parameters"])
+
+
 class TestWorker(unittest.TestCase):
     def test_disabled_no_io(self):
         opts=SimpleNamespace(thermal_calibration_enabled=False);status=Status();m=Mock();worker=ThermalWorker(opts,m,m,status,threading.Event(),provider=m,clock=lambda:START)
@@ -120,6 +216,23 @@ class TestWorker(unittest.TestCase):
         opts=SimpleNamespace(thermal_calibration_enabled=True,weather=WeatherSettings(),history_days=40,learning_interval_hours=24,entities={"room":"sensor.room","outdoor":"sensor.outdoor"},shared_temperature_from=None)
         history=Mock();store=Mock();store.radiation.side_effect=RuntimeError;provider=Mock();status=Status();status.update(database='CONNECTED');w=ThermalWorker(opts,history,store,status,threading.Event(),provider=provider,clock=lambda:START)
         w.tick();self.assertEqual(status.get()['thermal_calibration']['state'],'UNAVAILABLE');self.assertEqual(status.get()['database'],'CONNECTED');provider.fetch.assert_not_called()
+
+    def test_distinct_schedule_scopes_and_contracts(self):
+        scopes=[]
+        for settings in (FireplaceSettings(),FireplaceSettings(enabled=True),FireplaceSettings(enabled=True,tail_hours=3)):
+            opts=SimpleNamespace(thermal_calibration_enabled=True,weather=WeatherSettings(),history_days=40,learning_interval_hours=24,entities={"room":"sensor.room","outdoor":"sensor.outdoor"},shared_temperature_from=None,fireplace=settings)
+            history=Mock();history.quarters.return_value=[]
+            store=Mock();store.radiation.return_value={};store.latest.return_value=None;store.minute_circuit.return_value={}
+            provider=Mock();provider.fetch.return_value={}
+            status=Status();status.update(database="CONNECTED")
+            ThermalWorker(opts,history,store,status,threading.Event(),provider=provider,clock=lambda:START).tick()
+            store.append_run.assert_called_once()
+            scope,report,_=store.append_run.call_args.args;scopes.append(scope)
+            contract=FIREPLACE_CONTRACT if settings.enabled else CONTRACT
+            self.assertEqual(report["contract"],contract)
+            self.assertTrue(all(call.kwargs["contract"]==contract for call in store.latest.call_args_list))
+            self.assertEqual(status.get()["thermal_calibration"]["state"],"IDLE")
+        self.assertEqual(len(set(scopes)),3)
 
     def test_option_and_stale_status(self):
         from test_learning_app import options
