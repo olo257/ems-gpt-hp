@@ -34,7 +34,9 @@ function temperatureHistory(rows){
   for(let t=start;t<=end;t+=3600000)padded.push(hours.get(t)||{hour_start_utc:new Date(t).toISOString()});
   return padded;
 }
-function draw(){plot("previewChart",previewRows,[{key:"candidate_kwh",color:"--teal"}],"slot_start_utc");plot("energyChart",history,[{key:"co_thermal_kwh",color:"--teal"},{key:"co_electric_kwh",color:"--blue"}],"hour_start_utc");
+function draw(){plot("previewChart",previewRows,[{key:"candidate_kwh",color:"--teal"}],"slot_start_utc");plot("energyChart",temperatureHistory(history),[{key:"co_thermal_kwh",color:"--teal"},{key:"co_electric_kwh",color:"--blue"}],"hour_start_utc");
+  plot("dhwEnergyChart",temperatureHistory(history),[{key:"dhw_electric_kwh",color:"--blue"}],"hour_start_utc");
+  plot("defrostEnergyChart",temperatureHistory(history),[{key:"defrost_sample_minutes",color:"--amber"}],"hour_start_utc");
   plot("temperatureChart",temperatureHistory(history),[{key:"room_c",color:"--teal"},{key:"supply_c",color:"--blue"},{key:"outdoor_c",color:"--amber"}],"hour_start_utc");
   plot("forecastChart",forecast,[{key:"candidate_kwh",color:"--teal"},{key:"core_proxy_kwh",color:"--amber"},{key:"persistence_kwh",color:"--blue"}],"slot_start_utc")}
 function clearData(){history=[];forecast=[];draw();put("historyEmpty","Brak dostępnej historii.");put("forecastEmpty","Brak dostępnej prognozy.")}
@@ -118,6 +120,8 @@ function renderStatus(s){
   put("roomRecoveryMissing",fmt(s.room_recovery_unrecoverable,0));put("roomRecoveryPending",fmt(s.room_recovery_pending,0));
   const deferred=sample.quality?.deferred_channels||[];
   for(const k of ["outdoor","heat","electric"])put(k,fmt(deferred.includes(k)?null:sample[k],k==="heat"||k==="electric"?2:1));
+  put("dhwPower",fmt(deferred.includes("dhw")?null:sample.dhw,2));
+  put("defrostNow",sample.defrosting_state==="ON"?"Aktywne":sample.defrosting_state==="OFF"?"Nieaktywne":"—");
   // A held valid HA room state can be learning input without a new Zigbee report.
   const room=sample.quality?.room_report;
   const validRoom=room&&typeof room.value_c==="number"&&Number.isFinite(room.value_c)&&
@@ -244,6 +248,8 @@ function renderStatus(s){
   const soc=a=>a?fmt(a.first_soc_pct,1)+" → "+fmt(a.last_soc_pct,1)+"%":"—";
   put("settlementSoc",soc(settleLatest.actual)+" / "+soc(settleLatest.plan));
   put("settlementReasons",Object.entries(se.reasons||{}).map(([k,v])=>k+": "+v).join(" · ")||"—");
+  put("settlementReasons168",Number.isInteger(se.rejection_unique_slots)?se.rejection_unique_slots+" · "+(Object.entries(se.rejection_reasons||{}).map(([k,v])=>k+": "+v).join(" · ")||"brak odrzuceń"):"—");
+  put("settlementForecastFields",Object.entries(se.forecast_changed_fields||{}).map(([k,v])=>k+": "+v).join(" · ")||"—");
   renderAnalysis(s.core_settlement_analysis||{});
 
 }
@@ -255,7 +261,7 @@ async function refresh(){
     history=results[0].status==="fulfilled"?results[0].value.rows||[]:[];
     const f=results[1].status==="fulfilled"?results[1].value:{batch:null,steps:[]};
     forecast=f.steps||[];
-    put("historyEmpty",history.some(r=>r.co_electric_kwh!==null||r.co_thermal_kwh!==null)?"":"Brak pełnych godzin z pomiarami.");
+    put("historyEmpty",history.some(r=>["co_electric_kwh","co_thermal_kwh","dhw_electric_kwh","defrost_sample_minutes"].some(k=>Number.isFinite(r[k])))?"":"Brak pełnych godzin z pomiarami.");
     put("forecastEmpty",forecast.some(r=>r.candidate_kwh!==null)?"":"Brak wiarygodnej prognozy — aplikacja gromadzi historię.");
     put("forecastIssued",f.batch?"Wydano: "+date(f.batch.issued_at_utc)+" · "+label(f.batch.status)+(f.batch.source==="PAST_MEASUREMENTS_WITH_HA_RECORDER"?" · historia Recorder":""):"—");draw();
   }catch(e){if(mine!==generation)return;connected=false;renderStatus({version:"?",database:"READ_UNAVAILABLE",continuity_status:"READ_ERROR"});clearData()}
@@ -314,15 +320,15 @@ $("previewRun").addEventListener("click",async()=>{const b=$("previewRun");b.dis
     put("stWindow",data.expected_quarters>0?"Okno wspólne: "+date(data.window_start_utc)+" – "+date(data.window_end_utc)+
       " · oczekiwane "+count(data.expected_quarters)+" kwadransów · sprawdzono "+date(data.checked_at_utc):
       (data.cutover_utc?"Aktywacja: "+date(data.cutover_utc):status==="LEGACY"?"Brak aktywacji wspólnego zapisu":"Nie można ustalić okna wspólnego zapisu"));
-    put("stSource","Źródło: Core · Recorder HA · "+(data.source==="HA_RECORDER_TIME_WEIGHTED_V1"?"średnia ważona czasem":"odczyt niepotwierdzony"));
+    put("stSource","Źródło: Core · Recorder HA · "+(data.source==="HA_RECORDER_TIME_WEIGHTED_V1"?"średnia ważona czasem; pojedyncze luki: średnia sąsiadów":"odczyt niepotwierdzony"));
     for(const [suffix,channel] of [["Room",r],["Outdoor",o]]){
       const last=channel.latest,behind=Boolean(due&&(!last||last.slot_start_utc!==due));
-      put("st"+suffix+"Value",last?fmt(last.value_c)+" °C":"—",behind||status==="UNAVAILABLE");
+      put("st"+suffix+"Value",last?fmt(last.value_c)+" °C"+(last.estimated?" (szacunek)":""):"—",behind||status==="UNAVAILABLE");
       put("st"+suffix+"Slot",last?(behind?"Ostatni potwierdzony (opóźniony) · ":"Kwadrans · ")+date(last.slot_start_utc):
         due?"Brak potwierdzonego kwadransa":"Brak odczytu",behind);
       put("st"+suffix+"Published",last?"Zapisano: "+date(last.recorded_at_utc)+(last.late?" · opóźniony zapis":""):"Zapisano: —",Boolean(last?.late));
       put("st"+suffix+"Entity",channel.entity_id||"Czujnik: —");
-      put("st"+suffix+"Coverage","Pokrycie: "+count(channel.available)+" / "+count(channel.expected)+" · braki: "+count(channel.missing),
+      put("st"+suffix+"Coverage","Pokrycie: "+count(channel.available)+" / "+count(channel.expected)+" · braki: "+count(channel.missing)+(Number.isInteger(channel.estimated)?" · szacunki: "+channel.estimated:""),
         Number.isInteger(channel.missing)&&channel.missing>0);
       put("st"+suffix+"Late","Opóźnione zapisy: "+count(channel.late),Number.isInteger(channel.late)&&channel.late>0);
     }
@@ -336,7 +342,7 @@ $("previewRun").addEventListener("click",async()=>{const b=$("previewRun");b.dis
       const tr=document.createElement("tr");
       const time=document.createElement("td");time.textContent=date(row.slot_start_utc);tr.appendChild(time);
       for(const key of ["room","outdoor"]){
-        const td=document.createElement("td"),v=row[key];td.textContent=v?fmt(v.value_c)+(v.late?" *":""):"Brak";
+        const td=document.createElement("td"),v=row[key];td.textContent=v?fmt(v.value_c)+(v.estimated?" (szac.)":"")+(v.late?" *":""):"Brak";
         if(!v)td.className="st-missing st-warning";
         else if(v.late)td.className="st-warning";
         tr.appendChild(td);

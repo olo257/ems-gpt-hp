@@ -35,12 +35,14 @@
         <article class="card kpi" id="legacyOutdoorCard" hidden><span>Temperatura zewnętrzna · tryb dotychczasowy</span><strong id="outdoor">—</strong><small>°C</small></article>
         <article class="card kpi"><span>Moc cieplna CO</span><strong id="heat">—</strong><small>kW</small></article>
         <article class="card kpi"><span>Moc elektryczna CO</span><strong id="electric">—</strong><small>kW</small></article>
+        <article class="card kpi"><span>Moc elektryczna CWU</span><strong id="dhwPower">—</strong><small>kW</small></article>
+        <article class="card kpi"><span>Odszranianie</span><strong id="defrostNow">—</strong></article>
       </div>
 
 
       <div class="layout">
         <article class="card chart-card">
-          <div class="card-head"><div><h2>Moc i energia CO</h2><p>kWh w godzinie · bez dopełniania braków zerem</p></div>
+          <div class="card-head"><div><h2>Moc i energia · CO, CWU i odszranianie</h2><p>kWh w godzinie · bez dopełniania braków zerem</p></div>
             <div class="range" aria-label="Okres">
               <button data-hours="24">24 h</button><button data-hours="48" class="active">48 h</button>
               <button data-hours="168">7 dni</button><button data-hours="720">30 dni</button>
@@ -48,6 +50,13 @@
           </div>
           <div class="legend"><span><i class="teal"></i> Ciepło CO</span><span><i class="blue"></i> Elektryczne CO</span></div>
           <canvas id="energyChart" aria-label="Wykres godzinowego zużycia CO"></canvas>
+          <h3>CWU · energia elektryczna (kWh/h)</h3>
+          <div class="legend"><span><i class="blue"></i> Elektryczne CWU</span></div>
+          <canvas id="dhwEnergyChart" aria-label="Wykres godzinowego zużycia CWU"></canvas>
+          <h3>Odszranianie · minuty w godzinie</h3>
+          <div class="legend"><span><i class="amber"></i> Zaobserwowane minuty odszraniania</span></div>
+          <canvas id="defrostEnergyChart" aria-label="Wykres godzinowego czasu odszraniania"></canvas>
+          <p class="footnote">Energia cieplna CWU oraz energia odszraniania nie są osobno mierzone i nie są szacowane z czasu pracy.</p>
           <p id="historyEmpty" class="empty">Oczekiwanie na dane.</p>
         </article>
         <article class="card">
@@ -239,6 +248,8 @@
           <div><dt>Ostatni zweryfikowany kwadrans</dt><dd id="settlementLatest">—</dd></div>
           <div><dt>SOC ostatni kwadrans, pomiar / plan (początek → koniec)</dt><dd id="settlementSoc">—</dd></div>
           <div><dt>Przyczyny odrzuceń w cyklu</dt><dd id="settlementReasons">—</dd></div>
+          <div><dt>Odrzucone unikalne kwadranse (168 h, od restartu)</dt><dd id="settlementReasons168">—</dd></div>
+          <div><dt>FORECAST_CHANGED – pola niezgodne (pierwsze wykryte)</dt><dd id="settlementForecastFields">—</dd></div>
         </dl>
         <p class="footnote">Estymacja z 15 różnych minut, oddzielny import i eksport, ceny PSE zapisane w kwadransie. Nie jest fakturą, wyceną degradacji ani oszczędnością; plan i pomiar mogą mieć różne SOC. OFF i praca to wskazówka diagnostyczna, nie dowód naruszenia.</p>
         <h3>Kontrola zapisanych prób optymalizacji</h3>
