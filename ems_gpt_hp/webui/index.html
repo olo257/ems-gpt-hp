@@ -22,7 +22,7 @@
     <div class="tabs" aria-label="Widoki">
       <button data-tab="monitor" class="active" aria-selected="true">Monitor</button>
       <button data-tab="temperatures" aria-selected="false">Temperatury</button>
-      <button data-tab="operations" aria-selected="false">CWU i odszranianie</button>
+      <button data-tab="operations" aria-selected="false">CWU, chłodzenie i odszranianie</button>
       <button data-tab="model" aria-selected="false">Uczenie i COP</button>
       <button data-tab="forecast" aria-selected="false">Prognoza</button>
       <button data-tab="economics" aria-selected="false">Ekonomika</button>
@@ -36,6 +36,9 @@
         <article class="card kpi"><span>Moc cieplna CO</span><strong id="heat">—</strong><small>kW</small></article>
         <article class="card kpi"><span>Moc elektryczna CO</span><strong id="electric">—</strong><small>kW</small></article>
         <article class="card kpi"><span>Moc elektryczna CWU</span><strong id="dhwPower">—</strong><small>kW</small></article>
+        <article class="card kpi"><span>Moc cieplna CWU</span><strong id="dhwThermalPower">—</strong><small>kW</small></article>
+        <article class="card kpi"><span>Moc elektryczna chłodzenia</span><strong id="coolElectricPower">—</strong><small>kW</small></article>
+        <article class="card kpi"><span>Moc chłodnicza</span><strong id="coolThermalPower">—</strong><small>kW</small></article>
         <article class="card kpi"><span>Odszranianie</span><strong id="defrostNow">—</strong></article>
       </div>
 
@@ -50,13 +53,17 @@
           </div>
           <div class="legend"><span><i class="teal"></i> Ciepło CO</span><span><i class="blue"></i> Elektryczne CO</span></div>
           <canvas id="energyChart" aria-label="Wykres godzinowego zużycia CO"></canvas>
-          <h3>CWU · energia elektryczna (kWh/h)</h3>
-          <div class="legend"><span><i class="blue"></i> Elektryczne CWU</span></div>
-          <canvas id="dhwEnergyChart" aria-label="Wykres godzinowego zużycia CWU"></canvas>
+          <h3>CWU · energia elektryczna i cieplna (kWh/h)</h3>
+          <div class="legend"><span><i class="blue"></i> Elektryczna CWU</span><span><i class="teal"></i> Cieplna CWU</span></div>
+          <canvas id="dhwEnergyChart" aria-label="Wykres godzinowej energii elektrycznej i cieplnej CWU"></canvas>
+          <h3>Chłodzenie · energia elektryczna i chłodnicza (kWh/h)</h3>
+          <div class="legend"><span><i class="blue"></i> Elektryczna</span><span><i class="teal"></i> Chłodnicza</span></div>
+          <canvas id="coolEnergyChart" aria-label="Wykres godzinowej energii elektrycznej i chłodniczej"></canvas>
+          <p id="operationPowerStatus" role="status">Oczekiwanie na statystyki Recorder.</p>
           <h3>Odszranianie · minuty w godzinie</h3>
           <div class="legend"><span><i class="amber"></i> Zaobserwowane minuty odszraniania</span></div>
           <canvas id="defrostEnergyChart" aria-label="Wykres godzinowego czasu odszraniania"></canvas>
-          <p class="footnote">Energia cieplna CWU oraz energia odszraniania nie są osobno mierzone i nie są szacowane z czasu pracy.</p>
+          <p class="footnote">CWU i chłodzenie: godzinowe średnie mocy z Recorder HA przeliczone na kWh. Energia odszraniania nie jest osobno mierzona i nie jest szacowana z czasu pracy.</p>
           <p id="historyEmpty" class="empty">Oczekiwanie na dane.</p>
         </article>
         <article class="card">
@@ -116,8 +123,9 @@
           <div class="legend"><span><i class="teal"></i> Salon</span><span><i class="blue"></i> Zasilanie</span><span><i class="amber"></i> Zewnętrzna</span></div>
           <canvas id="temperatureChart" aria-label="Wykres temperatur"></canvas>
         </article></section>
-<section id="operations" class="page hidden"><article class="card analysis-table-card"><h2>CWU i odszranianie · ostatnie 168 h</h2><p id="operationsStatus" role="status">Otwórz zakładkę, aby pobrać dane.</p><button id="operationsRefresh">Odśwież</button>
-<div class="analysis-table-wrap"><table class="analysis-table"><thead><tr><th>Dzień lokalny</th><th>CWU (kWh)</th><th>Pokrycie CWU</th><th>Odszranianie (min)</th><th>Pokrycie odszraniania</th></tr></thead><tbody id="operationsDays"></tbody></table></div><p class="footnote">* Niepełna doba. Minuty odszraniania z kompletnych kwadransów live; brak danych nie jest zerem. Nie jest to pomiar energii odszraniania ani liczba cykli.</p></article></section>
+<section id="operations" class="page hidden"><article class="card analysis-table-card"><h2>CWU, chłodzenie i odszranianie · ostatnie 168 h</h2><p id="operationsStatus" role="status">Otwórz zakładkę, aby pobrać dane.</p><button id="operationsRefresh">Odśwież</button>
+<div class="analysis-table-wrap"><table class="analysis-table"><thead><tr><th>Dzień lokalny</th><th>CWU (kWh)</th><th>Pokrycie CWU</th><th>Odszranianie (min)</th><th>Pokrycie odszraniania</th></tr></thead><tbody id="operationsDays"></tbody></table></div><p class="footnote">* Niepełna doba. Minuty odszraniania z kompletnych kwadransów live; brak danych nie jest zerem. Nie jest to pomiar energii odszraniania ani liczba cykli.</p></article>
+<article class="card analysis-table-card"><h2>CWU i chłodzenie · pełne godziny Recorder (168 h)</h2><p id="operationDailyStatus" role="status">Oczekiwanie na dane.</p><div class="analysis-table-wrap"><table class="analysis-table"><thead><tr><th>Dzień lokalny</th><th>CWU EE (kWh)</th><th>CWU E cieplna (kWh)</th><th>COP CWU</th><th>Chłodzenie EE (kWh)</th><th>Energia chłodnicza (kWh)</th><th>EER</th><th>Pokrycie EE/E cieplnej CWU · chłodzenie (h)</th></tr></thead><tbody id="operationPowerDays"></tbody></table></div><p class="footnote">* Niepełna doba. COP/EER tylko gdy oba kanały mają wszystkie godziny danego okresu i EE jest dodatnia. Sumy obejmują dostępne godziny; nie są pełnym bilansem przy lukach.</p></article></section>
 <section id="model" class="page hidden">
       <div class="layout">
         <article class="card">

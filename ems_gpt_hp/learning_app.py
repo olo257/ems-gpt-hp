@@ -27,6 +27,7 @@ from .core_replay_archive import ReplayArchive, ReplayWorker
 from .core_trace_audit import AuditWorker
 from .core_economic_replay import EconomicReplayWorker
 from .core_settlement import SettlementWorker, SettlementStore
+from .operation_power import OperationPower
 from .core_settlement_analysis import SettlementAnalysisStore, SettlementAnalysisWorker, INTERVAL as SETTLEMENT_ANALYSIS_INTERVAL
 
 EQUIPMENT="Inverter heat pump"
@@ -372,7 +373,7 @@ def json_default(obj):
     if isinstance(obj,Decimal):return float(obj)
     raise TypeError("not JSON serializable")
 
-def make_handler(store,status,tz,*,allowed_ip=INGRESS_IP,clock=now,weather_store=None,shadow_store=None,weather_settings=None):
+def make_handler(store,status,tz,*,allowed_ip=INGRESS_IP,clock=now,weather_store=None,shadow_store=None,weather_settings=None,operation_power=None):
     class Handler(BaseHTTPRequestHandler):
         server_version="EMS-GPT-HP"
         sys_version=""
@@ -418,6 +419,13 @@ def make_handler(store,status,tz,*,allowed_ip=INGRESS_IP,clock=now,weather_store
                     self._json({"error":"INVALID_QUERY"},400);return
                 try:self._json(store.temperature_view(clock(),tz.key))
                 except Exception:self._json({"error":"TEMPERATURE_VIEW_UNAVAILABLE"},503)
+                return
+            if path=="/api/operation-power" and operation_power is not None:
+                q=parse_qs(url.query,keep_blank_values=True)
+                if set(q)-{"hours"} or "hours" in q and (len(q["hours"])!=1 or q["hours"][0] not in {"24","48","168","720"}):
+                    self._json({"error":"INVALID_RANGE"},400);return
+                try:self._json(operation_power.report(clock(),int(q.get("hours",["168"])[0]),tz))
+                except Exception:self._json({"error":"OPERATION_POWER_UNAVAILABLE"},503)
                 return
             if path=="/api/status":
                 s=status.view(clock())
@@ -504,7 +512,7 @@ def main():
     settlement_analysis=SettlementAnalysisWorker(opts.core_settlement_enabled,SettlementAnalysisStore(opts.database),status,stop,opts.timezone)
     threads=[threading.Thread(target=w.loop,daemon=True,name=name) for w,name in
              ((collector,"hp-collector"),(writer,"hp-sql-writer"),(research,"hp-research"),(monitor,"hp-continuity"),(recovery,"hp-recorder-recovery"),(room_recovery,"hp-room-recovery"),(weather,"hp-weather-shadow"),(shadow,"hp-model-shadow"),(replay,"hp-core-replay-archive"),(audit,"hp-core-trace-audit"),(economic_replay,"hp-core-economic-replay"),(settlement,"hp-core-settlement"),(settlement_analysis,"hp-settlement-analysis"))]
-    server=ThreadingHTTPServer(("0.0.0.0",8099),make_handler(store,status,opts.timezone,weather_store=weather_store,shadow_store=shadow_store,weather_settings=opts.weather))
+    server=ThreadingHTTPServer(("0.0.0.0",8099),make_handler(store,status,opts.timezone,weather_store=weather_store,shadow_store=shadow_store,weather_settings=opts.weather,operation_power=OperationPower(os.environ.get("SUPERVISOR_TOKEN",""),opts.entities)))
     def shutdown(*_):
         stop.set()
         threading.Thread(target=server.shutdown,daemon=True).start()
