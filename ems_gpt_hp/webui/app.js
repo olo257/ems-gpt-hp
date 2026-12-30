@@ -304,13 +304,13 @@ window.addEventListener("resize",draw);refresh();setInterval(refresh,30000);
     put("stWindow",data.expected_quarters>0?"Okno wspólne: "+date(data.window_start_utc)+" – "+date(data.window_end_utc)+
       " · oczekiwane "+count(data.expected_quarters)+" kwadransów · sprawdzono "+date(data.checked_at_utc):
       (data.cutover_utc?"Aktywacja: "+date(data.cutover_utc):status==="LEGACY"?"Brak aktywacji wspólnego zapisu":"Nie można ustalić okna wspólnego zapisu"));
-    put("stSource","Źródło: Core · Recorder HA · "+(data.source==="HA_RECORDER_TIME_WEIGHTED_V1"?"średnia ważona czasem":"odczyt niepotwierdzony"));
+    put("stSource","Źródło: Core · Recorder HA · "+(data.source==="HA_RECORDER_TIME_WEIGHTED_V1"?"średnia ważona czasem / potwierdzony odzysk 5 min":"odczyt niepotwierdzony"));
     for(const [suffix,channel] of [["Room",r],["Outdoor",o]]){
       const last=channel.latest,behind=Boolean(due&&(!last||last.slot_start_utc!==due));
       put("st"+suffix+"Value",last?fmt(last.value_c)+" °C":"—",behind||status==="UNAVAILABLE");
       put("st"+suffix+"Slot",last?(behind?"Ostatni potwierdzony (opóźniony) · ":"Kwadrans · ")+date(last.slot_start_utc):
         due?"Brak potwierdzonego kwadransa":"Brak odczytu",behind);
-      put("st"+suffix+"Published",last?"Zapisano: "+date(last.recorded_at_utc)+(last.late?" · opóźniony zapis":""):"Zapisano: —",Boolean(last?.late));
+      put("st"+suffix+"Published",last?"Zapisano: "+date(last.recorded_at_utc)+(last.late?" · opóźniony zapis":"")+(last.bridged?" · odzysk 5 min":""):"Zapisano: —",Boolean(last?.late));
       put("st"+suffix+"Entity",channel.entity_id||"Czujnik: —");
       put("st"+suffix+"Coverage","Pokrycie: "+count(channel.available)+" / "+count(channel.expected)+" · braki: "+count(channel.missing),
         Number.isInteger(channel.missing)&&channel.missing>0);
@@ -326,7 +326,7 @@ window.addEventListener("resize",draw);refresh();setInterval(refresh,30000);
       const tr=document.createElement("tr");
       const time=document.createElement("td");time.textContent=date(row.slot_start_utc);tr.appendChild(time);
       for(const key of ["room","outdoor"]){
-        const td=document.createElement("td"),v=row[key];td.textContent=v?fmt(v.value_c)+(v.late?" *":""):"Brak";
+        const td=document.createElement("td"),v=row[key];td.textContent=v?fmt(v.value_c)+(v.late?" *":"")+(v.bridged?" · odzysk 5 min":""):"Brak";
         if(!v)td.className="st-missing st-warning";
         else if(v.late)td.className="st-warning";
         tr.appendChild(td);

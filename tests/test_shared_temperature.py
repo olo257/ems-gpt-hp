@@ -3,7 +3,7 @@ from datetime import timedelta
 from unittest import TestCase
 from unittest.mock import Mock
 from ems_gpt_hp.learning_data import decode_snapshot, aggregate_slot
-from ems_gpt_hp.shared_temperature import CHANNELS, SOURCE, activation, overlay_quarters, overlay_hours
+from ems_gpt_hp.shared_temperature import CHANNELS, SOURCE, BRIDGED_SOURCE, activation, overlay_quarters, overlay_hours
 from ems_gpt_hp.forecast_inputs import normalize, select_rows
 from ems_gpt_hp.learning_store import Store, reliable_live, reliable_history
 from ems_gpt_hp.history_seed import LIVE_SOURCE
@@ -75,11 +75,13 @@ class SharedTemperatureTests(TestCase):
         store=Store(options().database,MAPPING["room"],START,MAPPING["outdoor"])
         cur=Mock()
         cur.fetchall.return_value=[{"entity_id":MAPPING["room"],"slot_start_utc":START,
-            "temperature_c":22.0,"recorded_at_utc":START+timedelta(minutes=17)},
-            {"entity_id":"sensor.other","slot_start_utc":START,"temperature_c":22.0,"recorded_at_utc":START+timedelta(minutes=17)},
-            {"entity_id":MAPPING["outdoor"],"slot_start_utc":START,"temperature_c":-2.0,"recorded_at_utc":START}]
+            "temperature_c":22.0,"source":BRIDGED_SOURCE,"recorded_at_utc":START+timedelta(minutes=17)},
+            {"entity_id":"sensor.other","slot_start_utc":START,"temperature_c":22.0,"source":BRIDGED_SOURCE,"recorded_at_utc":START+timedelta(minutes=17)},
+            {"entity_id":MAPPING["outdoor"],"slot_start_utc":START,"temperature_c":-2.0,"source":SOURCE,"recorded_at_utc":START}]
         result=store._shared_rows(cur,START,START+timedelta(hours=1))
         self.assertEqual(set(result[START]),{"room"})
+        self.assertEqual(result[START]["room"][2],BRIDGED_SOURCE)
+        self.assertIn(BRIDGED_SOURCE,cur.execute.call_args.args[1])
         self.assertIn(SOURCE,cur.execute.call_args.args[1])
         self.assertTrue(cur.execute.call_args.args[0].startswith("SELECT"))
     def test_config_compatible_default_and_cutover_validation(self):
