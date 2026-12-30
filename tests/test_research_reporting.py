@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from unittest import TestCase
 from ems_gpt_hp.research_reporting import preview, operations
-from ems_gpt_hp.history_seed import LIVE_SOURCE, QUARTER_SOURCES
+from ems_gpt_hp.history_seed import LIVE_SOURCE
 
 END=datetime(2026,12,30,9,30,tzinfo=timezone.utc)
 ZONE=ZoneInfo("Europe/Warsaw")
