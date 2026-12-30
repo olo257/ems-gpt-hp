@@ -5,11 +5,11 @@ import logging
 from statistics import mean
 import urllib.request
 from urllib.parse import urlencode, quote, urlsplit, parse_qs
-from .learning_data import (UTC, MINUTE, HOUR, hour_at, aware, validate_entities,
+from .learning_data import (UTC, MINUTE, HOUR, hour_at, quarter_at, aware, validate_entities,
                             get_states, NoRedirect, MAX_RESPONSE, HP_CHANNELS)
 from .history_seed import build_seed, HOUR_FIELDS, FLAG_BRIDGED_SOURCE
 from .telemetry import UNITS, LIMITS, EVENT_KEYS, event_index, event_states, numeric_index, FIVE_MS, QUARTER_MS
-from .data import scalar
+from .data import scalar, SLOT
 from .shared_temperature import active as temperature_active, CHANNELS as TEMPERATURE_CHANNELS
 from .learning_store import ROOM_SOURCES, ROOM_HELD_SOURCE, RecoverySchemaMissing, room_value
 
@@ -17,6 +17,8 @@ BASE="http://supervisor/core/api"
 STATS=BASE+"/services/recorder/get_statistics?return_response"
 INTERVAL=timedelta(minutes=15)
 GRACE=timedelta(minutes=15)
+RECENT_INTERVAL=timedelta(minutes=5)
+RECENT_GRACE=timedelta(minutes=5)
 MAX_HOURS=6
 MAX_FLAG_GAP_MS=5000
 LOG=logging.getLogger("ems-gpt-hp")
@@ -154,6 +156,14 @@ class RecorderReader:
                 seq.append((t,v))
         return five,hourly,seq
 
+    def quarter(self,start,*,shared=False):
+        """Read only one closed native quarter, with no hourly statistic."""
+        if start!=quarter_at(start):raise ValueError("unaligned Recorder quarter")
+        end=start+SLOT
+        valid=self._units()
+        keys=tuple(k for k in UNITS if not shared or k not in TEMPERATURE_CHANNELS)
+        return {"five":self._statistics(start,end,"5minute",valid,keys),"hour":{}},self._events(start,end)
+
     def window(self,start,*,hour=True,quarters=True,shared=False):
         end=start+HOUR
         if start!=hour_at(start):raise ValueError("unaligned Recorder window")
@@ -219,15 +229,19 @@ def bridge_recorder_flags(events, complete_quarters):
              for key in EVENT_KEYS}
     return cleaned,bridged
 
-def recover_rows(data,events,start,targets,now,*,shared=False):
-    end=start+HOUR
+def recover_rows(data,events,start,targets,now,*,shared=False,quarter_only=False):
+    end=start+(SLOT if quarter_only else HOUR)
+    if quarter_only and (start!=quarter_at(start) or targets["hour"] or not targets["quarters"]<={start} or data["hour"]):
+        raise ValueError("quarter-only recovery must not include hourly data")
     required=HP_CHANNELS-{"outdoor"} if shared else HP_CHANNELS
     ni=numeric_index(data["five"])
     complete={stamp(t.isoformat()) for t in targets["quarters"] if start<=t<end and
               all(ni[k].get(stamp(t.isoformat())+i*FIVE_MS) is not None
                   for k in required for i in range(3))}
     eligible_events,bridged=bridge_recorder_flags(events,complete)
-    q,h=build_seed(data,eligible_events,start,end,start,end,now=now)
+    # build_seed requires closed hour bounds even if there are no hourly rows.
+    h_start,h_end=(hour_at(start)-HOUR,hour_at(start)) if quarter_only else (start,end)
+    q,h=build_seed(data,eligible_events,start,end,h_start,h_end,now=now)
     flags=event_index(eligible_events)
     def valid_flags(t):
         a=stamp(t.isoformat());b=a+900000
@@ -256,18 +270,56 @@ def recover_rows(data,events,start,targets,now,*,shared=False):
 class RecoveryWorker:
     def __init__(self,opts,store,status,stop,*,reader,clock):
         self.opts=opts;self.store=store;self.status=status;self.stop=stop
-        self.reader=reader;self.clock=clock;self.last=None;self.cursor=None
+        self.reader=reader;self.clock=clock;self.last=None;self.cursor=None;self.last_recent=None
         self.totals={"quarters":0,"hours":0}
+
+    def _recent(self,at,finalized,hour_end):
+        # The fast lane covers only closed quarters not yet eligible for the
+        # whole-hour worker. Native statistics get five minutes to settle.
+        end=quarter_at(min(at-RECENT_GRACE,finalized))
+        start=max(hour_end,end-HOUR)
+        if start>=end:
+            # There is no eligible quarter in the fast lane; older gaps are
+            # now owned by the hourly scheduler.
+            self.status.update(recent_recovery="IDLE",recent_recovery_pending=0,recent_recovery_error_code=None)
+            return
+        if self.last_recent is not None and at-self.last_recent<RECENT_INTERVAL:return
+        self.last_recent=at
+        self.status.update(recent_recovery="SCANNING",recent_recovery_checked_utc=at.isoformat(),recent_recovery_error_code=None)
+        stage="SQL_HISTORY_READ_FAILED"
+        try:
+            targets=self.store.recovery_quarter_targets(start,end)
+            for t in sorted(targets,reverse=True):
+                if self.stop.is_set():return
+                shared=temperature_active(t,getattr(self.opts,"shared_temperature_from",None))
+                stage="RECORDER_READ_FAILED"
+                data,events=self.reader.quarter(t,shared=shared)
+                q,h=recover_rows(data,events,t,{"quarters":{t},"hour":False},at,shared=shared,quarter_only=True)
+                if self.stop.is_set():return
+                if q:
+                    stage="SQL_HISTORY_WRITE_FAILED"
+                    counts=self.store.insert_recovered_history(q,h)
+                    for k,v in counts.items():self.totals[k]+=v
+                    self.status.update(recovery_imported=dict(self.totals))
+            stage="SQL_HISTORY_READ_FAILED"
+            pending=len(self.store.recovery_quarter_targets(start,end)) if targets else 0
+            self.status.update(recent_recovery="GAPS_REMAIN" if pending else "IDLE",recent_recovery_pending=pending)
+        except Exception as exc:
+            code="RECOVERY_SCHEMA_REQUIRED" if isinstance(exc,RecoverySchemaMissing) else stage
+            self.status.update(recent_recovery="ERROR",recent_recovery_error_code=code,recent_recovery_pending=None)
+            LOG.warning("HP recent quarter recovery failed reason=%s; hourly recovery independent",code)
 
     def tick(self):
         self.status.update(recovery_lookback_hours=self.opts.recorder_recovery_hours)
         if not self.opts.recorder_recovery_enabled:
-            self.status.update(recovery="DISABLED");return
+            self.status.update(recovery="DISABLED",recent_recovery="DISABLED");return
         at=self.clock();s=self.status.get()
         if s["database"]!="CONNECTED" or not s["finalized_minute_utc"]:return
-        if self.last is not None and at-self.last<INTERVAL:return
+        finalized=aware(s["finalized_minute_utc"])+MINUTE
+        end=hour_at(min(at-GRACE,finalized))
+        self._recent(at,finalized,end)
+        if self.stop.is_set() or self.last is not None and at-self.last<INTERVAL:return
         self.last=at
-        end=hour_at(min(at-GRACE,aware(s["finalized_minute_utc"])+MINUTE))
         earliest=at-timedelta(hours=self.opts.recorder_recovery_hours)
         start=hour_at(earliest)
         if start<earliest:start+=HOUR

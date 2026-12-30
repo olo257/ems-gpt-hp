@@ -1,3 +1,10 @@
+## 0.5.19
+
+- Collector: bounded retries of transient HA API errors in the original minute, with fixed diagnostic codes and no exception text. The 35s poll-start and 50s capture deadlines remain enforced.
+- Recorder: a newest-first fast lane scans closed quarters every 5 minutes after a 5-minute statistics grace, without waiting for the end of the hour. The existing bounded hourly recovery continues independently.
+- WebUI: distinguishes raw minute continuity from independently checked coverage of affected HP quarters; recovered aggregates never count as samples. Displays retry diagnostics, pending and missing quarter counts. Shared temperatures and long-term training quality remain separate.
+- No changes to actuator permissions, SQL schema/grants, immutable history or append-only recovery.
+
 ## 0.5.18
 
 - Monitor: one mutually exclusive real-time HP mode card (CO, CWU, COOL, defrost, idle/unknown); fresh mode-specific power and COP/EER, total electric draw for defrost, hydraulic circuit CO/CWU from the three-way valve and separately reported electrical channel, signed water-side thermal estimate (not a meter).

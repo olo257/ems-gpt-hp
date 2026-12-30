@@ -496,3 +496,38 @@ class MariaDBIntegration(unittest.TestCase):
         self.assertIsNone(result[start])  # chosen prior batch has a gap; do not backfill older 1.0
         self.assertEqual(result[start+q],3.0)
         self.assertEqual(len(result),192)
+
+
+    def test_z_fast_quarter_recovery_keeps_raw_minute_gap(self):
+        from ems_gpt_hp.recorder_recovery import recover_rows
+        from test_history_seed import fixture
+        from test_learning_app import START
+        # The isolated CI database only. Use a distinct period after all
+        # existing fixtures; do not materialize unrelated historical windows.
+        t=START+timedelta(days=80);q=timedelta(minutes=15);h=4*q
+        for i,row in enumerate(minutes(start=t,n=60)):
+            if i!=14:self.store.add_sample(row)
+        before=self.store.continuity(t+h+timedelta(minutes=1))
+        self.assertEqual(before["missing_minutes"],1)
+        self.assertIn(t,self.store.recovery_quarter_targets(t,t+q))
+        data,ev=fixture(3);data["hour"]={}
+        offset=int((t-START).total_seconds()*1000)
+        for obj in data["five"].values():
+            for row in obj["rows"]:row[0]+=offset;row[1]+=offset
+        for seq in ev.values():
+            for row in seq:row[0]+=offset
+        rows,hours=recover_rows(data,ev,t,{"quarters":{t},"hour":False},
+                                t+q+timedelta(minutes=5),quarter_only=True)
+        self.assertEqual(self.store.insert_recovered_history(rows,hours),{"quarters":1,"hours":0})
+        self.assertEqual(self.store.insert_recovered_history(rows,hours),{"quarters":0,"hours":0})
+        self.assertEqual(self.store.recovery_quarter_targets(t,t+q),set())
+        after=self.store.continuity(t+h+timedelta(minutes=1))
+        self.assertEqual(before,after)
+        coverage=self.store.gap_coverage(after,t+h+timedelta(minutes=5),t+h)
+        self.assertEqual(coverage["status"],"COVERED")
+        self.assertEqual(coverage["recovered"],1)
+        self.assertEqual(coverage["missing"],0)
+        for sql in ("UPDATE ems_gpt_hp_history_15_recovery SET electric=0",
+                    "DELETE FROM ems_gpt_hp_history_15_recovery"):
+            with self.assertRaises(self.pymysql.MySQLError):
+                with self.store.connection() as conn,conn.cursor() as cur:cur.execute(sql)

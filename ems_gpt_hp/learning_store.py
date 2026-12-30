@@ -400,6 +400,56 @@ class Store:
             if not exc.args or exc.args[0] not in (1142,1146,1044):raise
             return 0 if count else []
 
+    def _quarter_sources(self,cur,start,end):
+        """Strict evidence for closed HP quarters; raw minutes are never synthesized."""
+        args=(sqltime(start),sqltime(end));sources={}
+        key="slot_start_utc"
+        for table,source,valid in (
+            ("history_15","seed",reliable_history),
+            ("history_15_recovery","recovered",reliable_history),
+            ("slot_15","live",reliable_live)):
+            try:
+                cur.execute("SELECT * FROM "+PREFIX+table+" WHERE "+key+" >=%s AND "+key+" <%s",args)
+            except Exception as exc:
+                if table=="history_15_recovery" and exc.args and exc.args[0]==1146:
+                    raise RecoverySchemaMissing("Recorder recovery tables are not installed") from exc
+                raise
+            for row in cur.fetchall():
+                t=aware(row[key])
+                if (start<=t<end and valid(row,key,self.shared_from)
+                        and (source=="live" or row.get("source") in QUARTER_SOURCES)):
+                    # Prefer valid live over any import, complete seed over recovered.
+                    if source=="live" or t not in sources:sources[t]=source
+        return sources
+
+    def recovery_quarter_targets(self,start,end):
+        if start!=quarter_at(start) or end!=quarter_at(end) or not timedelta(0)<end-start<=HOUR:
+            raise ValueError("recent recovery range")
+        with self.connection() as conn,conn.cursor() as cur:
+            sources=self._quarter_sources(cur,start,end)
+        return {start+i*SLOT for i in range((end-start)//SLOT) if start+i*SLOT not in sources}
+
+    def gap_coverage(self,continuity,now,finalized_minute):
+        """Qualify the exact affected raw minutes without counting imports as live.
+        Only HP-channel aggregates are certified here; shared temperatures and
+        longer training coverage have their own diagnostics.
+        """
+        start=aware(continuity["window_start_utc"]);end=aware(continuity["window_end_utc"])
+        if start!=minute_at(start) or end-start!=HOUR:raise ValueError("continuity window")
+        with self.connection() as conn,conn.cursor() as cur:
+            cur.execute("SELECT minute_start_utc,electric FROM "+PREFIX+"samples WHERE minute_start_utc >=%s AND minute_start_utc <%s",
+                        (sqltime(start),sqltime(end)))
+            good={aware(r["minute_start_utc"]) for r in cur.fetchall() if r["electric"] is not None}
+            affected={quarter_at(start+i*MINUTE) for i in range(60) if start+i*MINUTE not in good}
+            if not affected:return {"status":"CHANGED","affected":0}
+            closed=quarter_at(min(now-timedelta(minutes=5),aware(finalized_minute)+MINUTE)) if finalized_minute else min(affected)
+            eligible={t for t in affected if t<closed}
+            sources=self._quarter_sources(cur,min(eligible),max(eligible)+SLOT) if eligible else {}
+        counts={k:sum(sources.get(t)==k for t in eligible) for k in ("live","seed","recovered")}
+        missing=sum(t not in sources for t in eligible);pending=len(affected-eligible)
+        return dict(status="MISSING" if missing else "PENDING" if pending else "COVERED",
+                    affected=len(affected),missing=missing,pending=pending,**counts)
+
     def recovery_targets(self,start,end):
         """Strict SQL read, bounded by UTC hours. Existing seeds are immutable."""
         if start!=hour_at(start) or end!=hour_at(end) or not timedelta(0)<end-start<=timedelta(days=7):
