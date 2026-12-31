@@ -126,12 +126,15 @@ class ShadowStore(Store):
             return {aware(r["issued_at_utc"]) for r in cur.fetchall()}
 
     def batches(self,site,end):
-        with self.connection() as conn,conn.cursor() as cur:
+        """One ordered immutable report at a time; no buffered 40-day payload list."""
+        from pymysql.cursors import SSDictCursor
+        with self.connection() as conn,conn.cursor(SSDictCursor) as cur:
             cur.execute(f"""SELECT forecast_id,origin_utc,payload_json,payload_sha256 FROM {TABLE}
                 WHERE site_key=%s AND origin_utc>=%s AND origin_utc<%s
                 ORDER BY origin_utc,decision_at_utc,forecast_id LIMIT 3840""",
                 (site,sql(end-timedelta(days=DAYS)),sql(end)))
-            return [(aware(r["origin_utc"]),checked_payload(r)) for r in cur.fetchall()]
+            for row in cur:
+                yield aware(row["origin_utc"]),checked_payload(row)
 
 
 def attach_a(report,view):
@@ -148,58 +151,70 @@ def metrics(batches,obs,cutoff,eligible_origins=None,archive_started_at=None):
     """Evaluate matured actual matched slots only; issue overlap is explicit."""
     actual={r.quarter.start:r.quarter.electric_kw*.25 for r in obs
             if r.available_at<=cutoff}
-    # One earliest actual recorded comparison per origin, no selection on quality.
-    unique={}
-    for origin,report in batches:unique.setdefault(origin,report)
-    bands={}
-    for name,lo,hi in (("0_6h",0,24),("6_24h",24,96),("24_48h",96,192),("all",0,192)):
-        row={}
-        for label,base,challenger in (("A_B","a_kwh","weather_kwh"),
-                                        ("B_C_matched","weather_matched_kwh","weather_defrost_kwh"),
-                                        ("NO_RH_B_matched","weather_no_humidity_kwh","weather_kwh"),
-                                        ("B_ABSOLUTE_RH_matched","weather_kwh","weather_absolute_humidity_kwh"),
-                                        ("C_C_PLUS_matched","c_plus_c_matched_kwh","c_plus_kwh")):
-            n=0;ea=eb=ba=bb=total=0.
-            for report in unique.values():
-                if label in ("NO_RH_B_matched","B_ABSOLUTE_RH_matched") and report.get("humidity_study_kind")!="MATCHED_RH_ABSOLUTE_V1":continue
-                if label=="C_C_PLUS_matched" and report.get("c_plus_model_kind")!=C_PLUS_MODEL_KIND:continue
-                for step in report["steps"][lo:hi]:
+    # Keep only origin IDs and fixed-size accumulators; never retain payloads.
+    ranges=(("0_6h",0,24),("6_24h",24,96),("24_48h",96,192),("all",0,192))
+    comparisons=(("A_B","a_kwh","weather_kwh"),
+                 ("B_C_matched","weather_matched_kwh","weather_defrost_kwh"),
+                 ("NO_RH_B_matched","weather_no_humidity_kwh","weather_kwh"),
+                 ("B_ABSOLUTE_RH_matched","weather_kwh","weather_absolute_humidity_kwh"),
+                 ("C_C_PLUS_matched","c_plus_c_matched_kwh","c_plus_kwh"))
+    stats={name:{label:[0,0.,0.,0.,0.,0.] for label,_,_ in comparisons} for name,_,_ in ranges}
+    seen=set();matured_dates=set();full=0;derived_eligible=0;mod_issues=c_available=cp_available=0
+    for origin,report in batches:
+        # First eligible cohort report per origin, regardless of prediction quality.
+        if origin in seen:continue
+        seen.add(origin)
+        steps=report["steps"]
+        finished=aware(report["finished_at_utc"]) if report.get("finished_at_utc") else None
+        mod=report.get("c_plus_model_kind")==C_PLUS_MODEL_KIND
+        humidity=report.get("humidity_study_kind")=="MATCHED_RH_ABSOLUTE_V1"
+        for name,lo,hi in ranges:
+            for label,base,challenger in comparisons:
+                if label in ("NO_RH_B_matched","B_ABSOLUTE_RH_matched") and not humidity:continue
+                if label=="C_C_PLUS_matched" and not mod:continue
+                n,ea,eb,ba,bb,total=stats[name][label]
+                for step in steps[lo:hi]:
                     t=aware(step["start_utc"])
-                    if report.get("finished_at_utc") and t<aware(report["finished_at_utc"]):continue
+                    if finished and t<finished:continue
                     y=actual.get(t);a=step.get(base);b=step.get(challenger)
                     if y is None or a is None or b is None:continue
                     n+=1;ea+=abs(a-y);eb+=abs(b-y);ba+=a-y;bb+=b-y;total+=y
-            row[label]={"paired_slots":n,"base_mae_kwh":ea/n if n else None,
-                        "challenger_mae_kwh":eb/n if n else None,
-                        "base_bias_kwh":ba/n if n else None,"challenger_bias_kwh":bb/n if n else None,
-                        "base_wape":ea/total if total else None,"challenger_wape":eb/total if total else None}
-        bands[name]=row
-    matured={t:r for t,r in unique.items() if t+HORIZON_SLOTS*SLOT<=cutoff}
-    if eligible_origins is None:
-        eligible_origins={t for t,r in matured.items() if all(s.get("a_kwh") is not None for s in r["steps"])}
-    eligible=len(eligible_origins)
-    full=sum(t in eligible_origins and all(s.get("a_kwh") is not None and s.get("weather_kwh") is not None for s in r["steps"])
-             for t,r in matured.items())
-    days=len({t.date() for t in matured})
+                stats[name][label]=[n,ea,eb,ba,bb,total]
+        if origin+HORIZON_SLOTS*SLOT<=cutoff:
+            matured_dates.add(origin.date())
+            eligible_here=(all(s.get("a_kwh") is not None for s in steps) if eligible_origins is None else origin in eligible_origins)
+            derived_eligible+=int(eligible_here)
+            full+=int(eligible_here and all(s.get("a_kwh") is not None and s.get("weather_kwh") is not None for s in steps))
+            if mod:
+                mod_issues+=1
+                c_available+=sum(s.get("weather_defrost_kwh") is not None for s in steps)
+                cp_available+=sum(s.get("c_plus_kwh") is not None for s in steps)
+    bands={}
+    for name,row in stats.items():
+        bands[name]={}
+        for label,(n,ea,eb,ba,bb,total) in row.items():
+            bands[name][label]={"paired_slots":n,"base_mae_kwh":ea/n if n else None,
+                            "challenger_mae_kwh":eb/n if n else None,
+                            "base_bias_kwh":ba/n if n else None,"challenger_bias_kwh":bb/n if n else None,
+                            "base_wape":ea/total if total else None,"challenger_wape":eb/total if total else None}
+    eligible=derived_eligible if eligible_origins is None else len(eligible_origins)
+    days=len(matured_dates)
     availability=full/eligible if eligible else None
     ab=bands["all"]["A_B"]
     improvement=(1-ab["challenger_mae_kwh"]/ab["base_mae_kwh"]
                  if ab["base_mae_kwh"] not in (0,None) else None)
-    first=archive_started_at or (min(unique) if unique else None)
+    first=archive_started_at or (min(seen) if seen else None)
     observed_days=(cutoff-first).total_seconds()/86400 if first else 0
     # 40-day evaluation window has at most 38 fully matured issue days.
     screen=("COLLECTING" if observed_days<40 or days<38 or availability is None or improvement is None else
             "OFFLINE_REVIEW_REQUIRED" if availability>=.95 and improvement>=.05 else "CRITERIA_NOT_MET")
     # C+ is a separate validation cohort; existing A/B/C history is untouched.
-    mod_matured=[r for r in matured.values() if r.get("c_plus_model_kind")==C_PLUS_MODEL_KIND]
-    c_available=sum(s.get("weather_defrost_kwh") is not None for r in mod_matured for s in r["steps"])
-    cp_available=sum(s.get("c_plus_kwh") is not None for r in mod_matured for s in r["steps"])
-    c_plus={"model_kind":C_PLUS_MODEL_KIND,"matured_issues":len(mod_matured),
+    c_plus={"model_kind":C_PLUS_MODEL_KIND,"matured_issues":mod_issues,
             "candidate_available_slots":cp_available,"original_c_available_slots":c_available,
-            "possible_slots":len(mod_matured)*HORIZON_SLOTS,
+            "possible_slots":mod_issues*HORIZON_SLOTS,
             "coverage_of_original_c":cp_available/c_available if c_available else None,
             "promotion":"NOT_AUTHORIZED"}
-    return {"actual_only":True,"overlapping_issue_windows":True,"issues":len(unique),
+    return {"actual_only":True,"overlapping_issue_windows":True,"issues":len(seen),
             "matured_issue_days":days,"observed_days":round(observed_days,2),"eligible_a_issues":eligible,"full_b_issues":full,
             "b_availability":availability,"mae_improvement":improvement,"accuracy_screen":screen,"horizons":bands,
             "promotion":"NOT_AUTHORIZED","economic_replay":"PENDING_ACTUAL_CORE_REPLAY","c_plus":c_plus}
@@ -246,15 +261,23 @@ class ShadowWorker:
                 self.last_id=batch["forecast_id"]
             if self.last_metrics is None or at-self.last_metrics>=timedelta(hours=1):
                 obs=observations(self.store.forecast_quarters(quarter_at(at),min(DAYS,self.opts.history_days)))
-                batches=self.archive.batches(site,quarter_at(at))
-                current=[(t,r) for t,r in batches if r.get("input_contract")==INPUT_CONTRACT
-                         and r.get("a_model_kind")==A_MODEL_KIND]
                 first=self.archive.first_origin(site)
                 start=max(first,quarter_at(at)-timedelta(days=DAYS)) if first else quarter_at(at)
                 eligible=self.archive.eligible_origins(at,start)
-                self.summary=metrics(current,obs,self.clock(),eligible,first)
+                excluded=0
+                def cohort(batches):
+                    nonlocal excluded
+                    for t,r in batches:
+                        if r.get("input_contract")==INPUT_CONTRACT and r.get("a_model_kind")==A_MODEL_KIND:
+                            yield t,r
+                        else:excluded+=1
+                batches=self.archive.batches(site,quarter_at(at))
+                try:
+                    self.summary=metrics(cohort(batches),obs,self.clock(),eligible,first)
+                finally:
+                    if hasattr(batches,"close"):batches.close()
                 self.summary.update(input_contract=INPUT_CONTRACT,a_model_kind=A_MODEL_KIND,
-                                    excluded_legacy_issues=len(batches)-len(current))
+                                    excluded_legacy_issues=excluded)
                 self.last_metrics=at
             meta=latest["metadata"] if latest else {}
             if meta.get("forecast_id")!=self.quality_id:

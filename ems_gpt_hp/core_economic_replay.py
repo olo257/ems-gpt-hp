@@ -13,7 +13,7 @@ import time
 
 import numpy as np
 
-from .core_replay_archive import _grid, _strict_json, inspect_trace
+from .core_replay_archive import _grid, _strict_json, _inspect_payload
 from .core_publication_evidence import linked_entry, runtime_status
 from .core_published_rows import verify_rows
 from .core_trace_audit import audit_call, number, boolean
@@ -305,10 +305,11 @@ def replay_trace(raw, attempt, run, *, deadline=None, clock=time.monotonic):
     result=dict(contract=CONTRACT, research_only=True, actuation=False,
                 scope="SELECTED_FORECAST_OPTIMIZER", settlement="NOT_VALIDATED", ppd="NOT_VALIDATED")
     try:
-        inspection=inspect_trace(raw,attempt,run)
+        try:p=_strict_json(raw)
+        except (ValueError, UnicodeError, RecursionError):raise ReplayUnavailable("INCOMPLETE_TRACE") from None
+        inspection=_inspect_payload(p,attempt,run)
         if inspection["trace_quality"]!="INPUT_EVIDENCE_PRESENT":
             raise ReplayUnavailable("INCOMPLETE_TRACE")
-        p=_strict_json(raw)
         if runtime_status(p)!="DECLARED_FINGERPRINT" or p["runtime_provenance"]["app_version"] not in SUPPORTED:
             raise ReplayUnavailable("UNSUPPORTED_RUNTIME")
         from .core_replay_archive import _stage
@@ -372,3 +373,4 @@ class EconomicReplayWorker:
         while not self.stop.is_set():
             self.tick()
             self.stop.wait(15 if self.enabled else 60)
+

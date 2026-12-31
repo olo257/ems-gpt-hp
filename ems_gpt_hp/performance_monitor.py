@@ -55,6 +55,11 @@ class PerformanceMonitor:
         self._last_calculation = None
         self._thread = None
         self.started_at = self.wall()
+        # One heavyweight research job at a time; FIFO, no collector dependency.
+        self._gate = threading.Condition(self._lock)
+        self._queue = deque()
+        self._active_task = None
+        self._tasks = {}
 
     def sample(self):
         stamp, mono, cpu = self.wall(), self.monotonic(), self.cpu()
@@ -72,6 +77,9 @@ class PerformanceMonitor:
                         system_percent = round(100 * (total - idle) / total, 2)
             self._previous = (mono, cpu, sys_cpu)
             self._samples.append((stamp, percent, rss, system_percent, sys_ram))
+            if self._active_task is not None and rss is not None:
+                old_peak=self._active_task["rss_sampled_peak_mib"]
+                self._active_task["rss_sampled_peak_mib"]=rss if old_peak is None else max(old_peak,rss)
             cutoff = stamp - self.RETENTION_HOURS * 3600
             while self._samples and self._samples[0][0] < cutoff:
                 self._samples.popleft()
@@ -99,17 +107,63 @@ class PerformanceMonitor:
             self._last_calculation = {"kind": kind, "finished_at": self.wall(), "duration_s": round(duration_s, 3),
                                "status": str(status)}
 
+    def run_task(self, kind, function, stop=None):
+        """FIFO serialization and process RSS before/after, not per-thread allocation."""
+        ticket=object()
+        with self._gate:
+            self._queue.append((ticket,kind))
+            while self._active_task is not None or self._queue[0][0] is not ticket:
+                if stop is not None and stop.is_set():
+                    self._queue.remove((ticket,kind));self._gate.notify_all();return None
+                self._gate.wait(.25)
+            self._queue.popleft()
+            if stop is not None and stop.is_set():self._gate.notify_all();return None
+            before=self.rss()
+            started=self.monotonic()
+            self._active_task={"kind":kind,"started_at":self.wall(),"rss_before_mib":before,
+                               "rss_sampled_peak_mib":before}
+        try:
+            result=function()
+        except BaseException:
+            outcome="ERROR"
+            raise
+        else:
+            outcome="COMPLETE"
+            return result
+        finally:
+            after=self.rss();elapsed=max(0,self.monotonic()-started)
+            with self._gate:
+                active=self._active_task
+                values=[v for v in (before,after,active["rss_sampled_peak_mib"]) if v is not None]
+                peak=max(values) if values else None
+                change=after-before if before is not None and after is not None else None
+                # Ignore idle scheduler ticks; record actual work, errors and RSS movement.
+                if elapsed>=.02 or outcome=="ERROR" or (change is not None and abs(change)>=.1):
+                    old=self._tasks.get(kind,{})
+                    peaks=[v for v in (old.get("max_sampled_peak_mib"),peak) if v is not None]
+                    self._tasks[kind]={"runs":old.get("runs",0)+1,"finished_at":self.wall(),
+                        "duration_s":round(elapsed,3),"status":outcome,"rss_before_mib":before,
+                        "rss_after_mib":after,"rss_delta_mib":round(change,2) if change is not None else None,
+                        "rss_sampled_peak_mib":peak,"max_sampled_peak_mib":max(peaks) if peaks else None}
+                self._active_task=None
+                self._gate.notify_all()
+
+    def serial_task(self, kind, function, stop):
+        return lambda:self.run_task(kind,function,stop)
+
     def calculate(self, kind, function):
         """Measure actual HP research work, not idle ticks or Core planner runs."""
-        started = self.monotonic()
-        try:
-            result = function()
-        except Exception:
-            self.record_calculation(kind, self.monotonic() - started, "ERROR")
-            raise
-        report = result[0] if isinstance(result, tuple) else result
-        self.record_calculation(kind, self.monotonic() - started, report.get("status", "UNKNOWN"))
-        return result
+        def measured():
+            started = self.monotonic()
+            try:
+                result = function()
+            except Exception:
+                self.record_calculation(kind, self.monotonic() - started, "ERROR")
+                raise
+            report = result[0] if isinstance(result, tuple) else result
+            self.record_calculation(kind, self.monotonic() - started, report.get("status", "UNKNOWN"))
+            return result
+        return self.run_task(kind,measured)
 
     def snapshot(self, hours=1):
         if hours not in (1, 6, 24, 48):
@@ -119,6 +173,9 @@ class PerformanceMonitor:
         with self._lock:
             samples = [s for s in self._samples if cutoff <= s[0] <= now]
             last_calculation = dict(self._last_calculation) if self._last_calculation is not None else None
+            tasks = {kind:dict(record) for kind,record in self._tasks.items()}
+            active = dict(self._active_task) if self._active_task is not None else None
+            waiting = [kind for _,kind in self._queue]
         latest = samples[-1] if samples else None
         # The chart reports peaks of sampled intervals rather than hiding spikes
         # in averages. Fixed time buckets preserve gaps in the sampling history.
@@ -144,4 +201,5 @@ class PerformanceMonitor:
             "latest": (dict(zip(("timestamp", "cpu_pct", "rss_mib", "system_cpu_pct",
                                   "system_ram_pct"), latest)) if latest else None),
             "last_calculation": last_calculation, "points": points,
+            "research_memory":{"serial_limit":1,"active":active,"waiting":waiting,"tasks":tasks},
         }

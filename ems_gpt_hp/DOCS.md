@@ -678,3 +678,28 @@ Ustawienie outdoor i garden na tę samą encję jest dopuszczalne od tej wersji,
 DBA tworzy tabelę z `sql/garage_climate.sql` i nadaje tylko SELECT, INSERT istniejącym kontom zgodnie z `sql/garage_climate_grants.example.sql`. Nie zmienia istniejących tabel. Włącz `thermal_garage_enabled`, wskaż odrębne encje temperatury i RH oraz jawny UTC `thermal_garage_from_utc`, będący początkiem pierwszego pewnego pełnego kwadransa w nowej lokalizacji. Nie importuj pomiarów sprzed przeniesienia czujnika. Zmiana encji lub momentu tworzy nowy zakres archiwum. Niezależny worker co 15 min odczytuje Recorder po 5-minutowym buforze, po trzy pełne statystyki per kanał; uzupełnia do 6 godzin w cyklu w oknie 7 dni. Nie interpoluje braków.
 
 Model `THERMAL_TWO_ZONE_RC_V1` ma oddzielną tożsamość w istniejących thermal_runs. Dom i garaż połączone symetrycznym przewodnictwem; efektywne pojemności i straty są identyfikowane wspólnie z nieznanym, stałym udziałem mierzonego sumarycznego ciepła CO, nie na podstawie powierzchni. Kominek działa w równaniu domu, wilgotność garażu jest archiwizowaną diagnostyką, nie arbitralną korektą bilansu. Udział CO nie jest pomiarem przepływów w strefach: zmienne nastawy zaworów i wentylacja mogą naruszyć założenia. Brak identyfikowalności, luki lub niezaliczona walidacja skutkują brakiem nowych zaakceptowanych parametrów. Progi i chronologiczny podział 80/20 pozostają; oba pomieszczenia muszą zaliczyć 6/12/24 h. Nie zmienia modelu jednostrefowego, prognoz Core ani sterowania.
+
+
+### Ograniczanie pamięci badań (0.5.31)
+
+Jedna kolejka FIFO dla ciężkich obliczeń i przebiegów archiwum/audytu/rozliczeń,
+modeli pogodowych oraz kalibracji termicznej domu i garażu. Kolektor minutowy,
+writer SQL, odzysk i materializacja nie wymagają tej blokady. Zadania zachowują
+własne okresy, warunki kompletności i limity; rozpoczęcie może się opóźnić,
+ale nie powstaje fikcyjna prognoza dla minionego kwadransa. Nie ma zmiany
+trybu shadow ani automatycznego sterowania. Obraz ogranicza areny glibc
+MALLOC_ARENA_MAX=2, bez ręcznego wymuszania zwalniania pamięci.
+
+Walidacja śladu wykorzystuje jedną ścisłą deserializację na operację;
+rozliczenia zachowują jeden wynik śladu naraz i kompaktowy kod odrzucenia,
+bez tracebacków. Archiwum prognoz czytane jest niebuforowanym kursorem w
+dotychczasowym porządku, a metryki zachowują pierwszą partię kohorty dla
+każdego origin i dokładnie te same pary obserwacji. Brak zmiany uprawnień SQL.
+
+GET /api/performance zwraca dodatkowo research_memory: aktywne zadanie,
+kolejkę oraz ostatni przebieg i maksimum próbkowane per typ. RSS jest
+pamięcią całego procesu; inne lekkie zadania nadal działają, więc delta
+nie jest dokładną alokacją wątku. Krótkie nieaktywne ticki poniżej 20 ms
+bez zauważalnej zmiany RSS nie zapełniają zestawienia. Szczyt obejmuje
+próbki co 5 s i oba krańce przebiegu, nie jest gwarantowanym maksimum.
+Czas i historia są resetowane przy restarcie.

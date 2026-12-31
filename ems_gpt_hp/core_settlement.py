@@ -11,7 +11,7 @@ import json
 import math
 import time
 
-from .core_replay_archive import _grid, _id, _stage, _strict_json, inspect_trace, ReplayArchive, TABLE
+from .core_replay_archive import _grid, _id, _stage, _strict_json, _inspect_payload, ReplayArchive, TABLE
 from .core_publication_evidence import linked_entry, runtime_status
 from .core_published_rows import verify_rows, FIELDS
 from .core_trace_audit import audit_call
@@ -79,8 +79,9 @@ def digest(obj):
 
 def verified_trace(raw, attempt, run):
     need(raw is not None, "TRACE_NOT_ARCHIVED")
-    need(inspect_trace(raw,attempt,run)["trace_quality"]=="INPUT_EVIDENCE_PRESENT","INCOMPLETE_TRACE")
-    p=_strict_json(raw)
+    try:p=_strict_json(raw)
+    except (ValueError, UnicodeError, RecursionError):raise Missing("INCOMPLETE_TRACE") from None
+    need(_inspect_payload(p,attempt,run)["trace_quality"]=="INPUT_EVIDENCE_PRESENT","INCOMPLETE_TRACE")
     need(runtime_status(p)=="DECLARED_FINGERPRINT", "UNSUPPORTED_CORE")
     version = p["runtime_provenance"]["app_version"]
     if version not in SETTLEMENT_SUPPORTED:
@@ -406,20 +407,26 @@ class SettlementWorker:
             backlog={read_utc(h["slot_start_utc"]) for h in candidates}
             work=recent+[h for h in candidates if read_utc(h["slot_start_utc"]) not in
                          {read_utc(r["slot_start_utc"]) for r in recent}]
-            traces={}
+            trace_run=object();trace=None;failure=None
             for h in work:
                 if self.stop.is_set() or self.monotonic()>=deadline:break
                 try:
                     run=h["plan_run_id"]
-                    if run not in traces:
+                    if trace_run != run:
+                        trace_run=run;trace=None;failure=None
                         try:
-                            traces[run]=self.store.trace_for(run)
+                            trace=self.store.trace_for(run)
                         except Missing as exc:
-                            traces[run]=exc
-                    if isinstance(traces[run], Missing):
-                        raise traces[run]
+                            failure=(str(exc),getattr(exc,"detail",getattr(exc,"field",None)))
+                    if failure is not None:
+                        code,detail=failure
+                        self.reasons[code]+=1
+                        self.reason_slots[read_utc(h["slot_start_utc"])]=(code,detail)
+                        stamp=read_utc(h["slot_start_utc"])
+                        if stamp in backlog:self.cursor=stamp
+                        continue
                     samples,processes=self.store.read_slot(h)
-                    self.store.archive(reconcile(h,samples,processes,traces[run]),t)
+                    self.store.archive(reconcile(h,samples,processes,trace),t)
                     self.reason_slots.pop(read_utc(h["slot_start_utc"]),None)
                 except Missing as exc:
                     self.reasons[str(exc)]+=1
