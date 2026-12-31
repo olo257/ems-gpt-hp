@@ -97,6 +97,8 @@ class Status:
                    "finalized_minute_utc":None,"last_written_utc":None,"missed_minutes":0,
                    "research":"WAITING","research_error_code":None,
                    "writer":"WAITING","writer_error_code":None,
+                   "writer_fault_kind":None,"writer_fault_status":None,"writer_failure_since_utc":None,
+                   "writer_failure_seconds":0,
                    "recovery":"WAITING","recovery_lookback_hours":None,"recovery_checked_utc":None,"recovery_error_code":None,
                    "recovery_imported":{"quarters":0,"hours":0},"recovery_windows_pending":None,"recovery_unrecoverable":None,
                    "recent_recovery":"WAITING","recent_recovery_checked_utc":None,"recent_recovery_error_code":None,
@@ -151,8 +153,10 @@ class MinuteLoop:
             t=self.clock()
             self.stop.wait(max(.2,(minute_at(t)+MINUTE-t).total_seconds()+.15))
 
-HA_RETRY_DELAYS=(2,5,10,10)
+HA_RETRY_DELAYS=(2,5,10)
 HA_LAST_POLL_SECONDS=35
+HA_RETRY_TARGET_SECONDS=34  # one second of scheduling slack
+HA_CAPTURE_DEADLINE_SECONDS=50
 
 def ha_read_fault(exc):
     """Fixed diagnostic codes; never log exception text, URLs or credentials."""
@@ -193,26 +197,35 @@ class Collector(MinuteLoop):
             shared=temperature_active(minute,getattr(self.options,"shared_temperature_from",None))
             skip=TEMPERATURE_CHANNELS if shared else frozenset()
             # Retry only transient faults, within this sample's original minute.
-            # The normal 10-second HTTP timeout leaves a 15-second capture guard.
-            for attempt in range(len(HA_RETRY_DELAYS)+1):
+            # Continue capped backoff through the available polling budget; reserve
+            # 15 seconds after the last possible start for the HTTP/capture guard.
+            # The target is one second before the hard last-start boundary.
+            attempt=0
+            while True:
+                attempt+=1
                 try:
                     states=self.state_reader(self.token,self.options.entities,skip=skip) if shared else self.state_reader(self.token,self.options.entities)
                     break
                 except Exception as exc:
                     code,transient=ha_read_fault(exc)
-                    fault={"code":code,"minute_utc":minute.isoformat(),"attempt":attempt+1}
+                    fault={"code":code,"minute_utc":minute.isoformat(),"attempt":attempt}
                     self.status.update(ha_read_detail=code,last_ha_read_fault=fault)
-                    delay=HA_RETRY_DELAYS[attempt] if attempt<len(HA_RETRY_DELAYS) else None
-                    if (not transient or delay is None or self.stop.is_set()
-                            or (self.clock()-minute).total_seconds()+delay>HA_LAST_POLL_SECONDS):
+                    remaining=HA_RETRY_TARGET_SECONDS-(self.clock()-minute).total_seconds()
+                    # Do not spin on a sub-second remainder or exceed the deadline.
+                    if not transient or remaining<1 or self.stop.is_set():
                         self._miss(minute,"HA_READ_FAILED","READ_ERROR")
-                        LOG.info("HP HA read diagnostic=%s attempts=%d",code,attempt+1)
+                        LOG.info("HP HA read diagnostic=%s attempts=%d",code,attempt)
                         return
-                    self.status.update(collector="HA_RETRYING",ha_read_retries=attempt+1)
-                    if self.wait(delay) or self.stop.is_set() or (self.clock()-minute).total_seconds()>HA_LAST_POLL_SECONDS:
-                        self._miss(minute,"HA_READ_FAILED","READ_ERROR");return
+                    delay=min(HA_RETRY_DELAYS[min(attempt-1,len(HA_RETRY_DELAYS)-1)],remaining)
+                    self.status.update(collector="HA_RETRYING",ha_read_retries=attempt)
+                    before_wait=self.clock()
+                    if (self.wait(delay) or self.stop.is_set() or self.clock()<=before_wait
+                            or (self.clock()-minute).total_seconds()>HA_LAST_POLL_SECONDS):
+                        self._miss(minute,"HA_READ_FAILED","READ_ERROR")
+                        LOG.info("HP HA read diagnostic=%s attempts=%d",code,attempt)
+                        return
             captured=self.clock()
-            if minute_at(captured)!=minute or (captured-minute).total_seconds()>50:
+            if minute_at(captured)!=minute or (captured-minute).total_seconds()>HA_CAPTURE_DEADLINE_SECONDS:
                 self._miss(minute,"LATE_POLL","MISSED_DEADLINE");return
             try:sample=decode_snapshot(states,self.options.entities,captured,skip=skip)
             except Exception:
@@ -239,18 +252,52 @@ class Collector(MinuteLoop):
                         LOG.warning("HP collector quality=NO_VALID_NUMERIC minute_utc=%s",minute.isoformat())
 
 
+SQL_WRITER_PERSISTENT_SECONDS=180
+
+def sql_writer_fault(code,exc=None):
+    """Fixed diagnostic classes; never infer a backup solely from a timeout."""
+    if code=="DB_PASSWORD":return "SQL_CONFIGURATION",False,True
+    if code.startswith("SPOOL_"):return "LOCAL_SPOOL",False,False
+    errno=exc.args[0] if exc is not None and exc.args and type(exc.args[0]) is int else None
+    if errno in (1205,1213,3572):return "SQL_LOCK_WAIT",True,False
+    if isinstance(exc,TimeoutError) or errno in (1159,1161,1969,3024):return "SQL_TIMEOUT",True,False
+    if isinstance(exc,ConnectionError) or errno in (1040,1053,2002,2003,2006,2013,2055):
+        return "SQL_CONNECTION_INTERRUPTED",True,False
+    if errno in (1044,1045,1049,1054,1142,1143,1146,1227) or (
+            code=="SCHEMA_OR_CONNECTION_ERROR" and isinstance(exc,ValueError)):
+        return "SQL_SCHEMA_OR_PERMISSION",False,True
+    return "SQL_UNCLASSIFIED",False,False
+
+
 class SQLWriter:
     """Single FIFO writer; a slow SQL operation never holds the outbox lock."""
     def __init__(self,opts,store,spool,status,stop,*,clock=now):
         self.options=opts;self.store=store;self.spool=spool;self.status=status;self.stop=stop
-        self.clock=clock;self.schema_ready=False
+        self.clock=clock;self.schema_ready=False;self.failure_since=None
 
-    def _error(self,code,db=None):
-        old=self.status.get().get("writer_error_code")
-        fields={"writer":"RETRYING","writer_error_code":code}
+    def _error(self,code,db=None,exc=None):
+        old=self.status.get();at=self.clock()
+        if self.failure_since is None:self.failure_since=at
+        seconds=max(0,int((at-self.failure_since).total_seconds()))
+        kind,transient,hard=sql_writer_fault(code,exc)
+        fault_status=("PERSISTENT" if hard or seconds>=SQL_WRITER_PERSISTENT_SECONDS else
+                      "TRANSIENT" if transient else "UNCONFIRMED")
+        fields={"writer":"RETRYING","writer_error_code":code,"writer_fault_kind":kind,
+                "writer_fault_status":fault_status,"writer_failure_since_utc":self.failure_since.isoformat(),
+                "writer_failure_seconds":seconds}
         if db is not None:fields["database"]=db
         self.status.update(**fields)
-        if old!=code:LOG.warning("HP SQL writer retry reason=%s; pending retained",code)
+        if (old.get("writer_error_code"),old.get("writer_fault_kind"),old.get("writer_fault_status"))!=(code,kind,fault_status):
+            LOG.warning("HP SQL writer retry reason=%s kind=%s status=%s elapsed_seconds=%d; pending retained",
+                        code,kind,fault_status,seconds)
+
+    def _clear_error(self,message):
+        if self.failure_since is not None:
+            LOG.info("HP SQL writer recovered; %s elapsed_seconds=%d",message,
+                     max(0,int((self.clock()-self.failure_since).total_seconds())))
+        self.failure_since=None
+        return dict(writer_error_code=None,writer_fault_kind=None,writer_fault_status=None,
+                    writer_failure_since_utc=None,writer_failure_seconds=0)
 
     def tick(self,limit=120):
         if not self.options.database.password:
@@ -259,8 +306,8 @@ class SQLWriter:
             try:
                 self.store.check_schema()
                 restored=self.store.reconcile_archived_samples(self.spool.acknowledged_samples())
-            except Exception:
-                self._error("SCHEMA_OR_CONNECTION_ERROR","SCHEMA_OR_CONNECTION_ERROR");return
+            except Exception as exc:
+                self._error("SCHEMA_OR_CONNECTION_ERROR","SCHEMA_OR_CONNECTION_ERROR",exc);return
             if isinstance(restored,int) and restored:
                 LOG.warning("HP SQL restore reconciliation inserted missing archived samples count=%d",restored)
             self.schema_ready=True
@@ -269,25 +316,25 @@ class SQLWriter:
         for _ in range(limit):
             if self.stop.is_set():return
             try:entry=self.spool.peek()
-            except Exception:
-                self._error("SPOOL_READ_FAILED");return
+            except Exception as exc:
+                self._error("SPOOL_READ_FAILED",exc=exc);return
             if entry is None:
-                if self.status.get()["writer_error_code"] is not None:LOG.info("HP SQL writer recovered; outbox empty")
-                self.status.update(database="CONNECTED",writer="IDLE",writer_error_code=None);return
+                self.status.update(database="CONNECTED",writer="IDLE",**self._clear_error("outbox empty"));return
             minute,sample=entry
             self.status.update(writer="FLUSHING")
             if sample is not None:
                 try:self.store.add_sample(sample)
-                except Exception:
+                except Exception as exc:
                     self.schema_ready=False
-                    self._error("SQL_WRITE_FAILED","WRITE_ERROR");return
+                    self._error("SQL_WRITE_FAILED","WRITE_ERROR",exc);return
             try:self.spool.acknowledge(minute)
-            except Exception:
-                self._error("SPOOL_ACK_FAILED");return
+            except Exception as exc:
+                self._error("SPOOL_ACK_FAILED",exc=exc);return
             # The checkpoint is durable and SQL committed (or no sample existed).
-            if self.status.get()["writer_error_code"] is not None:
-                LOG.info("HP SQL writer recovered; resuming FIFO replay")
-            changes={"database":"CONNECTED","writer_error_code":None,"finalized_minute_utc":minute.isoformat()}
+            # A gap marker is not proof of recovered SQL writes; only a committed
+            # real sample (or an empty queue after schema validation) clears the incident.
+            changes={"database":"CONNECTED","finalized_minute_utc":minute.isoformat()}
+            if sample is not None:changes.update(self._clear_error("resuming FIFO replay"))
             if sample is not None:changes["last_written_utc"]=self.clock().isoformat()
             self.status.update(**changes)
 

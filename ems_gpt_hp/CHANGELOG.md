@@ -1,3 +1,10 @@
+## 0.5.22
+
+- Ponawianie odczytu HA przy przejściowych błędach wykorzystuje budżet do 34 s minuty, z granicą startu 35 s i zachowaną granicą pomiaru 50 s. Nie odtwarza minut bez pomiarów.
+- Diagnostyka SQL rozróżnia kody blokad, zerwanego połączenia, timeoutu, konfiguracji i niepotwierdzonej przyczyny. Po 180 s utrzymujący się błąd jest klasyfikowany jako trwały w bieżącym incydencie; znane błędy schematu/uprawnień od razu wymagają uwagi. FIFO pozostaje aktywne.
+- Każdy nowo odtworzony kwadrans Recorder jest logowany dopiero po zatwierdzeniu transakcji, bez logowania danych pomiarowych i bez zmiany INSERT-only.
+- Shadow, kalibracja termiczna, wspólne temperatury, źródła i progi odzysku bez zmian.
+
 ## 0.5.21
 
 - Opcjonalny, badawczy profil codziennego kominka w czasie lokalnym (domyślnie 18:00–22:00), z wykładniczym wygaszaniem po zakończeniu.

@@ -9,6 +9,7 @@ from hashlib import sha256
 from math import isfinite
 from urllib.parse import urlencode
 from urllib.request import Request, build_opener
+from . import __version__
 from .learning_data import NoRedirect, quarter_at
 from .weather_shadow import dump
 import json
@@ -69,7 +70,7 @@ class Satellite:
         params=dict(latitude=settings.latitude,longitude=settings.longitude,
                     models=MODEL,temporal_resolution="native",hourly="shortwave_radiation",
                     past_days=days,forecast_days=1,timezone="GMT",timeformat="unixtime")
-        req=Request(ENDPOINT+"?"+urlencode(params),headers={"Accept":"application/json","User-Agent":"EMS-GPT-HP/0.5.21"})
+        req=Request(ENDPOINT+"?"+urlencode(params),headers={"Accept":"application/json","User-Agent":"EMS-GPT-HP/"+__version__})
         with self.opener(req,timeout=20) as response:
             if response.status!=200 or response.geturl().split("?",1)[0]!=ENDPOINT:
                 raise ValueError("radiation response origin")

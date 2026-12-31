@@ -573,3 +573,12 @@ zależny od konfiguracji harmonogramu/strefy. Zmiana harmonogramu nie
 nadpisuje wyników i nie miesza zaakceptowanych parametrów. Przy wyłączeniu
 dotychczasowy kontrakt i hashe pozostają niezmienione. Bez dodatkowych
 tabel, grantów i bez zmian sterowania, prognoz Core czy HP.
+
+
+## 0.5.22 — odporność na restart HA i diagnostyka zapisu
+
+Przejściowe błędy HA (m.in. HTTP 502) są ponawiane z odstępami 2/5/10 s, następnie maksymalnie co 10 s; ostatnia próba jest planowana około 34 s od początku minuty. Start po 35 s lub pomiar po 50 s nie zostanie uznany za prawidłowy. Po dłuższej awarii brakujące minuty pozostają widoczne; istniejący odzysk zamkniętego kwadransa wykorzystuje rzeczywiste statystyki Recorder (5 min karencji, skan co 5 min), nie syntetyzuje minut.
+
+W monitorze kolejki MariaDB widoczne są rodzaj błędu, klasyfikacja i czas od pierwszego błędu. Timeout/zerwane połączenie/blokada to rozpoznane usterki potencjalnie przejściowe, a nie automatyczne rozpoznanie backupu. Po 180 s bez odzyskania zapisu incydent jest utrzymujący się; znane błędy uprawnień i schematu wymagają uwagi od razu. Kolejka nadal ponawia zapis, nawet przy trwałym błędzie; żadna próbka nie jest celowo usuwana. Wznowienie zapisu nie jest dowodem uzupełnienia luk Recorder.
+
+Log `HP Recorder quarter recovered slot_utc=... source=...` potwierdza nowy INSERT kwadransa dopiero po commit. Nie pojawia się po rollbacku lub duplikacie. Surowej historii minutowej nie zmieniamy. Brak zmian DDL, GRANT, konfiguracji Core, sterowania lub progów kalibracji.

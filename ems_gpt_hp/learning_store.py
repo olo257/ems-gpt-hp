@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from dataclasses import dataclass
 import json
+import logging
 import re
 import uuid
 from .learning_data import (aware, sqltime, minute_at, quarter_at, hour_at, day_bounds,
@@ -21,6 +22,7 @@ from .temperature_view import read_temperature_view
 from .shared_temperature import (SOURCE as TEMPERATURE_SOURCE, ESTIMATED_SOURCE, TABLE as TEMPERATURE_TABLE,
     active as temperature_active, validated as temperature_value, overlay_quarters, overlay_hours)
 
+LOG=logging.getLogger("ems-gpt-hp")
 PREFIX="ems_gpt_hp_"
 ROOM_SOURCES={15:"HA_ROOM_RECORDER_5MIN",60:"HA_ROOM_RECORDER_HOUR"}
 ROOM_HELD_SOURCE="HA_ROOM_RECORDER_HELD"
@@ -487,7 +489,7 @@ class Store:
         qcols=("slot_start_utc",*UNITS,"signed_water_proxy_kw","mode","source","imported_at_utc")
         hcols=("hour_start_utc",*HOUR_FIELDS.values(),"source","imported_at_utc")
         if len(quarters)>4 or len(hours)>1:raise ValueError("one hour per transaction")
-        counts=[0,0]
+        counts=[0,0];committed_quarters=[]
         with self.connection() as conn,conn.cursor() as cur:
             for i,(table,cols,rows,source,align) in enumerate((
                 ("history_15_recovery",qcols,quarters,QUARTER_SOURCES,quarter_at),
@@ -507,7 +509,13 @@ class Store:
                         cur.execute(sql,tuple(_value(row[k]) for k in cols))
                     except pymysql.err.IntegrityError as exc:
                         if not exc.args or exc.args[0]!=1062:raise
-                    else:counts[i]+=cur.rowcount
+                    else:
+                        counts[i]+=cur.rowcount
+                        if i==0 and cur.rowcount==1:committed_quarters.append((row["slot_start_utc"],row["source"]))
+        # The context manager has committed; duplicates and rollbacks never claim
+        # a new recovery. UTC slot identity and allowlisted provenance only.
+        for slot,source in committed_quarters:
+            LOG.info("HP Recorder quarter recovered slot_utc=%s source=%s",slot.isoformat(),source)
         return {"quarters":counts[0],"hours":counts[1]}
 
     def _room_history(self,cur,start,end,period,*,strict=False):
