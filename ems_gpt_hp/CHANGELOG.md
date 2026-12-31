@@ -1,3 +1,8 @@
+## 0.5.33
+
+- WebUI „Kolektory”: wspólna generacja danych ze wszystkimi kolektorami i zadaniami badawczymi. Oddzielne czasy kontroli, danych i potwierdzonego zapisu, opóźnienie, pokrycie, kolejka i przyczyny. Luki odszraniania sklasyfikowane na podstawie dowodu live; bez domyślnych zer.
+- Tylko odczyt istniejących pól i statusów; bez nowych tabel, uprawnień, harmonogramów, poleceń, trybu sterowania i zmiany bramek rozliczeń. Tryb shadow.
+
 ## 0.5.32
 
 - Rozliczenia shadow: minimalna wersja Core 0.41.8 bez górnego limitu wersji stabilnych; zgodność 0.41.17, również z zaakceptowanym planem awaryjnym przy nieosiągalnym ekonomicznym SOC końca doby. Weryfikacja dowodów, odzysk 168 h i niezależny replay 0.41.8 bez zmian.

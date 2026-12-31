@@ -73,3 +73,26 @@
 .perf-charts p{margin:0}.perf-charts canvas{height:200px}
 @media(max-width:850px){.perf-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:540px){.perf-charts,.perf-metrics{grid-template-columns:minmax(0,1fr)}}
+
+.collector-counts{display:flex;flex-wrap:wrap;gap:.45rem;margin:.75rem 0}
+.collector-chip{border:1px solid var(--line);border-radius:1rem;padding:.25rem .65rem;font-size:.85rem}
+.collector-chip.ok,.collector-health.ok{color:var(--teal)}
+.collector-chip.warning,.collector-health.warning{color:var(--amber)}
+.collector-chip.error,.collector-health.error{color:#ef7676}
+.collector-chip.unknown,.collector-chip.disabled,.collector-health.unknown,.collector-health.disabled{color:var(--muted)}
+.collector-health{font-weight:650}
+.collector-table{width:100%;border-collapse:collapse;font-size:.88rem;text-align:left}
+.collector-table th,.collector-table td{padding:.65rem .5rem;border-bottom:1px solid var(--line);vertical-align:top}
+.collector-table th{color:var(--muted);font-weight:600}
+.collector-table td:first-child{min-width:9rem;font-weight:600}
+.collector-table td:last-child{min-width:10rem;overflow-wrap:anywhere}
+.collector-card #defrostGapRows{max-height:18rem;overflow:auto}
+@media(max-width:760px){
+ .collector-table-wrap{overflow:visible}
+ .collector-table,.collector-table tbody,.collector-table tr,.collector-table td{display:block;width:100%}
+ .collector-table thead{display:none}
+ .collector-table tr{border:1px solid var(--line);border-radius:.65rem;padding:.55rem;margin:.65rem 0}
+ .collector-table td{display:grid;grid-template-columns:minmax(7rem,40%) minmax(0,1fr);gap:.4rem;border:0;padding:.3rem;overflow-wrap:anywhere;min-width:0!important}
+ .collector-table td:before{content:attr(data-label);font-size:.77rem;color:var(--muted);font-weight:400}
+ .collector-table td:first-child{font-weight:650}
+}

@@ -28,8 +28,21 @@
       <button data-tab="forecast" aria-selected="false">Prognoza</button>
       <button data-tab="economics" aria-selected="false">Ekonomika</button>
       <button data-tab="performance" aria-selected="false">Wydajność</button>
+      <button data-tab="collectors" aria-selected="false">Kolektory</button>
       <button data-tab="data" aria-selected="false">Jakość danych</button>
     </div>
+
+    <section id="collectors" class="page hidden">
+      <article class="card collector-card">
+        <div class="card-head"><div><h2>Monitoring kolektorów</h2><p id="collectorsStamp" role="status">Oczekiwanie na wspólny odczyt…</p></div><button id="collectorsRefresh">Odśwież</button></div>
+        <div class="collector-counts" id="collectorCounts" aria-label="Podsumowanie stanu"></div>
+        <p class="footnote">Ostatnia kontrola nie jest zapisem. Czas danych oznacza początek przedziału, opóźnienie liczymy od jego zamknięcia (dla minut – od początku). — oznacza brak potwierdzenia, nie zero. Pokrycie i kolejka dotyczą okna opisanego w wierszu.</p>
+        <div class="analysis-table-wrap collector-table-wrap" tabindex="0">
+          <table class="collector-table"><thead><tr><th>Kolektor / cykl</th><th>Stan</th><th>Kontrola</th><th>Czas danych</th><th>Ostatni zapis</th><th>Opóźnienie</th><th>Pokrycie</th><th>Kolejka</th><th>Diagnostyka</th></tr></thead><tbody id="collectorRows"><tr><td colspan="9">Oczekiwanie na dane</td></tr></tbody></table>
+        </div>
+      </article>
+      <article class="card collector-card"><h2>Luki odszraniania · ostatnie 24 h</h2><p id="defrostGapSummary" role="status">Oczekiwanie na dane.</p><div id="defrostGapRows"></div><p class="footnote">Dane historyczne energii nie odtwarzają stanu odszraniania. Brak flagi lub niepełny kwadrans nie jest zerem.</p></article>
+    </section>
 
     <section id="monitor" class="page">
       <div class="metrics monitor-metrics">

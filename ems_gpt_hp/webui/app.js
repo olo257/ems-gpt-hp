@@ -238,7 +238,7 @@ function renderDailyBalance(data){
 function draw(){drawOperationChart(operationChartRows(history,operationHistory));
   plot("temperatureChart",temperatureHistory(history),[{key:"room_c",color:"--teal"},{key:"supply_c",color:"--blue"},{key:"outdoor_c",color:"--amber"}],"hour_start_utc");
   if(!$("forecast")?.classList.contains("hidden"))drawComparison()}
-function clearData(){history=[];operationHistory=[];shadowForecast=[];previewRows=[];renderForecastBatch(null,true);renderShadowForecast(null);renderCoreForecast(null);renderDailyBalance(null);renderExecution(null);renderInstantPower(null,true);window.hpShowTemperatures?.(null);put("operationPowerStatus","Historia niedostępna");draw();put("historyEmpty","Brak dostępnej historii.")}
+function clearData(){renderCollectors(null);history=[];operationHistory=[];shadowForecast=[];previewRows=[];renderForecastBatch(null,true);renderShadowForecast(null);renderCoreForecast(null);renderDailyBalance(null);renderExecution(null);renderInstantPower(null,true);window.hpShowTemperatures?.(null);put("operationPowerStatus","Historia niedostępna");draw();put("historyEmpty","Brak dostępnej historii.")}
 // Installation-specific entity mappings remain in local HA options, not in this UI.
 function renderAnalysis(a){
   const n=$("settlementAnalysisState"),states={DISABLED:"Wyłączony — włącz kolektor rozliczeń shadow",WAITING:"Oczekiwanie na pierwszy raport",PARTIAL:"Raport częściowy — wyłącznie dostępne kwadranse",COMPLETE:"Pełne pokrycie okna",NO_DATA:"Brak rozliczonych kwadransów",UNAVAILABLE:"Raport niedostępny",RETRYING:"Ponawianie odczytu",STALE:"Raport nieaktualny"};
@@ -551,8 +551,44 @@ function renderInstantPower(data,failed=false){
 // A single in-flight generation. All related panels are rendered synchronously
 // from one response; a changed chart range invalidates the older generation.
 let refreshBusy=false,refreshPending=false,lastRefresh=0;
+const collectorHealth={OK:"OK",WARNING:"Uwaga",ERROR:"Błąd",UNKNOWN:"Nieustalone",DISABLED:"Nie dotyczy"};
+const defrostGapReason={INCOMPLETE_LIVE:"Niepełne próbki minutowe live",UNKNOWN_DEFROST_FLAG:"Niepełna / niepoprawna flaga odszraniania",RECOVERED_ENERGY_ONLY:"Tylko odzysk energii, brak flag live",NO_LIVE_EVIDENCE:"Brak dowodu live"};
+function collectorDuration(v){if(!Number.isFinite(v))return "—";if(v<60)return fmt(v,1,"s");if(v<3600)return fmt(v/60,1,"min");return fmt(v/3600,1,"h")}
+const collectorTime=v=>v&&Number.isFinite(Date.parse(v))?new Date(v).toLocaleString("pl-PL",{timeZone:uiTimezone,month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit"}):"—";
+function renderCollectors(d){
+  const body=$("collectorRows"),summary=$("collectorCounts"),gaps=$("defrostGapRows");
+  if(!body||!summary||!gaps)return;
+  body.replaceChildren();summary.replaceChildren();gaps.replaceChildren();
+  if(d?.contract!=="HP_COLLECTOR_MONITOR_V1"){
+    put("collectorsStamp","Dane monitoringu niedostępne.");
+    put("defrostGapSummary","Brak potwierdzonego odczytu.");
+    const tr=document.createElement("tr"),td=document.createElement("td");td.colSpan=9;td.textContent="Dane niedostępne";tr.append(td);body.append(tr);return;
+  }
+  put("collectorsStamp","Wspólny odczyt: "+collectorTime(d.as_of_utc));
+  const rows=Array.isArray(d.rows)?d.rows:[];
+  for(const [key,name] of Object.entries(collectorHealth)){
+    const chip=document.createElement("span");chip.className="collector-chip "+key.toLowerCase();chip.textContent=name+": "+rows.filter(r=>r.health===key).length;summary.append(chip);
+  }
+  const headers=["Kolektor / cykl","Stan","Kontrola","Czas danych","Ostatni zapis","Opóźnienie","Pokrycie","Kolejka","Diagnostyka"];
+  for(const r of rows){
+    const tr=document.createElement("tr");tr.dataset.collector=r.id;
+    const values=[r.title+" · "+r.cadence,collectorHealth[r.health]||"Nieustalone",collectorTime(r.checked_at_utc),
+       collectorTime(r.latest_at_utc)+(Number.isFinite(r.age_seconds)?" · wiek "+collectorDuration(r.age_seconds):""),
+       collectorTime(r.last_write_utc),collectorDuration(r.delay_seconds),
+       Number.isInteger(r.available)&&Number.isInteger(r.expected)?r.available+" / "+r.expected:"—",
+       Number.isInteger(r.pending)?String(r.pending):"—",[r.error,r.detail].filter(Boolean).join(" · ")||"—"];
+    values.forEach((value,i)=>{const td=document.createElement("td");td.dataset.label=headers[i];td.textContent=value;if(i===1)td.className="collector-health "+(collectorHealth[r.health]?r.health.toLowerCase():"unknown");tr.append(td)});
+    body.append(tr);
+  }
+  const defrost=rows.find(r=>r.id==="defrost_minutes");
+  const list=Array.isArray(d.defrost_gaps)?d.defrost_gaps:[];
+  put("defrostGapSummary",Number.isInteger(defrost?.expected)?list.length+" brakujących kwadransów z "+defrost.expected:"Pokrycie nieustalone");
+  for(const x of list){const line=document.createElement("p");line.textContent=collectorTime(x.slot_start_utc)+" · "+(defrostGapReason[x.reason]||"Brak dowodu");gaps.append(line)}
+}
+$("collectorsRefresh")?.addEventListener("click",()=>refresh(true));
 function renderDashboard(d){
   renderStatus(d.status);
+  renderCollectors(d.collectors);
   window.hpShowTemperatures?.(d.temperatures);
   renderInstantPower(d.instant,!d.instant);
   history=d.history||[];

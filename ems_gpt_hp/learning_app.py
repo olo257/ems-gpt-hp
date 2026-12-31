@@ -100,7 +100,7 @@ class Status:
                    "database":"WAITING_SCHEMA","collector":"WAITING","learning":"WAITING","forecast":"WAITING",
                    "last_poll_utc":None,"last_success_utc":None,"last_error_code":None,"catchup":None,
                    "ha_read_detail":None,"ha_read_retries":0,"last_ha_read_fault":None,
-                   "finalized_minute_utc":None,"last_written_utc":None,"missed_minutes":0,
+                   "finalized_minute_utc":None,"last_written_utc":None,"last_written_minute_utc":None,"missed_minutes":0,
                    "research":"WAITING","research_error_code":None,
                    "writer":"WAITING","writer_error_code":None,
                    "writer_fault_kind":None,"writer_fault_status":None,"writer_failure_since_utc":None,
@@ -309,6 +309,7 @@ class SQLWriter:
                     writer_failure_since_utc=None,writer_failure_seconds=0)
 
     def tick(self,limit=120):
+        self.status.update(writer_checked_utc=self.clock().isoformat())
         if not self.options.database.password:
             self._error("DB_PASSWORD","WAITING_DB_PASSWORD");return
         if not self.schema_ready:
@@ -344,7 +345,7 @@ class SQLWriter:
             # real sample (or an empty queue after schema validation) clears the incident.
             changes={"database":"CONNECTED","finalized_minute_utc":minute.isoformat()}
             if sample is not None:changes.update(self._clear_error("resuming FIFO replay"))
-            if sample is not None:changes["last_written_utc"]=self.clock().isoformat()
+            if sample is not None:changes.update(last_written_utc=self.clock().isoformat(),last_written_minute_utc=minute.isoformat())
             self.status.update(**changes)
 
     def loop(self):
@@ -371,7 +372,7 @@ class ResearchWorker(MinuteLoop):
             cutoff=min(at,aware(s["finalized_minute_utc"])+MINUTE)
             self.status.update(research="ROLLUP")
             catch=self.store.materialize(at,self.options.timezone,finalized_through=cutoff)
-            self.status.update(catchup=catch,research_error_code=None)
+            self.status.update(catchup=catch,research_checked_utc=self.clock().isoformat(),research_error_code=None)
             # Do not publish a forecast with a stale origin when the collector is
             # still committing the last minute of a quarter or rollups are behind.
             if not catch["caught_up"] or quarter_at(cutoff)<quarter_at(at):
@@ -429,7 +430,7 @@ class ResearchWorker(MinuteLoop):
                 forecast_id=self.store.record_forecast(r,origin)
                 self.forecast_recovery_quarters=received
                 self.shared_forecast_count=shared_outdoor
-                self.status.update(forecast=r["status"],forecast_input_quality=r.get("input_quality"),forecast_input_quality_batch_id=forecast_id)
+                self.status.update(forecast=r["status"],forecast_write_utc=self.clock().isoformat(),forecast_write_origin_utc=origin.isoformat(),forecast_input_quality=r.get("input_quality"),forecast_input_quality_batch_id=forecast_id)
             elif batch:
                 self.status.update(forecast=batch["status"])
             self.seed_forecast_checked=True
