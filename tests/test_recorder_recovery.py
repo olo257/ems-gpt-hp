@@ -52,6 +52,14 @@ class RecoveryRows(unittest.TestCase):
             self.assertEqual(body["types"],["mean"]);self.assertEqual(set(body["statistic_ids"])<=set(MAPPING.values()),True)
             if MAPPING["electric"] in body["statistic_ids"]:self.assertEqual(body["units"],{"power":"kW"})
         self.assertIn("/history/period/",calls[-1].args[1])
+    def test_garden_alias_recorder_deduplicates_ids_and_preserves_both_channels(self):
+        mapping={**MAPPING,"outdoor":MAPPING["garden"]}
+        req=Mock(side_effect=read_reply)
+        r=RecorderReader("test",mapping,request=req,state_reader=lambda *_:states(START))
+        fields=r._statistics(START,START+H,"5minute",{"outdoor","garden"},("outdoor","garden"))
+        self.assertEqual(fields["outdoor"],fields["garden"])
+        self.assertEqual(req.call_args.args[2]["statistic_ids"],[MAPPING["garden"]])
+
     def test_only_read_endpoints_and_no_redirects(self):
         for url,body in [("http://supervisor/core/api/services/switch/turn_on",{}),
                          ("http://example.test/core/api/history/period/test?filter_entity_id=x&end_time=x",None),
@@ -227,3 +235,4 @@ class SQL(unittest.TestCase):
     def test_permission_failure_not_swallowed(self):
         self.cur.execute.side_effect=Exception(1142,"denied")
         with self.assertRaises(Exception):self.store.recovery_targets(START,START+H)
+

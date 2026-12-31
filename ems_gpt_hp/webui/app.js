@@ -407,6 +407,12 @@ function renderStatus(s){
   put("modelShadowPairs",fmt(ab.paired_slots,0));put("modelShadowCPairs",fmt(bc.paired_slots,0));
   put("modelShadowMae",fmt(ab.base_mae_kwh,3)+" / "+fmt(ab.challenger_mae_kwh,3));
   put("modelShadowCMae",fmt(bc.base_mae_kwh,3)+" / "+fmt(bc.challenger_mae_kwh,3));
+  const rh=sm.horizons?.all?.NO_RH_B_matched||{},ah=sm.horizons?.all?.B_ABSOLUTE_RH_matched||{};
+  put("humidityCoverage",fmt(sq.c?.known_humidity_slots,0));
+  put("humidityPairs",fmt(rh.paired_slots,0));
+  put("humidityMae",fmt(rh.base_mae_kwh,3)+" / "+fmt(rh.challenger_mae_kwh,3));
+  put("absoluteHumidityPairs",fmt(ah.paired_slots,0));
+  put("absoluteHumidityMae",fmt(ah.base_mae_kwh,3)+" / "+fmt(ah.challenger_mae_kwh,3));
   const cp=sh.c_plus||{},cq=sq.c_plus||{},cm=sm.horizons?.all?.C_C_PLUS_matched||{};
   put("modulationState",forecastReason(cp.c_plus_reason||cp.c_plus_status||"Oczekiwanie na nową partię"));
   put("modulationCoverage",cp.c_plus_available_slots==null?"—":fmt(cp.c_plus_available_slots,0)+" / 192");

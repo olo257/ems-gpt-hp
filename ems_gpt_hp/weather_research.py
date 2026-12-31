@@ -10,7 +10,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
-from math import cos, sin, pi, isfinite
+from math import cos, sin, pi, isfinite, exp, log
 from statistics import mean
 
 import numpy as np
@@ -206,6 +206,30 @@ def _features(context, origin, rows):
                w.wind_m_s,avg6,sin(phase),cos(phase),i/HORIZON_SLOTS)
 
 
+def humidity_features(temp, rh):
+    """Magnus water-vapour approximation; zero RH has no finite dew point.
+
+    Derived only from the same archived forecast, not observed future weather.
+    Absolute humidity is g/m³; dew point is °C (not frost point).
+    """
+    es = 6.112 * exp(17.62 * temp / (243.12 + temp))
+    vapour = es * rh / 100
+    absolute = 216.7 * vapour / (273.15 + temp)
+    gamma = log(vapour / 6.112) if vapour > 0 else None
+    dew = 243.12 * gamma / (17.62 - gamma) if gamma is not None else None
+    return dew, absolute
+
+
+def _without_humidity(vector):
+    # _features: three context columns, temperature, RH, etc.
+    return (*vector[:4], *vector[5:])
+
+
+def _with_absolute_humidity(vector):
+    # Use absolute humidity, rather than redundant RH + dew point + AH.
+    return (*vector[:4], humidity_features(vector[3], vector[4])[1], *vector[5:])
+
+
 def _predict(fitted, vector):
     c,s,b,a=fitted
     # Return energy, not mean power. No negative energy.
@@ -247,10 +271,12 @@ def issue(observations, archive, origin, provider, *, decision_at=None, historic
         return study.metadata(reason,steps)
     result={"research_only":True,"actuation":False,"issued_at_utc":origin.isoformat(),
             "steps":[],"status":"UNAVAILABLE","reason":None,"training_examples_b":0,
-            "training_examples_c":0,"training_vintages":[]}
+            "training_examples_c":0,"training_vintages":[],
+            "humidity_study_kind":"MATCHED_RH_ABSOLUTE_V1"}
     def empty(reason):
         steps=[{"start_utc":(origin+i*SLOT).isoformat(),
-                 "weather_kwh":None,"weather_matched_kwh":None,"weather_defrost_kwh":None,"expected_defrost_fraction":None,
+                 "weather_kwh":None,"weather_no_humidity_kwh":None,"weather_absolute_humidity_kwh":None,
+                 "forecast_rh_pct":None,"forecast_dew_point_c":None,"forecast_absolute_humidity_g_m3":None,"weather_matched_kwh":None,"weather_defrost_kwh":None,"expected_defrost_fraction":None,
                  **(EMPTY_STEP if study is not None else {})} for i in range(HORIZON_SLOTS)]
         extra=modulation_metadata(reason,steps)
         return {**result,**extra,"reason":reason,"steps":steps}
@@ -307,6 +333,8 @@ def issue(observations, archive, origin, provider, *, decision_at=None, historic
     if len(origins)<7:
         return empty("INSUFFICIENT_ARCHIVED_ISSUES")
     fitted=_ridge(x,y)
+    fitted_no_humidity=_ridge([_without_humidity(f) for f in x],y)
+    fitted_absolute_humidity=_ridge([_with_absolute_humidity(f) for f in x],y)
     fitted_c=_ridge(xc,yc)
     fitted_matched=_ridge([r[:-1] for r in xc],yc)
     if fitted is None:
@@ -318,8 +346,12 @@ def issue(observations, archive, origin, provider, *, decision_at=None, historic
     modulation_reason=modulation_call(study.prepare,study.current) if study is not None else None
     for lead,(w,f) in enumerate(zip(forecast,_features(context,origin,forecast))):
         risk=duty.get(_bin(w.temperature_c,w.humidity_pct))
+        dew,absolute=humidity_features(w.temperature_c,w.humidity_pct)
         result["steps"].append({"start_utc":w.start.isoformat(),
             "weather_kwh":_predict(fitted,f),
+            "weather_no_humidity_kwh":_predict(fitted_no_humidity,_without_humidity(f)) if fitted_no_humidity is not None else None,
+            "weather_absolute_humidity_kwh":_predict(fitted_absolute_humidity,_with_absolute_humidity(f)) if fitted_absolute_humidity is not None else None,
+            "forecast_rh_pct":w.humidity_pct,"forecast_dew_point_c":dew,"forecast_absolute_humidity_g_m3":absolute,
             "weather_matched_kwh":_predict(fitted_matched,f) if fitted_matched is not None and risk is not None else None,
             "weather_defrost_kwh":_predict(fitted_c,(*f,risk)) if fitted_c is not None and risk is not None else None,
             "expected_defrost_fraction":risk,
@@ -355,3 +387,4 @@ def defrost_diagnostic(observations, cutoff):
             "known_negative_net_proxy_kwh":sum(max(0,-v)*.25 for v in proxy),
             "defrost_energy_loss_kwh":None,
             "note":"Quarter net water proxy is not gross defrost/recovery loss."}
+

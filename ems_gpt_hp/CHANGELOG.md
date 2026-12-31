@@ -1,3 +1,9 @@
+## 0.5.29
+
+- Opcjonalny wspólny sensor outdoor/garden; pozostałe aliasy nadal zabronione. Dedup odczytu Recorder i spójny limit wieku czujnika ogrodowego.
+- Shadow: zachowane A/B/C/C+; dwa dodatkowe warianty na identycznych danych treningowych B: bez RH oraz z wilgotnością bezwzględną zamiast RH. Punkt rosy i wilgotność bezwzględna wyliczane z tej samej archiwalnej prognozy. Metryki MAE/WAPE/bias tylko na wspólnych rzeczywistych pomiarach, oddzielny kohortowy identyfikator.
+- Bez DDL, nowych uprawnień, nadpisywania prognoz i sterowania.
+
 ## 0.5.28
 
 - Jedno odświeżanie WebUI co 30 s; wspólna odpowiedź, atomowa prezentacja wszystkich zakładek, czas odczytu, brak nadpisania nowszego zakresu i automatyczny Wykonanie HP. Wydajność pozostaje co 5 s.

@@ -664,3 +664,10 @@ agreguje wyłącznie cztery znane kwadranse kanału; starsze godziny bez archiwu
 Energia ma margines 15 min, wspólne temperatury zachowują 2 min Core; po 24 h
 aktywacji obie prezentacje temperatur wykorzystują ten sam odczyt.
 Wydajność pozostaje niezależna (5 s), model uczenia i logika wykonawcza bez zmian.
+
+
+### Badanie wilgotności (0.5.29)
+
+B pobiera prognozę RH Open-Meteo (ICON EU); C/C+ wykorzystują również rzeczywiste RH oraz próbki defrost. Z tej samej dostępnej przed emisją partii liczymy punkt rosy (przy RH=0 nieokreślony) i wilgotność bezwzględną. Dwa nowe warianty badawcze B są uczone na tych samych etykietach i oknach: bez RH oraz z wilgotnością bezwzględną zamiast RH. Metryki tylko na parach z rzeczywistym wykonaniem; starsze partie pozostają nietknięte. Nie doliczamy defrost drugi raz do zmierzonej EE CO.
+
+Ustawienie outdoor i garden na tę samą encję jest dopuszczalne od tej wersji, inne aliasy są zabronione. Przy aktywnej wspólnej tabeli Core należy najpierw uzupełnić dane nowej encji po stronie Core; następnie ustawić outdoor oraz garden na tę samą encję w HP. Nie podstawiamy wartości innego sensora dla brakujących kanonicznych kwadransów. Zmiana źródła może zmienić pokrycie i wyniki uczenia, dotychczasowe prognozy zostają w archiwum. Bez zmian schematu SQL i sterowania HP.

@@ -156,9 +156,12 @@ def metrics(batches,obs,cutoff,eligible_origins=None,archive_started_at=None):
         row={}
         for label,base,challenger in (("A_B","a_kwh","weather_kwh"),
                                         ("B_C_matched","weather_matched_kwh","weather_defrost_kwh"),
+                                        ("NO_RH_B_matched","weather_no_humidity_kwh","weather_kwh"),
+                                        ("B_ABSOLUTE_RH_matched","weather_kwh","weather_absolute_humidity_kwh"),
                                         ("C_C_PLUS_matched","c_plus_c_matched_kwh","c_plus_kwh")):
             n=0;ea=eb=ba=bb=total=0.
             for report in unique.values():
+                if label in ("NO_RH_B_matched","B_ABSOLUTE_RH_matched") and report.get("humidity_study_kind")!="MATCHED_RH_ABSOLUTE_V1":continue
                 if label=="C_C_PLUS_matched" and report.get("c_plus_model_kind")!=C_PLUS_MODEL_KIND:continue
                 for step in report["steps"][lo:hi]:
                     t=aware(step["start_utc"])
@@ -271,3 +274,4 @@ class ShadowWorker:
     def loop(self):
         while not self.stop.is_set():
             self.tick();self.stop.wait(60)
+

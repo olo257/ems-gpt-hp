@@ -151,10 +151,12 @@ def quality(values, origin, decision_at=None, days=None):
                  "context_paired_slots":sum(n is not None and n.paired and n.available_at is not None
                                             and n.available_at<=decision_at for n in context),
                  "unknown_availability_slots":sum(n.available_at is None for n in paired)},
-            "c":{"known_humidity_and_duty_slots":len(known_duty),
+            "c":{"known_humidity_slots":sum(n.humidity_pct is not None for n in causal),
+                 "known_humidity_and_duty_slots":len(known_duty),
                  "known_zero_duty_slots":sum(n.defrost_minutes==0 for n in known_duty)},
             "c_plus":{"known_co_frequency_slots":len(known_hz),
                       "known_idle_frequency_slots":sum(n.operating_mode=="IDLE" for n in known_hz),
                       "recent_co_frequency_slots":sum(known_frequency(n.operating_mode,n.compressor_hz) is not None for n in recent),
                       "recent_defrost_slots":sum(n.defrost_minutes is not None for n in recent),
                       "defrost_event_quarters":sum(n.defrost_minutes>0 for n in known_duty)}}
+
