@@ -199,6 +199,40 @@ def read_quarters(path):
         raise ValueError("quarter history needs explicit contiguous rows, missing values may be null")
     return rows
 
+def _mode_channel_coverage(rows):
+    # These are mode-specific output channels. Raw quarter values remain untouched;
+    # expected non-applicable fields do not make a channel incomplete.
+    required = {
+        "HEAT": {"co": ("electric", "heat")},
+        "IDLE": {"co": ("electric", "heat")},
+        "DHW": {"dhw": ("electric", "dhw")},
+        "DEFROST": {"defrost_electric": ("electric",)},
+        "COOL": {"cooling": ("electric", "cool")},
+        "AUX": {"auxiliary_electric": ("electric",)},
+        "MIXED": {"co": ("electric", "heat"), "dhw": ("electric", "dhw"),
+                  "cooling": ("electric", "cool")},
+        "UNKNOWN": {},
+    }
+    by_mode = {}
+    counts = Counter(r.mode for r in rows)
+    for mode, mode_count in sorted(counts.items()):
+        channels = {}
+        for channel, fields_required in required[mode].items():
+            channel_rows = [r for r in rows if r.mode == mode]
+            missing = {name: sum(getattr(r, name) is None for r in channel_rows)
+                       for name in fields_required}
+            incomplete = sum(any(getattr(r, name) is None for name in fields_required)
+                             for r in channel_rows)
+            channels[channel] = {
+                "required_fields": list(fields_required),
+                "complete_quarters": mode_count - incomplete,
+                "incomplete_quarters": incomplete,
+                "missing_by_field": missing,
+            }
+        by_mode[mode] = {"quarters": mode_count, "channels": channels}
+    return {"by_mode": by_mode, "unclassified_quarters": counts.get("UNKNOWN", 0)}
+
+
 def quality(rows):
     counts=Counter(r.mode for r in rows)
     # Defrost slots are affected quarter intervals, NOT event duration.
@@ -206,6 +240,7 @@ def quality(rows):
     valid=[r for r in rows if r.mode=="DEFROST" and r.signed_water_proxy_kw is not None]
     return {"total_quarters":len(rows),"mode_counts":dict(counts),
             "numeric_complete":{k:sum(getattr(r,k) is not None for r in rows) for k in UNITS},
+            "mode_channel_coverage": _mode_channel_coverage(rows),
             "defrost_quarters_with_signed_proxy":len(valid),
             "defrost_missing_signed_proxy_quarters":counts.get("DEFROST",0)-len(valid),
             "defrost_known_negative_net_proxy_kwh":sum(max(0,-r.signed_water_proxy_kw)*.25 for r in valid),
