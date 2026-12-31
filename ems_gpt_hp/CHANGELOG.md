@@ -1,3 +1,7 @@
+## 0.5.32
+
+- Rozliczenia shadow: minimalna wersja Core 0.41.8 bez górnego limitu wersji stabilnych; zgodność 0.41.17, również z zaakceptowanym planem awaryjnym przy nieosiągalnym ekonomicznym SOC końca doby. Weryfikacja dowodów, odzysk 168 h i niezależny replay 0.41.8 bez zmian.
+
 ## 0.5.31
 
 - Jeden ciężki przebieg badawczy naraz (FIFO), niezależnie od kolektora, zapisu i odzysku pomiarów; limit aren alokatora glibc.

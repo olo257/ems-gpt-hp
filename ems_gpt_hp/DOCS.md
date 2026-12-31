@@ -618,9 +618,9 @@ nie zmieniły kontraktu śladu publikacji ani
 formatu przepływów. Nadal sprawdzane są fingerprint, wybór i hash
 solvera, opublikowany plan, cena, przepływy, PPD oraz pełne unikalne 15
 minut. Niezależny benchmark replay 0.41.8 pozostaje bez zmian.
-Przed każdym kolejnym wydaniem Core: porównać zmiany kontraktu śladu,
-uruchomić testy zgodności i dopisać wersję jawnie tylko po walidacji.
-Nieznane wersje odrzucamy (fail-closed).
+Od HP 0.5.32 stosowana jest dolna granica Core 0.41.8 (wersje stabilne),
+bez górnego limitu. Niezgodne kontrakty oraz niepoprawne wersje nadal
+odrzucamy (fail-closed); testy kompatybilności pozostają konieczne.
 
 Kolektor po aktualizacji sam ponawia brakujące kwadranse w 168 h,
 z zachowaniem priorytetu najnowszego kwadransa, limitów cyklu i INSERT-only.
@@ -703,3 +703,7 @@ nie jest dokładną alokacją wątku. Krótkie nieaktywne ticki poniżej 20 ms
 bez zauważalnej zmiany RSS nie zapełniają zestawienia. Szczyt obejmuje
 próbki co 5 s i oba krańce przebiegu, nie jest gwarantowanym maksimum.
 Czas i historia są resetowane przy restarcie.
+
+### Zgodność Core 0.41.17 (HP 0.5.32)
+
+W rozliczeniach i odczycie archiwum stosujemy tę samą dolną granicę Core 0.41.8, porównywaną numerycznie. Nie ma górnego limitu wersji; wersje niepoprawne, przedpremierowe i niższe są odrzucane. Zgodność wersji nie zastępuje walidacji kontraktu V1. Plan opublikowany z `DAILY_CLOSE_SOC_SHORTFALL` nadal ma status `ACCEPTED`. Rozliczenia V1 weryfikują wybrany solver z jego rzeczywistym wektorem SOC, hash i zatwierdzone przepływy; ostrzeżenie ekonomiczne nie oznacza braku pomiarów. Test wykorzystuje syntetyczny wynik solwera Core 0.41.17. Wszystkie bramki rozliczeń, tryb shadow, INSERT-only, odzysk 168 h i ograniczenie pełnego replay do Core 0.41.8 pozostają bez zmian.
