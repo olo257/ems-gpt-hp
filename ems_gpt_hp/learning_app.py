@@ -632,7 +632,7 @@ def main():
     replay=ReplayWorker(opts.core_replay_enabled,ReplayArchive(opts.database),status,stop)
     audit=AuditWorker(opts.core_replay_enabled,ReplayArchive(opts.database),status,stop)
     economic_replay=EconomicReplayWorker(opts.core_replay_enabled,ReplayArchive(opts.database),status,stop)
-    settlement=SettlementWorker(opts.core_settlement_enabled,SettlementStore(opts.database),status,stop)
+    settlement=SettlementWorker(opts.core_settlement_enabled,SettlementStore(opts.database),status,stop,zone=opts.timezone)
     settlement_analysis=SettlementAnalysisWorker(opts.core_settlement_enabled,SettlementAnalysisStore(opts.database),status,stop,opts.timezone)
     operation_archive=OperationArchive(store.connection)
     operation_recovery=OperationRecovery(operation_archive,request_json,os.environ.get("SUPERVISOR_TOKEN",""),opts.history_days,status,stop,now)
@@ -656,3 +656,4 @@ def main():
 
 if __name__=="__main__":
     raise SystemExit(main())
+

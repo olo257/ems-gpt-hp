@@ -18,7 +18,8 @@ from .core_trace_audit import audit_call
 from .core_economic_replay import SUPPORTED
 
 # Settlement only: unchanged V1 trace and independent evidence validation.
-SETTLEMENT_SUPPORTED = SUPPORTED | {"0.41.9", "0.41.10", "0.41.11", "0.41.12"}
+SETTLEMENT_SUPPORTED = SUPPORTED | {"0.41.9", "0.41.10", "0.41.11", "0.41.12",
+                                    "0.41.13", "0.41.14", "0.41.15", "0.41.16"}
 from .learning_store import Store
 from .weather_shadow import now, sql, utc, read_utc
 
@@ -80,8 +81,13 @@ def verified_trace(raw, attempt, run):
     need(raw is not None, "TRACE_NOT_ARCHIVED")
     need(inspect_trace(raw,attempt,run)["trace_quality"]=="INPUT_EVIDENCE_PRESENT","INCOMPLETE_TRACE")
     p=_strict_json(raw)
-    need(runtime_status(p)=="DECLARED_FINGERPRINT" and p["runtime_provenance"]["app_version"] in SETTLEMENT_SUPPORTED,
-         "UNSUPPORTED_CORE")
+    need(runtime_status(p)=="DECLARED_FINGERPRINT", "UNSUPPORTED_CORE")
+    version = p["runtime_provenance"]["app_version"]
+    if version not in SETTLEMENT_SUPPORTED:
+        exc = Missing("UNSUPPORTED_CORE")
+        exc.detail = version if isinstance(version, str) and len(version) <= 24 and all(
+            part.isdecimal() for part in version.split(".")) else "UNKNOWN"
+        raise exc
     corrected=_stage(p["stages"],"HP_ENERGY_INPUT")["rows"]
     stamps=_grid(corrected)
     link,index=linked_entry(p,len(stamps))
@@ -121,11 +127,14 @@ def reconcile(header, samples, processes, trace):
          same(sell,number(original["price_sell_pln_kwh"],-1000,1000)),"PLAN_PRICE_CHANGED")
     for field in FIELDS:
         need(same(number(header[field]),number(committed[field]),1e-9),"COMMITTED_FLOW_CHANGED")
-    for field in ("forecast_pv_total_kwh","forecast_load_kwh","forecast_heat_pump_load_kwh"):
-        if not same(number(header[field]),number(original[field]),2e-6):
-            exc=Missing("FORECAST_CHANGED")
-            exc.field=field
-            raise exc
+    changed = tuple(field for field in
+                    ("forecast_pv_total_kwh","forecast_load_kwh","forecast_heat_pump_load_kwh")
+                    if not same(number(header[field]),number(original[field]),2e-6))
+    if changed:
+        exc = Missing("FORECAST_CHANGED")
+        exc.field = changed[0]  # legacy diagnostic
+        exc.detail = changed
+        raise exc
     # PPD may redirect the optimizer's flexible PV to CWU/EV instead of export.
     # Check conservation against the exact selected solver remainder.
     pv_export,cwu,ev,curtail=(number(header[k]) for k in ("planned_pv_export_kwh",
@@ -165,7 +174,11 @@ def reconcile(header, samples, processes, trace):
             observed=p["observed_state"],observed_energy_kwh=measured,origin=p["control_origin"],
             published_at_local=p["published_at"].isoformat(),recorded_at_local=p["recorded_at"].isoformat())
 
-    need(len(samples)==15,"MINUTE_COVERAGE")
+    if len(samples) != 15:
+        exc = Missing("MINUTE_COVERAGE")
+        # read_slot fetches at most 16 rows; distinguish short from excessive.
+        exc.detail = str(len(samples)) if len(samples) < 15 else "16+"
+        raise exc
     minute_rows={}
     for r in samples:
         need(r["slot_id"]==slot_id and date(r["slot_start_utc"])==sql(s),"MINUTE_SLOT_MISMATCH")
@@ -319,22 +332,49 @@ def summarize(rows,start,end):
 def classify_coverage(start,end,headers,archived,rejections):
     """Partition the UTC grid, not the number of repeated failed attempts."""
     grid={start+i*Q for i in range(int((end-start)/Q))}
+    headers, archived = set(headers), set(archived)
     accepted=grid & archived
     unavailable=grid-accepted-headers
     eligible=(grid & headers)-accepted
     rejected=eligible & rejections.keys()
     pending=eligible-rejected
+    fields, versions, minute_counts = Counter(), Counter(), Counter()
+    for k in rejected:
+        reason, detail = rejections[k]
+        if reason == "FORECAST_CHANGED" and detail:
+            fields.update(detail if isinstance(detail, tuple) else (detail,))
+        elif reason == "UNSUPPORTED_CORE":
+            versions[detail or "UNKNOWN"] += 1
+        elif reason == "MINUTE_COVERAGE":
+            minute_counts[detail or "UNKNOWN"] += 1
     return dict(expected_slots=len(grid),archived_slots=len(accepted),
                 source_header_missing_slots=len(unavailable),pending_slots=len(pending),
                 rejected_slots=len(rejected),
                 rejection_reasons=dict(Counter(rejections[k][0] for k in rejected)),
-                forecast_changed_fields=dict(Counter(rejections[k][1] for k in rejected if rejections[k][1])))
+                forecast_changed_fields=dict(fields), unsupported_core_versions=dict(versions),
+                minute_sample_counts=dict(minute_counts))
+
+
+def classify_daily_coverage(start, end, headers, archived, rejections, zone):
+    """Same source snapshot and UTC grid as coverage_168h; local DST-safe days."""
+    days = {}
+    for i in range(int((end-start)/Q)):
+        stamp = start + i*Q
+        days.setdefault(stamp.astimezone(zone).date(), []).append(stamp)
+    out = []
+    for day, stamps in sorted(days.items()):
+        left, right = stamps[0], stamps[-1]+Q
+        out.append(dict(local_day=day.isoformat(), window_start_utc=left, window_end_utc=right,
+                        **classify_coverage(left,right,headers,archived,rejections)))
+    return out
 
 
 class SettlementWorker:
-    def __init__(self,enabled,store,status,stop,*,lookback=LOOKBACK,clock=now,monotonic=time.monotonic):
+    def __init__(self,enabled,store,status,stop,*,lookback=LOOKBACK,clock=now,monotonic=time.monotonic,
+                 zone=timezone.utc):
         self.enabled,self.store,self.status,self.stop=enabled,store,status,stop
         self.lookback=lookback
+        self.zone=zone
         self.clock,self.monotonic=clock,monotonic
         self.next=self.cursor=None
         self.reasons=Counter()
@@ -371,13 +411,19 @@ class SettlementWorker:
                 if self.stop.is_set() or self.monotonic()>=deadline:break
                 try:
                     run=h["plan_run_id"]
-                    if run not in traces:traces[run]=self.store.trace_for(run)
+                    if run not in traces:
+                        try:
+                            traces[run]=self.store.trace_for(run)
+                        except Missing as exc:
+                            traces[run]=exc
+                    if isinstance(traces[run], Missing):
+                        raise traces[run]
                     samples,processes=self.store.read_slot(h)
                     self.store.archive(reconcile(h,samples,processes,traces[run]),t)
                     self.reason_slots.pop(read_utc(h["slot_start_utc"]),None)
                 except Missing as exc:
                     self.reasons[str(exc)]+=1
-                    self.reason_slots[read_utc(h["slot_start_utc"])]=(str(exc),getattr(exc,"field",None))
+                    self.reason_slots[read_utc(h["slot_start_utc"])]=(str(exc),getattr(exc,"detail",getattr(exc,"field",None)))
                 except (KeyError,TypeError,ValueError,OverflowError,RecursionError):
                     self.reasons["INVALID_EVIDENCE"]+=1
                     self.reason_slots[read_utc(h["slot_start_utc"])]=("INVALID_EVIDENCE",None)
@@ -388,11 +434,12 @@ class SettlementWorker:
             coverage=classify_coverage(start,end,headers,archived,self.reason_slots)
             self.publish(dict(state="IDLE" if not candidates and not recent else "SCANNING",
                 coverage_168h=coverage,
+                coverage_days=classify_daily_coverage(start,end,headers,archived,self.reason_slots,self.zone),
                 checked_at_utc=t,reasons=dict(self.reasons),
                 rejection_window_start_utc=start,rejection_window_end_utc=end,
-                rejection_unique_slots=len(self.reason_slots),
-                rejection_reasons=dict(Counter(v[0] for v in self.reason_slots.values())),
-                forecast_changed_fields=dict(Counter(v[1] for v in self.reason_slots.values() if v[1])),
+                rejection_unique_slots=coverage["rejected_slots"],
+                rejection_reasons=coverage["rejection_reasons"],
+                forecast_changed_fields=coverage["forecast_changed_fields"],
                 **summary))
         except Exception as exc:
             code=getattr(exc,"args",())[0] if getattr(exc,"args",()) else None
@@ -403,3 +450,4 @@ class SettlementWorker:
         while not self.stop.is_set():
             self.tick()
             self.stop.wait(15 if self.enabled else 60)
+

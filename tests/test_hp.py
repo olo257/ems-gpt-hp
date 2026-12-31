@@ -280,7 +280,7 @@ class FitForecastTests(unittest.TestCase):
             self.assertFalse(imports & denied, f.name)
 
     def test_cli_writes_demo_and_version(self):
-        self.assertEqual(__version__,"0.5.25")
+        self.assertEqual(__version__,"0.5.26")
         with TemporaryDirectory() as d:
             path=Path(d)/"result.json"
             self.assertEqual(main(["demo","--output",str(path)]),0)
@@ -298,3 +298,4 @@ class FitForecastTests(unittest.TestCase):
 
 if __name__=="__main__":
     unittest.main()
+

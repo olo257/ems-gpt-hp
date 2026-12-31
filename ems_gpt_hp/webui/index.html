@@ -335,6 +335,9 @@
             <div><dt>Oczekujące na sprawdzenie (od restartu)</dt><dd id="analysisPending">—</dd></div>
             <div><dt>Odrzucone po sprawdzeniu</dt><dd id="analysisRejected">—</dd></div>
             <div><dt>Powody odrzuceń (unikalne kwadranse)</dt><dd id="analysisRejectionReasons">—</dd></div>
+            <div><dt>Nieobsługiwane wersje Core (kwadranse)</dt><dd id="analysisRejectedVersions">—</dd></div>
+            <div><dt>Zmodyfikowane pola prognozy (kwadranse / pole)</dt><dd id="analysisChangedForecastFields">—</dd></div>
+            <div><dt>Liczba próbek zamiast 15 (liczba kwadransów)</dt><dd id="analysisMinuteCounts">—</dd></div>
           </dl>
           <p class="footnote">Stan kolektora, może mieć inną granicę czasu niż raport ekonomiczny. Brak nagłówka nie przesądza o trwałej utracie danych. Odrzucenia są ponawiane; bez zmiany dowodów i reguł kwalifikacji.</p>
         </article>
@@ -363,6 +366,16 @@
           <p class="footnote">CWU jest już częścią prognozy obciążenia bazowego Core; nie dodajemy go do pomiarów porównywanych z prognozą CO/chłodzenia.</p>
         </article>
       </div>
+      <article class="card analysis-table-card">
+        <h2>Braki rozliczeń według dnia</h2>
+        <div class="analysis-table-wrap" tabindex="0" aria-label="Dzienne przyczyny braków rozliczeń">
+          <table class="analysis-table">
+            <thead><tr><th>Dzień</th><th>Zapisane / oczekiwane</th><th>Brak źródła</th><th>Oczekujące</th><th>Odrzucone</th><th>Przyczyny</th><th>Wersje Core</th><th>Pola prognozy</th><th>Liczby próbek</th></tr></thead>
+            <tbody id="analysisCoverageDays"></tbody>
+          </table>
+        </div>
+        <p class="footnote">To stan bieżącej kontroli 168 h (okno powyżej), nie snapshot raportu kosztów. Po restarcie powody są odtwarzane podczas kolejnych prób. Jeden kwadrans może mieć kilka zmienionych pól.</p>
+      </article>
       <article class="card analysis-table-card">
         <h2>Dni lokalne</h2>
         <div class="analysis-table-wrap" tabindex="0" aria-label="Tabela rozliczeń dni lokalnych">
@@ -503,3 +516,4 @@
   </main>
 </body>
 </html>
+

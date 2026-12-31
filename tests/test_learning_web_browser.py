@@ -42,6 +42,12 @@ class BrowserSmoke(unittest.TestCase):
                 observed_import_kwh=12.,observed_export_kwh=2.,observed_net_pln=8.40,
                 planned_net_pln=8.0,net_delta_pln=.4,observed_hp_kwh=5.0,
                 override_observations=2,unknown_observations=1,off_running_observations=0,
+                coverage_168h={"expected_slots":672,"archived_slots":88,"source_header_missing_slots":0,
+                    "pending_slots":583,"rejected_slots":1,"rejection_reasons":{"UNSUPPORTED_CORE":1},
+                    "unsupported_core_versions":{"0.41.99":1}},
+                coverage_days=[{"local_day":"2026-01-01","expected_slots":90,"archived_slots":88,
+                    "source_header_missing_slots":0,"pending_slots":1,"rejected_slots":1,
+                    "rejection_reasons":{"UNSUPPORTED_CORE":1},"unsupported_core_versions":{"0.41.99":1}}],
                 reasons={"MINUTE_COVERAGE":8},latest={"slot_start_utc":START,
                     "actual":{"first_soc_pct":50,"last_soc_pct":49},"plan":{"first_soc_pct":50,"last_soc_pct":50}}),
             core_settlement_analysis=dict(state="PARTIAL",checked_at_utc=START,window_start_utc=START-timedelta(days=7),
@@ -145,6 +151,8 @@ class BrowserSmoke(unittest.TestCase):
                     self.assertEqual(page.locator("#analysisCoverage").inner_text(),"88 / 672")
                     self.assertEqual(page.locator("#analysisDays tr").count(),1)
                     self.assertIn("2026-01-01 *",page.locator("#analysisDays").inner_text())
+                    self.assertEqual(page.locator("#analysisCoverageDays tr").count(),1)
+                    self.assertIn("0.41.99: 1",page.locator("#analysisCoverageDays").inner_text())
                     self.assertIn("PV_EV",page.locator("#analysisProcesses").inner_text())
                     self.assertIn("0,800",page.locator("#analysisDhw").inner_text())
                     self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
@@ -264,3 +272,4 @@ class BrowserSmoke(unittest.TestCase):
                     page.close()
                 browser.close()
         finally:server.shutdown();server.server_close();t.join()
+

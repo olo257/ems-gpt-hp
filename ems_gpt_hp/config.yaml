@@ -1,5 +1,5 @@
 name: EMS-GPT HP
-version: "0.5.25"
+version: "0.5.26"
 slug: ems_gpt_hp
 description: Uczenie offline/shadow pompy ciepła bez sterowania
 url: https://github.com/olo257/ems-gpt-hp
@@ -109,3 +109,4 @@ schema:
     internal_heater_state: str
     external_heater_state: str
     force_heater_state: str
+
