@@ -52,8 +52,14 @@ def day_bounds(day,tz):
     return start.astimezone(UTC),end.astimezone(UTC)
 
 def validate_entities(mapping):
-    if set(mapping)!=set(ALLOWED_KEYS) or len(set(mapping.values()))!=len(mapping):
-        raise ValueError("all unique, explicit entity mappings required")
+    if set(mapping)!=set(ALLOWED_KEYS):
+        raise ValueError("all explicit entity mappings required")
+    # Outdoor and garden may deliberately share one physical sensor. No
+    # other alias is allowed (especially electrical or operating channels).
+    distinct = len(set(mapping.values()))
+    alias = mapping["outdoor"] == mapping["garden"]
+    if distinct != len(mapping) - int(alias):
+        raise ValueError("unique entity mappings required except outdoor/garden")
     if any(not isinstance(v,str) or not ENTITY_PATTERN.fullmatch(v) for v in mapping.values()):
         raise ValueError("invalid entity ID, only sensor/binary_sensor/switch read states")
     # Numeric channels must be sensors; allow read-only switch flag only.
@@ -139,7 +145,7 @@ def decode_snapshot(states,mapping,captured,*,skip=frozenset()):
                     # remains valid regardless of report age. Age is diagnostic,
                     # not a freshness gate or a manufactured Zigbee report.
                     # All other channels retain their existing age limits.
-                    max_age=None if key=="room" else 300 if key in HP_CHANNELS else 3600
+                    max_age=None if key=="room" else 300 if key in HP_CHANNELS and not (key=="outdoor" and mapping["outdoor"]==mapping["garden"]) else 3600
                     if key=="room" and age>=-30:
                         room_report={"entity_id":mapping[key],"value_c":v,
                                      "reported_at_utc":ts.astimezone(UTC).isoformat(),
@@ -251,3 +257,4 @@ def as_quarters(rows, end, days):
                            mode=r.get("mode","UNKNOWN")))
         start+=SLOT
     return out
+

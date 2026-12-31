@@ -121,6 +121,25 @@ class TestSnapshot(unittest.TestCase):
             r=decode_snapshot(data,MAPPING,START)
             self.assertIsNone(json.loads(r["quality_json"])["room_report"])
             self.assertIsNone(r["room"])
+    def test_garden_outdoor_alias(self):
+        mapping={**MAPPING,"outdoor":MAPPING["garden"]}
+        self.assertEqual(validate_entities(mapping),mapping)
+        data=[r for r in states(START) if r["entity_id"]!=MAPPING["outdoor"]]
+        garden=next(r for r in data if r["entity_id"]==MAPPING["garden"])
+        garden["last_reported"]=(START-timedelta(minutes=30)).isoformat()
+        row=decode_snapshot(data,mapping,START)
+        self.assertEqual(row["outdoor"],row["garden"])
+        self.assertEqual(row["outdoor"],VALUES["garden"])
+        shared=decode_snapshot(data,mapping,START,skip={"outdoor","room"})
+        self.assertIsNone(shared["outdoor"])
+        self.assertEqual(shared["garden"],VALUES["garden"])
+        with self.assertRaises(ValueError):
+            validate_entities({**mapping,"rh":MAPPING["garden"]})
+        garden["state"]="unavailable"
+        row=decode_snapshot(data,mapping,START)
+        self.assertIsNone(row["garden"])
+        self.assertIsNone(row["outdoor"])
+
     def test_duplicates_and_mapping_rejected(self):
         with self.assertRaises(ValueError):decode_snapshot(states(START)*2,MAPPING,START)
         for bad in [{**MAPPING,"room":"switch.pump"},{**MAPPING,"room":MAPPING["outlet"]},
@@ -381,3 +400,4 @@ class TestWeb(unittest.TestCase):
         self.assertEqual(self.request("/api/history?hours=720")[0],200)
         self.assertEqual(self.request("/api/forecast")[0],200)
         self.assertEqual(self.request("/api/history",db=False)[0],503)
+

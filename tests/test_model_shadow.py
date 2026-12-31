@@ -60,6 +60,19 @@ class ModelShadow(TestCase):
         self.assertEqual(r["horizons"]["all"]["A_B"]["paired_slots"],1)
         self.assertEqual(r["horizons"]["all"]["A_B"]["challenger_mae_kwh"],0)
         self.assertEqual(metrics([(START,report)],obs,START)["horizons"]["all"]["A_B"]["paired_slots"],0)
+    def test_humidity_comparison_cohort(self):
+        step={"start_utc":START.isoformat(),"weather_kwh":.25,
+              "weather_no_humidity_kwh":.5,"weather_absolute_humidity_kwh":.3}
+        obs=[Observation(Quarter(START,1,2),START+SLOT)]
+        old={"steps":[step]}
+        new={**old,"humidity_study_kind":"MATCHED_RH_ABSOLUTE_V1"}
+        ab=metrics([(START,new)],obs,START+SLOT)["horizons"]["all"]
+        self.assertEqual(ab["NO_RH_B_matched"]["paired_slots"],1)
+        self.assertEqual(ab["NO_RH_B_matched"]["challenger_mae_kwh"],0)
+        self.assertAlmostEqual(ab["B_ABSOLUTE_RH_matched"]["challenger_mae_kwh"],.05)
+        legacy=metrics([(START,old)],obs,START+SLOT)["horizons"]["all"]
+        self.assertEqual(legacy["NO_RH_B_matched"]["paired_slots"],0)
+
     def test_partial_lead_slot_excluded(self):
         step={"start_utc":START.isoformat(),"a_kwh":1,"weather_kwh":1}
         report={"steps":[step],"finished_at_utc":(START+timedelta(minutes=1)).isoformat()}
@@ -93,3 +106,4 @@ class ModelShadow(TestCase):
         a={"batch":{"forecast_id":"one","status":"RESEARCH_PARTIAL"},"steps":[{"slot_start_utc":START,"candidate_kwh":0.0}]}
         r=attach_a({"steps":[{"start_utc":START.isoformat()},{"start_utc":(START+SLOT).isoformat()}]},a)
         self.assertEqual([x["a_kwh"] for x in r["steps"]],[0.0,None])
+

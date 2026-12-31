@@ -4,7 +4,7 @@ import unittest
 
 from ems_gpt_hp.hourly import Quarter, SLOT, DAY
 from ems_gpt_hp.weather_research import (Weather, Vintage, Observation, WeatherArchive,
-    issue, _history, _context, _duty, defrost_diagnostic, conditional_cop)
+    issue, _history, _context, _duty, defrost_diagnostic, conditional_cop, humidity_features)
 from ems_gpt_hp.hybrid import Hybrid
 from benchmarks.weather_research import fixture
 
@@ -76,6 +76,22 @@ class CausalityTests(unittest.TestCase):
         cls.reference=issue(cls.rows,cls.archive,cls.origin,"synthetic")
     @classmethod
     def tearDownClass(cls): cls.archive.close()
+    def test_humidity_features(self):
+        dew,absolute=humidity_features(5,95.7)
+        self.assertAlmostEqual(dew,4.37,places=1)
+        self.assertAlmostEqual(absolute,6.50,places=1)
+        self.assertEqual(humidity_features(5,0),(None,0))
+        dew,_=humidity_features(-5,100)
+        self.assertAlmostEqual(dew,-5)
+
+    def test_matched_weather_ablation(self):
+        self.assertEqual(self.reference["humidity_study_kind"],"MATCHED_RH_ABSOLUTE_V1")
+        for r in self.reference["steps"]:
+            self.assertGreaterEqual(r["weather_no_humidity_kwh"],0)
+            self.assertGreaterEqual(r["weather_absolute_humidity_kwh"],0)
+            self.assertTrue(0<=r["forecast_rh_pct"]<=100)
+            self.assertGreaterEqual(r["forecast_absolute_humidity_g_m3"],0)
+
     def test_192_aligned(self):
         r=self.reference
         self.assertEqual(r["status"],"RESEARCH_FORECAST")
@@ -147,3 +163,4 @@ class COPTests(unittest.TestCase):
             scenario_created_at=START+3*DAY,ambient_c=2,supply_c=31,heat_kw=3))
 
 if __name__=="__main__": unittest.main()
+

@@ -74,7 +74,7 @@ class RecorderReader:
             if not selected:continue
             ids=[self.mapping[k] for k in selected]
             response=self.request(self.token,STATS,dict(start_time=start.isoformat(),end_time=end.isoformat(),
-                statistic_ids=ids,period=period,types=["mean"],units={"power":power}))
+                statistic_ids=list(dict.fromkeys(ids)),period=period,types=["mean"],units={"power":power}))
             data=response["service_response"]["statistics"]
             if not isinstance(data,dict) or not set(data)<=set(ids):raise ValueError("unexpected statistics")
             for k,eid in zip(selected,ids):
@@ -479,3 +479,4 @@ class RoomRecoveryWorker:
     def loop(self):
         while not self.stop.is_set():
             self.tick();self.stop.wait(60)
+
