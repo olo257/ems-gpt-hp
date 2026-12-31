@@ -238,15 +238,22 @@ class BrowserSmoke(unittest.TestCase):
                     store.temperature_view.return_value=dict(contract="CORE_TEMPERATURE_VIEW_V1",status="LEGACY",
                         recovery_status="NOT_APPLICABLE",expected_quarters=0,channels={},quarters=[])
                     store.overview.return_value["latest_sample"]=sample
-                    s.update(database="WRITE_ERROR",writer="RETRYING",writer_error_code="SQL_WRITE_FAILED")
+                    s.update(database="WRITE_ERROR",writer="RETRYING",writer_error_code="SQL_WRITE_FAILED",
+                             writer_fault_kind="SQL_LOCK_WAIT",writer_fault_status="TRANSIENT",
+                             writer_failure_since_utc=START.isoformat(),writer_failure_seconds=82)
                     page.reload()
                     page.wait_for_function("document.getElementById('db').textContent==='Błąd zapisu SQL'")
                     self.assertIn("kolejce do MariaDB: 1",page.locator("#notice").inner_text())
                     self.assertIn("SQL_WRITE_FAILED",page.locator("#notice").inner_text())
                     page.locator("[data-tab='data']").click()
                     self.assertEqual(page.locator("#outboxPending").inner_text(),"1")
+                    self.assertEqual(page.locator("#writerFaultKind").inner_text(),"Oczekiwanie na blokadę SQL")
+                    self.assertEqual(page.locator("#writerFaultStatus").inner_text(),"Przejściowy — ponawianie")
+                    self.assertEqual(page.locator("#writerFailureAge").inner_text(),"82 s")
                     self.assertFalse(errors,errors)
-                    s.update(database="CONNECTED",writer="IDLE",writer_error_code=None)
+                    s.update(database="CONNECTED",writer="IDLE",writer_error_code=None,
+                             writer_fault_kind=None,writer_fault_status=None,
+                             writer_failure_since_utc=None,writer_failure_seconds=0)
                     page.close()
                 browser.close()
         finally:server.shutdown();server.server_close();t.join()

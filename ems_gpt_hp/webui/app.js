@@ -190,6 +190,7 @@ function renderAnalysis(a){
   rows("analysisDays",[...(a.days||[])].sort((a,b)=>b.local_day.localeCompare(a.local_day)).map(d=>[d.local_day+(d.partial_local_day?" *":""),cov(d),fmt(d.observed_net_pln,3),fmt(d.planned_net_pln,3),fmt(d.net_delta_pln,3),pair(d.conditioning_actual_kwh,d.conditioning_forecast_kwh),fmt(d.dhw_actual_kwh,3),pair(d.observed_import_kwh,d.planned_import_kwh),pair(d.observed_export_kwh,d.planned_export_kwh),fmt(d.missing_slots,0)]));
   rows("analysisProcesses",Object.entries(a.ppd_processes||{}).map(([name,d])=>[name,fmt(d.manual_observations,0),fmt(d.effective_changes,0),fmt(d.unknown_observations,0),fmt(d.off_running_observations,0)]));
 }
+Object.assign(labels,{SQL_CONFIGURATION:"Konfiguracja SQL",SQL_LOCK_WAIT:"Oczekiwanie na blokadę SQL",SQL_TIMEOUT:"Limit czasu SQL",SQL_CONNECTION_INTERRUPTED:"Przerwane połączenie SQL",SQL_SCHEMA_OR_PERMISSION:"Schemat lub uprawnienia SQL",SQL_UNCLASSIFIED:"Przyczyna niepotwierdzona",LOCAL_SPOOL:"Kolejka lokalna",TRANSIENT:"Przejściowy — ponawianie",PERSISTENT:"Utrzymujący się / wymagający interwencji",UNCONFIRMED:"Niepotwierdzony — ponawianie"});
 function renderStatus(s){
   if(s.timezone)uiTimezone=s.timezone;
   put("version","v"+s.version);connected=s.database==="CONNECTED";const n=$("notice");n.className="notice "+(connected?"ok":"warn");
@@ -200,6 +201,9 @@ function renderStatus(s){
   put("outboxState",label(outbox.status));put("outboxPending",fmt(pending,0));
   put("outboxOldest",date(outbox.oldest_pending_utc));put("outboxCapacity",fmt(outbox.capacity_minutes,0));
   put("writerState",s.writer==="IDLE"?"Oczekiwanie":label(s.writer));put("writerError",s.writer_error_code||"Brak");
+  put("writerFaultKind",s.writer_fault_kind?label(s.writer_fault_kind):"Brak");
+  put("writerFaultStatus",s.writer_fault_status?label(s.writer_fault_status):"Brak");
+  put("writerFailureAge",s.writer_failure_since_utc?fmt(s.writer_failure_seconds,0)+" s":"—");
   put("captureTime",date(s.last_success_utc));put("writeTime",date(s.last_written_utc));
   const c=s.continuity||{},cs=s.continuity_status||"WAITING",alarm=$("continuityAlarm");
   const waiting=["WAITING","STARTING"].includes(cs),g=s.gap_coverage||{};
