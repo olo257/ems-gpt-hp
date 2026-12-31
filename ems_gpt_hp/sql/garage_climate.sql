@@ -1,4 +1,4 @@
--- DBA only; one immutable value per sensor role / UTC quarter / installation scope.
+-- DBA only: one immutable value per sensor role / UTC quarter / installation scope.
 CREATE TABLE IF NOT EXISTS ems_gpt_hp_garage_climate_15 (
  scope_id CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
  slot_start_utc DATETIME(6) NOT NULL,
