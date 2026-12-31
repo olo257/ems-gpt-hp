@@ -1,3 +1,9 @@
+## 0.5.30
+
+- Opcjonalne archiwum garażu: osobno temperatura i RH, okno 15 min wyłącznie z trzech statystyk 5-minutowych, jawny moment zmiany lokalizacji, odzysk 7 dni, INSERT-only.
+- Oddzielna kalibracja termiczna dom/garaż: symetryczna wymiana ciepła, wyznaczane efektywne straty, pojemności i podział mocy obiegu CO; kominek tylko w domu. Obie strefy przechodzą te same progi 6/12/24 h; brak parametrów przy nieidentyfikowalności lub nieudanej walidacji.
+- Zachowany dotychczasowy model jednostrefowy. Nowy widok w Uczenie z pokryciem, ostatnim pomiarem i wynikami obu stref. Żadnego sterowania; nowe archiwum wymaga jednorazowego DDL i SELECT/INSERT od DBA.
+
 ## 0.5.29
 
 - Opcjonalny wspólny sensor outdoor/garden; pozostałe aliasy nadal zabronione. Dedup odczytu Recorder i spójny limit wieku czujnika ogrodowego.

@@ -374,6 +374,21 @@ function renderStatus(s){
   put("thermalFireplaceBalance",fb?fmt(fb.blocks,0)+" bloków "+fmt(fb.window_h,0,"h")+"; mediana "+fmt(fb.apparent_w_per_k_median,0,"W/K")+" (nie pomiar strat)":"—");
   put("thermalFireplaceComparison",fp?(fc?.status==="SAME_COHORT_FIXED_FLOOR_DELAY"?"RMSE modelu bez kominka (te same dane i opóźnienie): "+[6,12,24].map(h=>h+" h: "+fmt(fc.validation?.[h]?.rmse_c,3,"°C")).join(" · "):fc?.status==="UNIDENTIFIABLE_BASELINE"?"Model bez kominka nieidentyfikowalny na tej samej próbie.":"Porównanie z modelem bez kominka oczekuje na poprawne dopasowanie."):"");
   for(const h of [6,12,24]){const v=tr.validation?.[h]||{};for(const [id,key,digits] of [["thermalBlocks","blocks",0],["thermalRmse","rmse_c",3],["thermalBase","persistence_rmse_c",3],["thermalMax","max_abs_c",3],["thermalEnd","terminal_mae_c",3]])put(id+h,fmt(v[key],digits));}
+  const gt=s.garage_thermal||{},gr=gt.latest||{},ga=gt.accepted||{},gp=ga.parameters||{},gv=gt.latest_values||{};
+  const garageLabels={...thermalLabels,COLLECTING:"Zbieranie danych",IDLE:"Zbieranie i kalibracja",CALIBRATION_UNAVAILABLE:"Archiwum działa; kalibracja niedostępna"};
+  put("garageModelState",garageLabels[gr.status||gt.state]||"—");
+  put("garageFrom",date(gt.garage_from_utc));
+  put("garageTemperature",gv.temperature?fmt(gv.temperature.value,2,"°C")+" · "+date(gv.temperature.slot_start_utc):"—");
+  put("garageHumidity",gv.humidity?fmt(gv.humidity.value,2,"%")+" · "+date(gv.humidity.slot_start_utc):"—");
+  put("garageCoverage",gt.expected_quarters==null?"—":fmt(gt.temperature_quarters,0)+" / "+fmt(gt.humidity_quarters,0)+" z "+fmt(gt.expected_quarters,0));
+  put("garageTraining",gr.training_pairs==null?"—":fmt(gr.training_pairs,0)+" / "+fmt(gr.thresholds?.training_pairs,0));
+  put("garageAccepted",date(ga.finished_at_utc));
+  put("garageLoss",fmt(gp.home_loss_kw_k,3,"kW/K")+" / "+fmt(gp.garage_loss_kw_k,3,"kW/K"));
+  put("garageCapacity",fmt(gp.home_capacity_kwh_k,2,"kWh/K")+" / "+fmt(gp.garage_capacity_kwh_k,2,"kWh/K"));
+  put("garageExchange",fmt(gp.exchange_kw_k,3,"kW/K"));
+  put("garageHeatShare",gp.garage_heat_fraction==null?"—":fmt(100*gp.garage_heat_fraction,1,"%"));
+  put("garageFireplace",fmt(gp.fireplace_gain_kw,2,"kW"));
+  for(const h of [6,12,24]){const v=gr.validation?.[h]||{};put("garageBlocks"+h,fmt(v.blocks,0));put("garageHomeRmse"+h,fmt(v.home?.rmse_c,3)+" / "+fmt(v.home?.persistence_rmse_c,3));put("garageRmse"+h,fmt(v.garage?.rmse_c,3)+" / "+fmt(v.garage?.persistence_rmse_c,3));}
 
   put("core",label(d.core_calendar));put("qTotal",fmt(cov.n,0));put("qFull",fmt(Number.isFinite(cov.full_slots)?cov.full_slots:Number(cov.full_slots??NaN),0));put("qLinked",fmt(Number.isFinite(cov.linked_slots)?cov.linked_slots:Number(cov.linked_slots??NaN),0));put("presentCount",sample.numeric_present!==undefined?sample.numeric_present+" / "+(sample.quality?.numeric_expected??14)+" poprawnych pól liczbowych":"Brak próbki");
   const list=$("issues");list.replaceChildren();const problems=Object.entries(sample.quality?.issues||{});

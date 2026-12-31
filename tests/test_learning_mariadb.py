@@ -30,7 +30,7 @@ class MariaDBIntegration(unittest.TestCase):
             c.execute("INSERT INTO ems_gpt_core_slot_calendar VALUES (%s,%s)",("core-quarter-test",START.replace(tzinfo=None)))
             for _ in range(2):
                 for statement in ((root/"schema.sql").read_text()+"\n"+(root/"history.sql").read_text()+"\n"+
-                                   (root/"history_recovery.sql").read_text()+"\n"+(root/"room_history.sql").read_text()+"\n"+(root/"weather_shadow.sql").read_text()+"\n"+(root/"shadow_forecasts.sql").read_text()+"\n"+(root/"core_trace_archive.sql").read_text()+"\n"+(root/"operation_power.sql").read_text()+"\n"+(root/"thermal_calibration.sql").read_text()).split(";"):
+                                   (root/"history_recovery.sql").read_text()+"\n"+(root/"room_history.sql").read_text()+"\n"+(root/"weather_shadow.sql").read_text()+"\n"+(root/"shadow_forecasts.sql").read_text()+"\n"+(root/"core_trace_archive.sql").read_text()+"\n"+(root/"operation_power.sql").read_text()+"\n"+(root/"thermal_calibration.sql").read_text()+"\n"+(root/"garage_climate.sql").read_text()).split(";"):
                     if statement.strip():c.execute(statement)
             c.execute("""CREATE TABLE ems_gpt_core_temperature_15 (
                 entity_id VARCHAR(255) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
@@ -54,11 +54,32 @@ class MariaDBIntegration(unittest.TestCase):
                 "REPLACE_APP_HOST","%").replace("ON ems_gpt.","ON ems_gpt_hp_ci.")
             for statement in thermal_spec.split(";"):
                 if statement.strip():c.execute(statement)
+            garage_spec=(root/"garage_climate_grants.example.sql").read_text().replace(
+                "REPLACE_APP_HOST","%").replace("ON ems_gpt.","ON ems_gpt_hp_ci.")
+            for statement in garage_spec.split(";"):
+                if statement.strip():c.execute(statement)
         cls.store=Store(DBConfig("127.0.0.1",3306,"ems_gpt_hp_ci","ems_gpt_hp_app",app_password,True))
 
     @classmethod
     def tearDownClass(cls):
         cls.admin.close()
+
+    def test_garage_archive_scope_and_permissions(self):
+        from ems_gpt_hp.garage_worker import GarageSettings, GarageStore, Q
+        t=START+timedelta(days=102)
+        settings=GarageSettings(True,"sensor.test_garage_temperature","sensor.test_garage_humidity",t)
+        a=GarageStore(self.store.connection,settings)
+        self.assertEqual(a.append([(t,"temperature",17.),(t,"humidity",0.)],t+Q),2)
+        self.assertEqual(a.append([(t,"temperature",23.)],t+Q),0)
+        self.assertEqual(a.read(t-Q,t+Q),{t:{"temperature":17.,"humidity":0.}})
+        other=GarageStore(self.store.connection,GarageSettings(True,settings.temperature_entity,settings.humidity_entity,t+Q))
+        self.assertEqual(other.read(t,t+2*Q),{})
+        with self.assertRaises(ValueError):other.append([(t,"temperature",22.)],t+2*Q)
+        for sql in ("UPDATE ems_gpt_hp_garage_climate_15 SET value_num=23",
+                    "DELETE FROM ems_gpt_hp_garage_climate_15",
+                    "ALTER TABLE ems_gpt_hp_garage_climate_15 ADD COLUMN forbidden INT"):
+            with self.assertRaises(self.pymysql.MySQLError):
+                with self.store.connection() as conn,conn.cursor() as cur:cur.execute(sql)
 
     def test_operation_energy_archive_insert_only(self):
         from ems_gpt_hp.operation_power import OperationArchive, CHANNELS, SOURCES, HOUR, Q
@@ -581,3 +602,4 @@ class MariaDBIntegration(unittest.TestCase):
                     "DELETE FROM ems_gpt_hp_history_15_recovery"):
             with self.assertRaises(self.pymysql.MySQLError):
                 with self.store.connection() as conn,conn.cursor() as cur:cur.execute(sql)
+

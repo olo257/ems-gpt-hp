@@ -18,7 +18,8 @@ from .weather_shadow import dump
 
 CONTRACT = "THERMAL_INTERVAL_RC_V1"
 FIREPLACE_CONTRACT = "THERMAL_INTERVAL_RC_FIREPLACE_V1"
-CONTRACTS = (CONTRACT, FIREPLACE_CONTRACT)
+TWO_ZONE_CONTRACT = "THERMAL_TWO_ZONE_RC_V1"
+CONTRACTS = (CONTRACT, FIREPLACE_CONTRACT, TWO_ZONE_CONTRACT)
 DT = .25
 TAUS = (.5, 1., 2., 3., 4., 6.)
 BURN_IN = 96  # maximum 24 h; four storage time constants per candidate
@@ -321,3 +322,4 @@ def evaluate(raw, radiation, end, days, minute_heat=None, *, fireplace=None):
            m["persistence_rmse_c"]<=0 or m["rmse_c"]>(1-MIN_IMPROVEMENT)*m["persistence_rmse_c"]
            for m in validation.values()):return {**out,"status":"HOLDOUT_REJECTED"}
     return {**out,"status":"RESEARCH_ACCEPTED","accepted":True,"parameters":p}
+

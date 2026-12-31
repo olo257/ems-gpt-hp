@@ -182,6 +182,30 @@
         </tbody></table></div>
         <p class="footnote">Parametry pochodzą tylko z ostatniego zaakceptowanego modelu. Badawcza akumulacja ciepła jest efektywnym opóźnieniem, nie pomiarem masy ani pojemności samej posadzki. Nie zmienia sterowania CO.</p>
       </article>
+      <article class="card"><h2>Kalibracja termiczna · dom i garaż</h2>
+        <p>Dom 90 m², garaż 30 m². Osobny model badawczy ze wspólną wymianą ciepła i efektywnym podziałem mocy CO. Wilgotność garażu jest diagnostyką, nie pomiarem zysków cieplnych.</p>
+        <dl class="stats">
+          <div><dt>Stan / wynik ostatniej próby</dt><dd id="garageModelState">—</dd></div>
+          <div><dt>Dane po przełożeniu czujnika od</dt><dd id="garageFrom">—</dd></div>
+          <div><dt>Temperatura garażu (15 min)</dt><dd id="garageTemperature">—</dd></div>
+          <div><dt>Wilgotność garażu (15 min)</dt><dd id="garageHumidity">—</dd></div>
+          <div><dt>Pokrycie temperatury / RH (kwadranse)</dt><dd id="garageCoverage">—</dd></div>
+          <div><dt>Pary uczące / wymagane</dt><dd id="garageTraining">—</dd></div>
+          <div><dt>Ostatni zaakceptowany model</dt><dd id="garageAccepted">—</dd></div>
+          <div><dt>Straty domu / garażu</dt><dd id="garageLoss">—</dd></div>
+          <div><dt>Pojemność domu / garażu</dt><dd id="garageCapacity">—</dd></div>
+          <div><dt>Wymiana ciepła dom–garaż</dt><dd id="garageExchange">—</dd></div>
+          <div><dt>Efektywny udział CO garażu (nie pomiar)</dt><dd id="garageHeatShare">—</dd></div>
+          <div><dt>Kominek — zysk efektywny domu</dt><dd id="garageFireplace">—</dd></div>
+        </dl>
+        <h3>Walidacja obu stref</h3>
+        <div class="analysis-table-wrap" tabindex="0"><table class="analysis-table"><thead><tr><th>Horyzont</th><th>Bloki</th><th>RMSE domu / odniesienie (°C)</th><th>RMSE garażu / odniesienie (°C)</th></tr></thead><tbody>
+          <tr><td>6 h</td><td id="garageBlocks6">—</td><td id="garageHomeRmse6">—</td><td id="garageRmse6">—</td></tr>
+          <tr><td>12 h</td><td id="garageBlocks12">—</td><td id="garageHomeRmse12">—</td><td id="garageRmse12">—</td></tr>
+          <tr><td>24 h</td><td id="garageBlocks24">—</td><td id="garageHomeRmse24">—</td><td id="garageRmse24">—</td></tr>
+        </tbody></table></div>
+        <p class="footnote">Warunkowa symulacja historyczna; obie strefy muszą przejść walidację, inaczej parametry nie są publikowane. Model nie wpływa na sterowanie.</p>
+      </article>
     </section>
 
     <section id="forecast" class="page hidden">
