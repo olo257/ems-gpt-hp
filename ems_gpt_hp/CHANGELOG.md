@@ -1,3 +1,9 @@
+## 0.5.28
+
+- Jedno odświeżanie WebUI co 30 s; wspólna odpowiedź, atomowa prezentacja wszystkich zakładek, czas odczytu, brak nadpisania nowszego zakresu i automatyczny Wykonanie HP. Wydajność pozostaje co 5 s.
+- Bilans, Wykonanie, porównanie CO i wykres energii korzystają z jednego odczytu kwadransów (15 min marginesu publikacji). Wykres godzinowy wymaga czterech znanych kwadransów na kanał. Pokrycie Wykonania w kwadransach, zachowanie zer i braków.
+- Temperatury oraz Jakość danych mają wspólne okno 24 h i ten sam odczyt po aktywacji; zachowany 2-minutowy margines Core. Bez zmiany SQL, zbierania danych, modelu ani sterowania.
+
 ## 0.5.27
 
 - WebUI HP: własna zakładka Wydajność, rzeczywiste CPU procesu, RSS, systemowe CPU/RAM widoczne w kontenerze oraz czas ostatniego obliczenia uczenia lub prognozy CO (nie Core).

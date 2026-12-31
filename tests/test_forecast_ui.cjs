@@ -17,13 +17,13 @@ vm.runInContext('renderForecastBatch(batch)',sandbox);
 assert.equal(vm.runInContext('forecast.length',sandbox),0);
 sandbox.result={latest:{metadata:{forecast_id:"x",origin_utc:start,decision_at_utc:start,finished_at_utc:start},report:{a_forecast_id:"x",a_model_kind:"QUARTER_HOUR_CO_0.5.2",issued_at_utc:start,status:"RESEARCH_FORECAST",steps:[{start_utc:next,a_kwh:0,weather_kwh:.2,weather_defrost_kwh:null,c_plus_kwh:.3}]}}};
 (async()=>{
-await vm.runInContext('loadShadowForecast()',sandbox);
+vm.runInContext('renderShadowForecast(result)',sandbox);
 assert.equal(vm.runInContext('shadowForecast[1].a_kwh',sandbox),0);
 assert.equal(vm.runInContext('shadowForecast[1].weather_defrost_kwh',sandbox),undefined);
 assert(putValues.shadowForecastCoverage.includes('C 0/192'));
 assert(putValues.shadowForecastCoverage.includes('C+ 1/192'));
 sandbox.result.latest.report.a_forecast_id="other";
-await vm.runInContext('loadShadowForecast()',sandbox);
+vm.runInContext('renderShadowForecast(result)',sandbox);
 assert.equal(vm.runInContext('shadowForecast.length',sandbox),0);
 assert(putValues.shadowForecastStatus.includes('niespójna'));
 console.log('forecast UI: labels, exact quarter grid, zeros, no mixed batches, coverage PASS');
@@ -46,3 +46,4 @@ assert.equal(vm.runInContext('statsFor(combined,"core_kwh",false).pairs',compare
 assert.equal((html.match(/<canvas id="forecastChart"/g)||[]).length,1);
 assert(!html.includes('id="previewChart"'));assert(!html.includes('id="shadowForecastChart"'));
 assert(html.includes('id="balanceRows"')&&html.includes('id="balanceYesterday"')&&html.includes('id="matchedCoreStats"'));
+

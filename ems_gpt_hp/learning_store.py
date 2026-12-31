@@ -591,9 +591,10 @@ class Store:
         return counts
 
     def _room_coverage(self,cur,now):
-        """24 closed hours (15-minute Recorder grace); originals and history distinct."""
+        """Same 24-hour window as shared temperature view; historical sources distinct."""
         if self.room_entity is None:return None
-        end=hour_at(aware(now)-SLOT);start=end-timedelta(hours=24)
+        from .temperature_view import GRACE
+        end=quarter_at(aware(now)-GRACE);start=end-timedelta(hours=24)
         live,seed=self._room_originals(cur,start,end,15)
         history=self._room_history(cur,start,end,15)
         recovered={aware(r["period_start_utc"]) for r in history or [] if room_value(r["room_c"]) is not None}
@@ -644,9 +645,10 @@ class Store:
                 live,seed,recovered=(overlay_quarters(rows,canonical,self.shared_from) for rows in (live,seed,recovered))
             return select_rows(live,seed,recovered)
 
-    def operation_rows(self,end):
+    def operation_rows(self,end,*,days=7):
         """Read independent channel sources without CO/temperature selection."""
-        start=aware(end)-timedelta(days=7)
+        if not 7<=days<=31:raise ValueError("operation range")
+        start=aware(end)-timedelta(days=days)
         with self.connection() as conn,conn.cursor() as cur:
             cur.execute("SELECT * FROM "+PREFIX+"slot_15 WHERE slot_start_utc >=%s AND slot_start_utc <%s ORDER BY slot_start_utc",(sqltime(start),sqltime(end)))
             live=list(cur.fetchall())
@@ -820,3 +822,4 @@ class Store:
             return {"shared_temperature_latest":shared_latest,"seed_history":seed,"flag_bridged_quarters_40d":bridged,"latest_sample":sample,"latest_slot":slot,"today":day,"coverage_40d":coverage,
                     "latest_model":model,"latest_run":run,"core_calendar":self.core_status,
                     "room_coverage":self._room_coverage(cur,now)}
+

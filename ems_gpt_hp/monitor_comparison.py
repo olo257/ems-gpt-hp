@@ -79,7 +79,7 @@ def published_core(store, at, zone):
 
 def measured_co(store, at):
     """Actual CO EE — valid measured quarters only, including real zero."""
-    end = quarter_at(at)
+    end = finalized_energy_end(at)
     values = {}
     for priority, rows in enumerate(store.operation_rows(end)):
         for row in rows:
@@ -90,21 +90,19 @@ def measured_co(store, at):
     return [dict(slot_start_utc=t,actual_kwh=v) for t,v in sorted(values.items())]
 
 
-def daily_balance(store, operation_power, at, zone):
-    """Independent known sums from midnight, compared with previous local day.
+def finalized_energy_end(at):
+    """Same 15-minute publication grace for every energy report."""
+    return quarter_at(aware(at)-Q)
 
-    Both sources are read at quarter resolution. No invented hourly split.
-    For the current day use the same quarter finalization lag as the
-    operation archive; coverage is relative to elapsed finalized quarters.
-    """
-    today = aware(at).astimezone(zone).date()
-    yesterday = today-timedelta(days=1)
-    start, midnight = day_bounds(yesterday,zone)
-    _, tomorrow = day_bounds(today,zone)
-    end = max(midnight, min(tomorrow,quarter_at(at-Q)))
+
+def canonical_actuals(store, operation_power, start, end):
+    """One read of each source; independent channels and live/seed/recovery priority."""
     co, op, sources = {}, {}, {}
     try:
-        for i, rows in enumerate(store.operation_rows(end)):
+        # The default store window is 168h; longer chart ranges request more.
+        days = max(7, -(-(end-start)//timedelta(days=1)))
+        batches = store.operation_rows(end) if days == 7 else store.operation_rows(end, days=days)
+        for i, rows in enumerate(batches):
             for row in rows:
                 n = normalize(dict(row,source=LIVE_SOURCE) if i==0 else row)
                 t = n.quarter.start
@@ -113,6 +111,8 @@ def daily_balance(store, operation_power, at, zone):
                     for key,v in (("co_electric_kwh",n.quarter.electric_kw),
                                   ("co_thermal_kwh",n.quarter.heat_kw)):
                         if v is not None:target.setdefault(key,v/4)
+                    if i==0 and n.defrost_minutes is not None:
+                        target.setdefault("defrost_minutes",n.defrost_minutes)
         sources["co"]="OK"
     except Exception:
         co={};sources["co"]="UNAVAILABLE"
@@ -120,34 +120,62 @@ def daily_balance(store, operation_power, at, zone):
         if operation_power is None or operation_power.archive is None:
             raise ValueError("archive unavailable")
         raw=operation_power.archive.read(start,end,15)
+        by_entity={v:k for k,v in CHANNELS.items()}
         for (eid,t),v in raw.items():
-            for key,expected_eid in CHANNELS.items():
-                if eid==expected_eid and start<=t<end:
-                    op.setdefault(t,{})[key]=v
+            if eid in by_entity and start<=t<end:
+                op.setdefault(t,{})[by_entity[eid]]=v
         sources["operation"]="OK"
     except Exception:
         op={};sources["operation"]="UNAVAILABLE"
+    return co,op,sources
 
-    def period(day, a,b, full):
-        expected=int((b-a)/Q)
-        stamps=[a+i*Q for i in range(expected)]
-        modes={}
-        for mode, archive in (("co",co),("dhw",op),("cool",op)):
-            energy=[archive.get(t,{}).get(mode+"_electric_kwh") for t in stamps]
-            thermal=[archive.get(t,{}).get(mode+"_thermal_kwh") for t in stamps]
-            ee=[v for v in energy if v is not None]
-            th=[v for v in thermal if v is not None]
-            e=fsum(ee) if ee else None
-            h=fsum(th) if th else None
-            modes[mode]=dict(ee_kwh=e,thermal_kwh=h,ee_slots=len(ee),thermal_slots=len(th),
-                 efficiency=h/e if expected>0 and len(ee)==len(th)==expected and e>0 and h>=0 else None)
-        return dict(local_day=day.isoformat(),start_utc=a,end_utc=b,closed=full,
-                    expected_slots=expected,modes=modes)
-    return dict(today=period(today,midnight,end,False),yesterday=period(yesterday,start,midnight,True),
+
+def energy_period(co, op, day, a, b, full):
+    expected=int((b-a)/Q)
+    stamps=[a+i*Q for i in range(expected)]
+    modes={}
+    for mode, archive in (("co",co),("dhw",op),("cool",op)):
+        ee=[archive[t][mode+"_electric_kwh"] for t in stamps if archive.get(t,{}).get(mode+"_electric_kwh") is not None]
+        th=[archive[t][mode+"_thermal_kwh"] for t in stamps if archive.get(t,{}).get(mode+"_thermal_kwh") is not None]
+        e=fsum(ee) if ee else None
+        h=fsum(th) if th else None
+        modes[mode]=dict(ee_kwh=e,thermal_kwh=h,ee_slots=len(ee),thermal_slots=len(th),
+             efficiency=h/e if expected>0 and len(ee)==len(th)==expected and e>0 and h>=0 else None)
+    return dict(local_day=day.isoformat(),start_utc=a,end_utc=b,closed=full,
+                expected_slots=expected,modes=modes)
+
+
+def daily_balance(store, operation_power, at, zone, *, actuals=None):
+    today = aware(at).astimezone(zone).date()
+    yesterday = today-timedelta(days=1)
+    start, midnight = day_bounds(yesterday,zone)
+    _, tomorrow = day_bounds(today,zone)
+    cutoff = finalized_energy_end(at)
+    end = max(midnight, min(tomorrow,cutoff))
+    previous_end = max(start,min(midnight,cutoff))
+    co,op,sources = actuals if actuals is not None else canonical_actuals(store,operation_power,start,max(start,cutoff))
+    return dict(today=energy_period(co,op,today,midnight,end,False),
+                yesterday=energy_period(co,op,yesterday,start,previous_end,previous_end==midnight),
                 sources=sources,research_only=True,actuation=False)
 
 
-def comparison(store, at, zone):
+def canonical_hourly(co,op,start,end):
+    """Chart: only complete hours from the same quarter readings, not an independent rollup."""
+    rows=[]
+    for i in range(int((end-start)/timedelta(hours=1))):
+        t=start+i*timedelta(hours=1)
+        slots=[t+j*Q for j in range(4)]
+        row={"hour_start_utc":t}
+        for source,keys in ((co,("co_electric_kwh","co_thermal_kwh","defrost_minutes")),
+                            (op,tuple(CHANNELS))):
+            for key in keys:
+                values=[source.get(q,{}).get(key) for q in slots]
+                row["defrost_sample_minutes" if key=="defrost_minutes" else key]=fsum(values) if all(v is not None for v in values) else None
+        rows.append(row)
+    return rows
+
+
+def comparison(store, at, zone, *, forecast=None, actuals=None):
     try:
         core = published_core(store,at,zone)
     except Exception:
@@ -156,14 +184,15 @@ def comparison(store, at, zone):
     # historical targets with a Core plan published after the HP forecast.
     reference_a_id=None
     try:
-        batch=store.latest_forecast_batch()
+        batch=store.latest_forecast_batch() if forecast is None else forecast.get("batch")
         origin=aware(batch["issued_at_utc"]) if batch and batch["model_kind"]==A_MODEL_KIND else None
         reference=published_core(store,origin,zone) if origin and aware(at)-timedelta(days=3)<=origin<=aware(at) else dict(status="NO_A",steps=[])
         reference_a_id=batch["forecast_id"] if origin else None
     except Exception:
         reference=dict(status="UNAVAILABLE",steps=[])
     try:
-        actual = measured_co(store,at)
+        actual = measured_co(store,at) if actuals is None else [dict(slot_start_utc=t,actual_kwh=v["co_electric_kwh"]) for t,v in sorted(actuals[0].items()) if finalized_energy_end(at)-timedelta(days=3)<=t<finalized_energy_end(at) and v.get("co_electric_kwh") is not None]
     except Exception:
         actual = []
     return dict(core=core,reference=reference,reference_a_forecast_id=reference_a_id,actual=actual,research_only=True,actuation=False)
+

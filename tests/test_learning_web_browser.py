@@ -106,6 +106,18 @@ class BrowserSmoke(unittest.TestCase):
                     page.wait_for_function("document.getElementById('db').textContent==='Połączona'")
                     page.wait_for_function("document.getElementById('room').textContent.includes('21')")
                     self.assertTrue(page.locator(".brand img").evaluate("img=>img.complete&&img.naturalWidth>0"))
+                    self.assertIn("Odczyt:",page.locator("#dashboardRefreshStamp").inner_text())
+                    self.assertGreater(page.locator("#executionCoDays tr").count(),0)
+                    # Refresh all panels, even hidden, from a single changed source.
+                    store.operation_rows.return_value=([dict(slot_start_utc=START-timedelta(minutes=30),
+                        sample_count=15,expected_samples=15,co_electric_kwh=.25,co_thermal_kwh=.75)],[],[])
+                    page.locator("[data-tab='operations']").click()
+                    with page.expect_response(lambda r:"/api/dashboard?hours=" in r.url):
+                        page.locator("#operationsRefresh").click()
+                    page.wait_for_function("document.getElementById('executionCoDays').textContent.includes('0,250')")
+                    self.assertIn("0,25",page.locator("#balanceRows").text_content())
+                    store.operation_rows.return_value=([],[],[])
+
                     for tab in page.locator("[data-tab]").all():
                         tab.click()
                         self.assertTrue(page.locator("#"+tab.get_attribute("data-tab")).is_visible())

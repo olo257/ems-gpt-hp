@@ -5,7 +5,7 @@ assert.equal((html.match(/id="hpLiveCard"/g)||[]).length,1);
 for(const id of ['heat','electric','dhwPower','dhwThermalPower','coolElectricPower','defrostNow'])assert(!html.includes('id="'+id+'"'));
 const elements=new Map(),$=id=>{if(!elements.has(id))elements.set(id,{dataset:{},hidden:false,textContent:''});return elements.get(id)};
 const sandbox={$,put:(id,v)=>$(id).textContent=v,fmt:(v,n)=>Number.isFinite(v)?v.toFixed(n):'—',date:v=>v};
-vm.createContext(sandbox);vm.runInContext(app.slice(app.indexOf('const HP_LIVE_MODES'),app.indexOf('async function refresh(){')),sandbox);
+vm.createContext(sandbox);vm.runInContext(app.slice(app.indexOf('const HP_LIVE_MODES'),app.indexOf('// A single in-flight generation.')),sandbox);
 sandbox.d={mode:'DEFROST',electric_kw:1.2,thermal_kw:-4.2,efficiency:null,defrost_heat_source:'CWU',defrost_electric_channels:['CWU'],electric_source:'HP_TOTAL',thermal_source:'WATER_PROXY'};
 vm.runInContext('renderInstantPower(d)',sandbox);
 assert.equal($('hpLiveMode').textContent,'Odszranianie');
@@ -22,3 +22,4 @@ vm.runInContext('renderInstantPower(null,true)',sandbox);
 assert.equal($('hpLiveElectric').textContent,'—');
 assert.equal($('hpLiveMode').textContent,'Odczyt niedostępny');
 console.log('instant UI: one card, mode-specific efficiency, defrost source, missing readings PASS');
+
