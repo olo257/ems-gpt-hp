@@ -286,7 +286,7 @@ class ShadowWorker:
                 self.latest_modulation=({k:v for k,v in archived["report"].items() if k.startswith("c_plus_")
                                          and k!="c_plus_training_vintages"} if archived else None)
                 self.quality_id=archived["metadata"]["forecast_id"] if archived else None
-            self.status.update(model_shadow={"state":"IDLE","actuation":False,"latest":meta,
+            self.status.update(model_shadow={"state":"IDLE","actuation":False,"checked_at_utc":self.clock(),"latest":meta,
                                               "metrics":self.summary,"input_quality":self.latest_quality,"c_plus":self.latest_modulation})
         except Exception:
             previous=self.status.get().get("model_shadow",{})

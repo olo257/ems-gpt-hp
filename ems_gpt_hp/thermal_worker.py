@@ -14,10 +14,13 @@ RUNS="ems_gpt_hp_thermal_runs"
 class ThermalStore:
     def __init__(self,connection):self.connection=connection
 
-    def radiation(self,site,start,end):
+    def radiation(self,site,start,end,*,recorded=None):
         with self.connection() as conn,conn.cursor() as cur:
-            cur.execute(f"SELECT slot_start_utc,irradiance_w_m2,native_seconds,raw_sha256 FROM {RADIATION} WHERE site_key=%s AND slot_start_utc>=%s AND slot_start_utc<%s ORDER BY slot_start_utc",(site,sqltime(start),sqltime(end)))
-            return {aware(r["slot_start_utc"]):(r["irradiance_w_m2"],r["native_seconds"],r["raw_sha256"]) for r in cur.fetchall()}
+            cur.execute(f"SELECT slot_start_utc,irradiance_w_m2,native_seconds,raw_sha256,received_at_utc FROM {RADIATION} WHERE site_key=%s AND slot_start_utc>=%s AND slot_start_utc<%s ORDER BY slot_start_utc",(site,sqltime(start),sqltime(end)))
+            rows=cur.fetchall()
+            if recorded is not None:
+                recorded.update({aware(r["slot_start_utc"]):aware(r["received_at_utc"]) for r in rows if r.get("received_at_utc") is not None})
+            return {aware(r["slot_start_utc"]):(r["irradiance_w_m2"],r["native_seconds"],r["raw_sha256"]) for r in rows}
 
     def append_radiation(self,site,rows,received):
         import pymysql
@@ -124,7 +127,8 @@ class ThermalWorker:
         scope=sha256(dump(scope_data).encode()).hexdigest()
         end=quarter_at(at-GRACE);start=quarter_at(at)-timedelta(days=self.opts.history_days)
         try:
-            radiation=self.store.radiation(site,start,end)
+            recorded={}
+            radiation=self.store.radiation(site,start,end,recorded=recorded)
             if self.last_fetch is None or at-self.last_fetch>=timedelta(hours=6):
                 self.last_fetch=at;self.archive_error=None
                 try:
@@ -136,7 +140,8 @@ class ThermalWorker:
                     missing={t:v for t,v in fetched.items() if t not in radiation and start<=t<end}
                     self.store.append_radiation(site,missing,self.clock())
                     # Read only durable, verified rows, never uncommitted fetched values.
-                    radiation=self.store.radiation(site,start,end)
+                    recorded.clear()
+                    radiation=self.store.radiation(site,start,end,recorded=recorded)
                     self.last_imported=len(missing)
             latest=self.store.latest(scope,contract=contract)
             accepted=self.store.latest(scope,accepted=True,contract=contract)
@@ -156,7 +161,7 @@ class ThermalWorker:
                 self.store.append_run(scope,report,self.clock());self.last_imported=0
                 latest=self.store.latest(scope,contract=contract);accepted=self.store.latest(scope,accepted=True,contract=contract)
             self.status.update(thermal_calibration={**state,"state":"IDLE","archive_error":self.archive_error,
-                "radiation_quarters":len(radiation),"expected_quarters":int((end-start)/timedelta(minutes=15)),
+                "radiation_last_slot_utc":max(radiation,default=None),"radiation_last_write_utc":recorded.get(max(radiation,default=None)),"radiation_quarters":len(radiation),"expected_quarters":int((end-start)/timedelta(minutes=15)),
                 "window_start_utc":start.isoformat(),"window_end_utc":end.isoformat(),"latest":latest,"accepted":accepted,
                 "checked_at_utc":at.isoformat()})
         except Exception:

@@ -3,6 +3,7 @@ from datetime import timedelta
 from .learning_data import hour_at
 from .monitor_comparison import canonical_actuals, canonical_hourly, daily_balance, comparison, finalized_energy_end
 from .research_reporting import execution_report
+from .collector_monitor import snapshot as collectors
 
 RANGES={24,48,168,720}
 
@@ -38,11 +39,13 @@ def snapshot(store,status,zone,at,hours,operation_power=None,shadow_store=None,w
     instant=read("instant",lambda:operation_power.instant(at)) if operation_power is not None else None
     data=dict(contract="HP_DASHBOARD_V1",as_of_utc=at,status=s,temperatures=temp,instant=instant,
               forecast=None,shadow=None,comparison=None,balance=None,execution=None,history=[],operation_history=None,errors=errors)
-    if s["database"]!="CONNECTED":return data
+    if s["database"]!="CONNECTED":
+        data["collectors"]=collectors(at,s,temp)
+        return data
     end=finalized_energy_end(at)
     chart_end=hour_at(end)
     chart_start=chart_end-timedelta(hours=hours)
-    actuals=canonical_actuals(store,operation_power,min(end-timedelta(days=7),chart_start),end)
+    actuals=canonical_actuals(store,operation_power,min(end-timedelta(days=7),chart_start),end,with_recorded=True)
     co,op,sources=actuals
     errors.extend("energy_"+key for key,v in sources.items() if v!="OK")
     if temp and temp.get("status")=="UNAVAILABLE":errors.append("temperatures")
@@ -74,4 +77,5 @@ def snapshot(store,status,zone,at,hours,operation_power=None,shadow_store=None,w
     for row in rows:row.update(temps.get(row["hour_start_utc"],{}))
     data["history"]=rows
     data["operation_history"]={"rows":rows,"start_utc":chart_start,"end_utc":chart_end,"sources":sources}
+    data["collectors"]=collectors(at,s,temp,actuals,end,data["forecast"])
     return data

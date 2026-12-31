@@ -296,7 +296,7 @@ class SettlementStore(Store):
 
     def summary(self,start,end):
         with self.connection() as conn,conn.cursor() as c:
-            c.execute(f"""SELECT slot_start_utc,evidence_sha256,evidence_json FROM {ARCHIVE}
+            c.execute(f"""SELECT slot_start_utc,evidence_sha256,evidence_json,archived_at_utc FROM {ARCHIVE}
                 WHERE slot_start_utc>=%s AND slot_start_utc<%s ORDER BY slot_start_utc LIMIT 97""",
                 (sql(start),sql(end)))
             rows=list(c.fetchall())
@@ -306,7 +306,10 @@ class SettlementStore(Store):
             need(e["contract"]==CONTRACT and digest(e)==r["evidence_sha256"]
                  and datetime.fromisoformat(e["slot_start_utc"])==read_utc(r["slot_start_utc"]),"ARCHIVE_INTEGRITY")
             evidence.append(e)
-        return summarize(evidence,start,end)
+        result=summarize(evidence,start,end)
+        if rows and rows[-1].get("archived_at_utc") is not None:
+            result["latest"]["archived_at_utc"]=read_utc(rows[-1]["archived_at_utc"])
+        return result
 
 
 def summarize(rows,start,end):

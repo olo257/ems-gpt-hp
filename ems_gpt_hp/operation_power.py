@@ -242,9 +242,9 @@ class OperationArchive:
     """Fixed additive relation, SELECT plus INSERT only."""
     def __init__(self,connection):
         self.connection=connection
-    def read(self,start,end,minutes):
+    def read(self,start,end,minutes,*,with_recorded=False):
         with self.connection() as conn,conn.cursor() as cur:
-            cur.execute("SELECT entity_id,period_start_utc,energy_kwh,source FROM "+TABLE+
+            cur.execute("SELECT entity_id,period_start_utc,energy_kwh,source,recorded_at_utc FROM "+TABLE+
                 " WHERE period_minutes=%s AND period_start_utc >=%s AND period_start_utc <%s"+
                 " AND entity_id IN (%s,%s,%s,%s)",(minutes,sqltime(start),sqltime(end),*CHANNELS.values()))
             rows=cur.fetchall()
@@ -253,7 +253,7 @@ class OperationArchive:
             t=r["period_start_utc"].replace(tzinfo=UTC)
             v=numeric(r["energy_kwh"])
             if v is not None and r["source"]==SOURCES[minutes]:
-                out[(r["entity_id"],t)]=v
+                out[(r["entity_id"],t)]=(v,r.get("recorded_at_utc")) if with_recorded else v
         return out
     def store(self,rows,existing,at):
         inserted=0

@@ -95,7 +95,7 @@ def finalized_energy_end(at):
     return quarter_at(aware(at)-Q)
 
 
-def canonical_actuals(store, operation_power, start, end):
+def canonical_actuals(store, operation_power, start, end, *, with_recorded=False):
     """One read of each source; independent channels and live/seed/recovery priority."""
     co, op, sources = {}, {}, {}
     try:
@@ -110,20 +110,33 @@ def canonical_actuals(store, operation_power, start, end):
                     target = co.setdefault(t,{})
                     for key,v in (("co_electric_kwh",n.quarter.electric_kw),
                                   ("co_thermal_kwh",n.quarter.heat_kw)):
-                        if v is not None:target.setdefault(key,v/4)
-                    if i==0 and n.defrost_minutes is not None:
-                        target.setdefault("defrost_minutes",n.defrost_minutes)
+                        if v is not None and key not in target:
+                            target[key]=v/4
+                            target[key+"_recorded_at"]=row.get("updated_at_utc" if i==0 else "imported_at_utc")
+                    if i==0:
+                        if n.defrost_minutes is not None:
+                            target.setdefault("defrost_minutes",n.defrost_minutes)
+                            target["defrost_minutes_recorded_at"]=row.get("updated_at_utc")
+                        else:
+                            target["defrost_gap_reason"]="INCOMPLETE_LIVE" if row.get("sample_count")!=15 or row.get("expected_samples")!=15 else "UNKNOWN_DEFROST_FLAG"
+                    else:
+                        target.setdefault("defrost_gap_reason","RECOVERED_ENERGY_ONLY")
         sources["co"]="OK"
     except Exception:
         co={};sources["co"]="UNAVAILABLE"
     try:
         if operation_power is None or operation_power.archive is None:
             raise ValueError("archive unavailable")
-        raw=operation_power.archive.read(start,end,15)
+        raw=operation_power.archive.read(start,end,15,with_recorded=True) if with_recorded else operation_power.archive.read(start,end,15)
         by_entity={v:k for k,v in CHANNELS.items()}
         for (eid,t),v in raw.items():
             if eid in by_entity and start<=t<end:
-                op.setdefault(t,{})[by_entity[eid]]=v
+                target=op.setdefault(t,{})
+                key=by_entity[eid]
+                if isinstance(v,tuple):
+                    target[key],target[key+"_recorded_at"]=v
+                else:
+                    target[key]=v
         sources["operation"]="OK"
     except Exception:
         op={};sources["operation"]="UNAVAILABLE"

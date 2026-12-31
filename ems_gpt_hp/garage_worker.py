@@ -107,15 +107,17 @@ class GarageReader:
 class GarageStore:
     def __init__(self,connection,settings):self.connection,self.settings=connection,settings
 
-    def read(self,start,end):
+    def read(self,start,end,*,recorded=None):
         with self.connection() as conn,conn.cursor() as cur:
-            cur.execute(f"SELECT slot_start_utc,channel,entity_id,value_num FROM {TABLE} WHERE scope_id=%s AND slot_start_utc>=%s AND slot_start_utc<%s ORDER BY slot_start_utc,channel",
+            cur.execute(f"SELECT slot_start_utc,channel,entity_id,value_num,recorded_at_utc FROM {TABLE} WHERE scope_id=%s AND slot_start_utc>=%s AND slot_start_utc<%s ORDER BY slot_start_utc,channel",
                 (self.settings.scope,sqltime(max(start,self.settings.from_utc)),sqltime(end)))
             out={}
             for r in cur.fetchall():
                 channel=r["channel"];t=aware(r["slot_start_utc"])
                 if channel not in CHANNELS or r["entity_id"]!=self.settings.entities[channel] or not valid(r["value_num"],channel) or not max(start,self.settings.from_utc)<=t<end or t!=quarter_at(t):raise ValueError("garage row contract")
                 out.setdefault(t,{})[channel]=float(r["value_num"])
+                if recorded is not None and r.get("recorded_at_utc") is not None:
+                    recorded[(t,channel)]=aware(r["recorded_at_utc"])
             return out
 
     def append(self,rows,received):
@@ -148,7 +150,8 @@ class GarageWorker:
         if self.status.get()["database"]!="CONNECTED" or start>=end:
             self.status.update(garage_thermal={**base,"state":"WAITING"});return
         try:
-            climate=self.archive.read(start,end)
+            recorded={}
+            climate=self.archive.read(start,end,recorded=recorded)
             recovery_start=max(start,end-RECOVERY)
             missing={}
             for t in (recovery_start+i*Q for i in range(int((end-recovery_start)/Q))):
@@ -167,8 +170,9 @@ class GarageWorker:
                     rows=self.reader.read(a,b,missing[hour]&units)
                     if self.stop.is_set():return
                     self.archive.append(rows,self.clock())
-                climate=self.archive.read(start,end)
-            latest_values={k:next(({"slot_start_utc":t.isoformat(),"value":climate[t][k]} for t in sorted(climate,reverse=True) if k in climate[t]),None) for k in CHANNELS}
+                recorded.clear()
+                climate=self.archive.read(start,end,recorded=recorded)
+            latest_values={k:next(({"slot_start_utc":t.isoformat(),"value":climate[t][k],"recorded_at_utc":recorded.get((t,k))} for t in sorted(climate,reverse=True) if k in climate[t]),None) for k in CHANNELS}
             state={**base,"state":"COLLECTING","expected_quarters":int((end-start)/Q),
                    "temperature_quarters":sum("temperature" in v for v in climate.values()),
                    "humidity_quarters":sum("humidity" in v for v in climate.values()),"latest_values":latest_values}

@@ -52,6 +52,12 @@ class DashboardTests(TestCase):
         self.store.forecast_view.assert_called_once()
         self.store.temperature_view.assert_called_once()
         self.assertEqual(len(d["history"]),48)
+        rows={r["id"]:r for r in d["collectors"]["rows"]}
+        self.assertEqual(rows["temp_room"]["available"],95)
+        self.assertEqual(rows["temp_outdoor"]["available"],94)
+        self.assertEqual(rows["co_electric_kwh"]["available"],1)
+        self.assertEqual(rows["dhw_electric_kwh"]["available"],1)
+        self.assertEqual(d["collectors"]["as_of_utc"],AT)
 
     def test_stale_forecast_quality_never_attached_to_new_batch(self):
         self.status.update(forecast_input_quality={"paired_slots":42},forecast_input_quality_batch_id="old")
