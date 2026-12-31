@@ -26,6 +26,7 @@
       <button data-tab="model" aria-selected="false">Uczenie i COP</button>
       <button data-tab="forecast" aria-selected="false">Prognoza</button>
       <button data-tab="economics" aria-selected="false">Ekonomika</button>
+      <button data-tab="performance" aria-selected="false">Wydajność</button>
       <button data-tab="data" aria-selected="false">Jakość danych</button>
     </div>
 
@@ -402,6 +403,26 @@
       </article>
     </section>
 
+    <section id="performance" class="page hidden">
+      <article class="card hp-performance">
+        <div class="card-head"><div><h2>Wydajność EMS-GPT HP</h2><strong id="perfRuntime" class="perf-runtime">—</strong><p id="perfMode">Tryb uczenia · bez sterowania</p></div><p id="perfStamp" role="status">Oczekiwanie na pomiar</p></div>
+        <div class="perf-metrics">
+          <div class="perf-metric"><span>CPU procesu HP</span><strong id="perfCpu">—</strong><small>100% = jeden rdzeń</small></div>
+          <div class="perf-metric"><span>RAM procesu HP</span><strong id="perfRam">—</strong><small>Pamięć rezydentna (RSS)</small></div>
+          <div class="perf-metric"><span>System widoczny w kontenerze</span><strong id="perfSystem">—</strong><small>CPU wszystkich rdzeni · RAM</small></div>
+          <div class="perf-metric"><span>Ostatnie obliczenia HP</span><strong id="perfCalc">—</strong><small id="perfCalcDetail">Brak obliczeń od uruchomienia</small></div>
+        </div>
+        <details id="perfHistory" open>
+          <summary>Historia CPU i RAM</summary>
+          <div class="card-head perf-toolbar"><p id="perfCoverage">Brak próbek</p><label>Zakres <select id="perfRange"><option value="1">1 godzina</option><option value="6">6 godzin</option><option value="24">24 godziny</option><option value="48">48 godzin</option></select></label></div>
+          <div class="perf-charts">
+            <div><p>CPU procesu · % jednego rdzenia</p><canvas id="perfCpuChart" role="img" aria-label="Historia CPU procesu HP"></canvas></div>
+            <div><p>RAM procesu · MiB</p><canvas id="perfRamChart" role="img" aria-label="Historia RAM procesu HP"></canvas></div>
+          </div>
+          <p>Próbki co 5 s; wykres pokazuje maksimum w przedziale. Historia do 48 h w pamięci, od ostatniego uruchomienia dodatku. Metryki systemowe nie są limitami kontenera.</p>
+        </details>
+      </article>
+    </section>
     <section id="data" class="page hidden">
       <article class="card">
         <h2>Ciągłość zapisu do MariaDB</h2>

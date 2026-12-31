@@ -7,6 +7,7 @@ from threading import Thread
 from http.server import ThreadingHTTPServer
 from test_learning_app import START,TZ,minutes
 from ems_gpt_hp.learning_app import Status,make_handler
+from ems_gpt_hp.performance_monitor import PerformanceMonitor
 from ems_gpt_hp.learning_spool import FileSpool
 import tempfile
 from ems_gpt_hp.learning_data import aggregate_slot
@@ -87,7 +88,10 @@ class BrowserSmoke(unittest.TestCase):
         store.forecast_quarters.return_value=[]
         store.temperature_view.return_value=dict(contract="CORE_TEMPERATURE_VIEW_V1",status="LEGACY",
             recovery_status="NOT_APPLICABLE",expected_quarters=0,channels={},quarters=[])
-        server=ThreadingHTTPServer(("127.0.0.1",0),make_handler(store,s,TZ,allowed_ip="127.0.0.1",clock=lambda:START))
+        performance=PerformanceMonitor(wall=lambda:START.timestamp(),rss=lambda:42.5,system_ram=lambda:58.)
+        performance.sample()
+        performance.record_calculation("FORECAST_CO",2.144,"RESEARCH_COMPLETE")
+        server=ThreadingHTTPServer(("127.0.0.1",0),make_handler(store,s,TZ,allowed_ip="127.0.0.1",clock=lambda:START,performance=performance))
         t=Thread(target=server.serve_forever,daemon=True);t.start()
         try:
             with sync_playwright() as p:
@@ -106,6 +110,17 @@ class BrowserSmoke(unittest.TestCase):
                         tab.click()
                         self.assertTrue(page.locator("#"+tab.get_attribute("data-tab")).is_visible())
                         self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+                    page.locator("[data-tab='performance']").click()
+                    page.wait_for_function("document.getElementById('perfRam').textContent.includes('42,5')")
+                    self.assertIn("2,144",page.locator("#perfCalc").inner_text())
+                    self.assertIn("Prognoza CO",page.locator("#perfCalcDetail").inner_text())
+                    self.assertTrue(page.locator("#perfCpuChart").is_visible())
+                    self.assertEqual(page.locator("#perfCpu").inner_text(),"—")
+                    with page.expect_response(lambda r:"/api/performance?hours=48" in r.url):
+                        page.locator("#perfRange").select_option("48")
+                    page.wait_for_function("document.getElementById('perfCoverage').textContent.includes('720 s')")
+                    self.assertTrue(page.locator("#perfRamChart").is_visible())
+                    self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
                     page.locator("[data-tab='model']").click()
                     self.assertIn("Walidacja odrzucona",page.locator("#thermalResult").inner_text())
                     self.assertIn("kW/K",page.locator("#thermalLoss").inner_text())

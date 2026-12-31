@@ -599,6 +599,79 @@ $("operationsRefresh").addEventListener("click",loadExecution);
 $("previewRun").addEventListener("click",async()=>{const b=$("previewRun");b.disabled=true;put("previewStatus","Obliczanie…");try{const r=await get("research-preview");previewRows=r.steps;put("previewStatus",date(r.origin_utc)+" · "+r.valid_slots+"/192 kwadransów · 0–24 h: "+fmt(r.first_24h_kwh,3,"kWh")+" · 24–48 h: "+fmt(r.second_24h_kwh,3,"kWh"));draw()}catch{previewRows=[];put("previewStatus","Prognoza orientacyjna niedostępna");draw()}finally{b.disabled=false}});
 
 /* Identical read-only shared temperature presentation used by both apps. */
+// Process-only monitoring; no SQL queries or dependence on collector health.
+(()=>{
+  const panel=$("performance"),range=$("perfRange"),details=$("perfHistory");
+  if(!panel||!range||!details)return;
+  let data=null,busy=false,pending=false;
+  const visible=()=>!panel.classList.contains("hidden")&&document.visibilityState==="visible";
+  const stamp=t=>Number.isFinite(t)?new Date(t*1000).toLocaleString("pl-PL",{timeZone:uiTimezone}):"—";
+  const clock=t=>new Date(t*1000).toLocaleString("pl-PL",{timeZone:uiTimezone,...(data?.range_hours>=24?{day:"2-digit",month:"2-digit"}:{}),hour:"2-digit",minute:"2-digit"});
+  function chart(id,key,colorKey){
+    const c=$(id);if(!c.clientWidth||!c.clientHeight)return;
+    const w=c.clientWidth,h=c.clientHeight,dpr=Math.min(window.devicePixelRatio||1,2);
+    c.width=w*dpr;c.height=h*dpr;
+    const ctx=c.getContext("2d"),style=getComputedStyle(document.documentElement);
+    const color=k=>style.getPropertyValue(k).trim();
+    ctx.scale(dpr,dpr);ctx.clearRect(0,0,w,h);ctx.font="11px system-ui";
+    const left=42,right=w-12,top=10,bottom=h-25;
+    if(right<=left||bottom<=top)return;
+    const points=data?.points||[],from=data?.from,to=data?.to;
+    const max=Math.max(key==="cpu_pct"?100:32,...points.map(p=>Number.isFinite(p[key])?p[key]:0));
+    const step=Math.max(1,Math.ceil(max/4/(key==="cpu_pct"?10:8))*(key==="cpu_pct"?10:8)),upper=step*4;
+    const x=t=>left+(t-from)/(to-from)*(right-left),y=v=>bottom-v/upper*(bottom-top);
+    for(let i=0;i<=4;i++){const yy=y(i*step);ctx.strokeStyle=color("--line");ctx.beginPath();ctx.moveTo(left,yy);ctx.lineTo(right,yy);ctx.stroke();ctx.fillStyle=color("--muted");ctx.textAlign="right";ctx.fillText(String(i*step),left-5,yy+4)}
+    if(!Number.isFinite(from)||!Number.isFinite(to)||to<=from)return;
+    const ticks=w<380?2:4;
+    for(let i=0;i<ticks;i++){const t=from+(to-from)*i/(ticks-1);ctx.fillStyle=color("--muted");ctx.textAlign=i===0?"left":i===ticks-1?"right":"center";ctx.fillText(clock(t),x(t),h-6)}
+    ctx.strokeStyle=color(colorKey);ctx.fillStyle=color(colorKey);ctx.lineWidth=1.6;ctx.beginPath();
+    let previous=null;
+    for(const p of points){
+      if(!Number.isFinite(p[key])){previous=null;continue}
+      const bucket=Math.min(239,Math.floor((p.timestamp-from)/data.bucket_seconds));
+      if(previous===null||bucket>previous+1)ctx.moveTo(x(p.timestamp),y(p[key]));
+      else ctx.lineTo(x(p.timestamp),y(p[key]));
+      previous=bucket;
+    }
+    ctx.stroke();
+    for(const p of points){if(Number.isFinite(p[key])){ctx.beginPath();ctx.arc(x(p.timestamp),y(p[key]),1.8,0,Math.PI*2);ctx.fill()}}
+  }
+  function drawPerf(){if(visible()&&details.open){chart("perfCpuChart","cpu_pct","--teal");chart("perfRamChart","rss_mib","--blue")}}
+  function show(d){
+    data=d;
+    const latest=d?.latest,run=d?.last_calculation,b=d?.backend;
+    const stale=latest&&d.to-latest.timestamp>15;
+    put("perfRuntime",b?b.runtime+" "+b.version:"—");
+    put("perfMode",b?b.architecture+" · tryb uczenia, bez sterowania":"Tryb uczenia · bez sterowania");
+    put("perfStamp",!d?"Pomiar niedostępny":latest?(stale?"Pomiar opóźniony: ":"Pomiar: ")+stamp(latest.timestamp):"Oczekiwanie na pomiar");
+    put("perfCpu",fmt(stale?null:latest?.cpu_pct,1,"%"));put("perfRam",fmt(stale?null:latest?.rss_mib,1,"MiB"));
+    put("perfSystem",fmt(stale?null:latest?.system_cpu_pct,1,"%")+" / "+fmt(stale?null:latest?.system_ram_pct,1,"%"));
+    put("perfCalc",fmt(run?.duration_s,3,"s"));
+    put("perfCalcDetail",run?(run.kind==="FORECAST_CO"?"Prognoza CO":"Uczenie")+" · "+stamp(run.finished_at)+" · "+(labels[run.status]||run.status):"Brak obliczeń od uruchomienia");
+    put("perfCoverage",d?d.sample_count+" próbek · od "+stamp(d.first_sample_at)+" · przedział "+d.bucket_seconds+" s":"Brak próbek");
+    drawPerf();
+  }
+  async function load(){
+    if(!visible())return;
+    if(busy){pending=true;return}
+    busy=true;pending=false;
+    const chosen=range.value,controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),8000);
+    try{
+      const response=await fetch("./api/performance?hours="+chosen,{cache:"no-store",credentials:"same-origin",signal:controller.signal});
+      if(!response.ok)throw Error("HTTP");
+      const d=await response.json();
+      if(chosen===range.value)show(d);
+    }catch{if(chosen===range.value)show(null)}
+    finally{clearTimeout(timeout);busy=false;if(pending)load()}
+  }
+  document.querySelector('[data-tab="performance"]').addEventListener("click",load);
+  range.addEventListener("change",()=>{show(null);load()});
+  details.addEventListener("toggle",drawPerf);
+  window.addEventListener("resize",drawPerf);
+  document.addEventListener("visibilitychange",()=>{if(visible())load()});
+  setInterval(()=>{if(visible()&&!busy)load()},5000);
+})();
+
 (function sharedTemperaturePanel(){
   const el=id=>document.getElementById(id);
   const panel=el("sharedTemperaturePanel");
@@ -685,4 +758,5 @@ $("previewRun").addEventListener("click",async()=>{const b=$("previewRun");b.dis
   refresh();setInterval(()=>{if(document.visibilityState==="visible")refresh()},30000);
   document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")refresh()});
 })();
+
 

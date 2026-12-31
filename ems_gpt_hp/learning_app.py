@@ -14,6 +14,7 @@ from urllib.parse import urlsplit, parse_qs
 from urllib.error import HTTPError, URLError
 from zoneinfo import ZoneInfo
 from . import __version__
+from .performance_monitor import PerformanceMonitor
 from .learning_data import (get_states, decode_snapshot, validate_entities, aware,
                             minute_at, quarter_at, hour_at, UTC, MINUTE)
 from .learning_store import DBConfig, Store
@@ -345,10 +346,14 @@ class SQLWriter:
 
 class ResearchWorker(MinuteLoop):
     """Single writer of rollups, learning runs and forecasts. Independent of polling."""
-    def __init__(self,opts,store,status,stop,*,clock=now):
+    def __init__(self,opts,store,status,stop,*,clock=now,performance=None):
         self.options=opts;self.store=store;self.status=status;self.stop=stop
+        self.performance=performance
         self.clock=clock;self.seed_learning_checked=False;self.seed_forecast_checked=False;self.recovery_quarters=0;self.room_recovery_quarters=0;self.forecast_recovery_quarters=0
         self.shared_counts={"room":0,"outdoor":0};self.shared_learning_count=0;self.shared_forecast_count=0;self.shared_checked=None
+
+    def calculate(self,kind,fn):
+        return self.performance.calculate(kind,fn) if self.performance is not None else fn()
 
     def tick(self):
         s=self.status.get()
@@ -382,7 +387,7 @@ class ResearchWorker(MinuteLoop):
             if recovered_new or room_received>self.room_recovery_quarters or shared_learning>self.shared_learning_count or retry_learning or due(last,"finished_at_utc",at,self.options.learning_interval_hours):
                 begun=self.clock()
                 self.status.update(research="LEARNING")
-                report,rows=evaluate_learning(self.store.quarters(end,self.options.history_days),end,self.options.history_days)
+                report,rows=self.calculate("LEARNING",lambda: evaluate_learning(self.store.quarters(end,self.options.history_days),end,self.options.history_days))
                 if self.stop.is_set():return
                 self.store.record_learning(report,begun,self.clock(),
                      rows[0].start if rows else None,end if rows else None)
@@ -407,7 +412,7 @@ class ResearchWorker(MinuteLoop):
                 recovery_forecast_due(shared_outdoor,self.shared_forecast_count))
             if retry_forecast or retry_recovery_forecast or due(batch,"issued_at_utc",origin,self.options.forecast_interval_hours):
                 self.status.update(research="FORECASTING")
-                r=evaluate_quarterly(self.store.forecast_quarters(origin,self.options.history_days),origin,self.options.history_days)
+                r=self.calculate("FORECAST_CO",lambda: evaluate_quarterly(self.store.forecast_quarters(origin,self.options.history_days),origin,self.options.history_days))
                 # Origin is a UTC quarter; never issue a now-stale batch after
                 # computations overran that quarter.
                 if self.stop.is_set():return
@@ -475,7 +480,7 @@ def json_default(obj):
     if isinstance(obj,Decimal):return float(obj)
     raise TypeError("not JSON serializable")
 
-def make_handler(store,status,tz,*,allowed_ip=INGRESS_IP,clock=now,weather_store=None,shadow_store=None,weather_settings=None,operation_power=None):
+def make_handler(store,status,tz,*,allowed_ip=INGRESS_IP,clock=now,weather_store=None,shadow_store=None,weather_settings=None,operation_power=None,performance=None):
     class Handler(BaseHTTPRequestHandler):
         server_version="EMS-GPT-HP"
         sys_version=""
@@ -516,6 +521,13 @@ def make_handler(store,status,tz,*,allowed_ip=INGRESS_IP,clock=now,weather_store
             if path in assets:
                 f,kind=assets[path]
                 self._send((WEB/f).read_bytes(),kind);return
+            if path=="/api/performance":
+                q=parse_qs(url.query,keep_blank_values=True)
+                if set(q)-{"hours"} or "hours" in q and (len(q["hours"])!=1 or q["hours"][0] not in {"1","6","24","48"}):
+                    self._json({"error":"INVALID_RANGE"},400);return
+                if performance is None:
+                    self._json({"error":"PERFORMANCE_UNAVAILABLE"},503);return
+                self._json(performance.snapshot(int(q.get("hours",["1"])[0])));return
             if path=="/api/temperatures":
                 if url.query:
                     self._json({"error":"INVALID_QUERY"},400);return
@@ -620,7 +632,8 @@ def main():
     store=Store(opts.database,opts.entities["room"],opts.shared_temperature_from,opts.entities["outdoor"])
     collector=Collector(opts,spool,status,stop,token=os.environ.get("SUPERVISOR_TOKEN",""))
     writer=SQLWriter(opts,Store(opts.database),spool,status,stop)
-    research=ResearchWorker(opts,store,status,stop)
+    performance=PerformanceMonitor()
+    research=ResearchWorker(opts,store,status,stop,performance=performance)
     monitor=ContinuityMonitor(opts,Store(opts.database,opts.entities["room"],opts.shared_temperature_from,opts.entities["outdoor"]),status,stop)
     recovery=RecoveryWorker(opts,Store(opts.database,opts.entities["room"],opts.shared_temperature_from,opts.entities["outdoor"]),status,stop,reader=RecorderReader(os.environ.get("SUPERVISOR_TOKEN",""),opts.entities),clock=now)
     room_recovery=RoomRecoveryWorker(opts,Store(opts.database,opts.entities["room"],opts.shared_temperature_from,opts.entities["outdoor"]),status,stop,
@@ -640,16 +653,17 @@ def main():
     thermal=ThermalWorker(opts,thermal_history,ThermalStore(thermal_history.connection),status,stop)
     threads=[threading.Thread(target=w.loop,daemon=True,name=name) for w,name in
              ((collector,"hp-collector"),(writer,"hp-sql-writer"),(research,"hp-research"),(monitor,"hp-continuity"),(recovery,"hp-recorder-recovery"),(room_recovery,"hp-room-recovery"),(weather,"hp-weather-shadow"),(shadow,"hp-model-shadow"),(replay,"hp-core-replay-archive"),(audit,"hp-core-trace-audit"),(economic_replay,"hp-core-economic-replay"),(settlement,"hp-core-settlement"),(settlement_analysis,"hp-settlement-analysis"),(operation_recovery,"hp-operation-recovery"),(thermal,"hp-thermal-calibration"))]
-    server=ThreadingHTTPServer(("0.0.0.0",8099),make_handler(store,status,opts.timezone,weather_store=weather_store,shadow_store=shadow_store,weather_settings=opts.weather,operation_power=OperationPower(os.environ.get("SUPERVISOR_TOKEN",""),opts.entities,archive=operation_archive)))
+    server=ThreadingHTTPServer(("0.0.0.0",8099),make_handler(store,status,opts.timezone,weather_store=weather_store,shadow_store=shadow_store,weather_settings=opts.weather,operation_power=OperationPower(os.environ.get("SUPERVISOR_TOKEN",""),opts.entities,archive=operation_archive),performance=performance))
     def shutdown(*_):
         stop.set()
         threading.Thread(target=server.shutdown,daemon=True).start()
     signal.signal(signal.SIGTERM,shutdown);signal.signal(signal.SIGINT,shutdown)
+    performance.start()
     for t in threads:t.start()
     LOG.info("EMS-GPT HP %s, LEARNING ONLY; no actuator",__version__)
     try:server.serve_forever(poll_interval=.5)
     finally:
-        stop.set();server.server_close()
+        stop.set();performance.stop();server.server_close()
         deadline=time.monotonic()+20
         for t in threads:t.join(timeout=max(0,deadline-time.monotonic()))
     return 0

@@ -59,3 +59,17 @@
 #forecastChart{height:350px;max-height:none}
 .daily-balance th,.daily-balance td{padding:7px 5px}
 @media(max-width:460px){#forecastChart{height:270px}}
+
+
+.hp-performance .perf-runtime{font-size:22px;color:var(--teal)}
+.perf-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:6px 0 16px}
+.perf-metric{border:1px solid var(--line);border-radius:9px;padding:12px;display:grid;gap:4px;align-content:start}
+.perf-metric span,.perf-metric small{color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+.perf-metric strong{font-size:23px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.hp-performance summary{cursor:pointer;font-weight:650;font-size:16px}
+.perf-toolbar{align-items:center;margin:10px 0}.perf-toolbar p{margin:0}
+.perf-toolbar select{font:inherit;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:4px}
+.perf-charts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;margin-bottom:12px}
+.perf-charts p{margin:0}.perf-charts canvas{height:200px}
+@media(max-width:850px){.perf-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:540px){.perf-charts,.perf-metrics{grid-template-columns:minmax(0,1fr)}}

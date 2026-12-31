@@ -1,3 +1,8 @@
+## 0.5.27
+
+- WebUI HP: własna zakładka Wydajność, rzeczywiste CPU procesu, RSS, systemowe CPU/RAM widoczne w kontenerze oraz czas ostatniego obliczenia uczenia lub prognozy CO (nie Core).
+- Niezależne próbkowanie co 5 s; historia do 48 h w RAM, maksima w przedziałach, brak interpolacji luk. Bez zapisu SQL i bez zmian sterowania.
+
 ## 0.5.26
 
 - Rozliczenia shadow: jawna zgodność Core 0.41.13–0.41.16 z niezmienionym kontraktem śladu publikacji, przepływami oraz weryfikacją PPD i 15 próbek. Nieznane wersje nadal odrzucane.

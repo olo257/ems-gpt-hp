@@ -633,3 +633,17 @@ Raport kosztów i diagnostyka mogą mieć różne granice czasowe.
 Skrypt sql/diagnose_settlement.sql zawiera ograniczone czasowo SELECT
 dla DBA do porównania źródła, śladu, próbek oraz partii publikacji.
 Nie rozszerza uprawnień użytkownika aplikacji i nie zmienia danych.
+
+
+### Wydajność HP (0.5.27)
+
+Zakładka Wydajność korzysta z lokalnego GET /api/performance?hours=1 (1, 6, 24 lub 48).
+CPU procesu jest procentem jednego rdzenia, RSS pochodzi z /proc/self/status,
+a CPU systemu i RAM z /proc/stat i /proc/meminfo widocznych w kontenerze
+(nie są to limity cgroup). Pierwsza próbka CPU i niedostępne odczyty są puste.
+Monitor działa niezależnie od SQL; zbiera co 5 sekund i zachowuje maksymalnie
+48 h historii w pamięci, bez zapisu na dysk. Wykres pokazuje maksima w maksymalnie
+240 przedziałach, bez wypełniania braków. Ostatnie obliczenia mierzą pobranie
+danych wejściowych i wyliczenie modelu uczenia albo prognozy CO, nie publikację
+partii, nie kalibrację termiczną ani planer Core. Po restarcie historii i czasu
+poprzednich obliczeń nie odtwarza się. Nie zmienia uprawnień, schematu ani trybu shadow.
