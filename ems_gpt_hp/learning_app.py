@@ -418,10 +418,10 @@ class ResearchWorker(MinuteLoop):
                 if self.stop.is_set():return
                 if quarter_at(self.clock())!=origin:
                     self.status.update(research="WAITING_ROLLUP");return
-                self.store.record_forecast(r,origin)
+                forecast_id=self.store.record_forecast(r,origin)
                 self.forecast_recovery_quarters=received
                 self.shared_forecast_count=shared_outdoor
-                self.status.update(forecast=r["status"],forecast_input_quality=r.get("input_quality"))
+                self.status.update(forecast=r["status"],forecast_input_quality=r.get("input_quality"),forecast_input_quality_batch_id=forecast_id)
             elif batch:
                 self.status.update(forecast=batch["status"])
             self.seed_forecast_checked=True
@@ -521,6 +521,14 @@ def make_handler(store,status,tz,*,allowed_ip=INGRESS_IP,clock=now,weather_store
             if path in assets:
                 f,kind=assets[path]
                 self._send((WEB/f).read_bytes(),kind);return
+            if path=="/api/dashboard":
+                q=parse_qs(url.query,keep_blank_values=True)
+                if set(q)-{"hours"} or "hours" in q and (len(q["hours"])!=1 or q["hours"][0] not in {"24","48","168","720"}):
+                    self._json({"error":"INVALID_RANGE"},400);return
+                from .dashboard import snapshot
+                try:self._json(snapshot(store,status,tz,clock(),int(q.get("hours",["48"])[0]),operation_power,shadow_store,weather_settings))
+                except Exception:self._json({"error":"DASHBOARD_UNAVAILABLE"},503)
+                return
             if path=="/api/performance":
                 q=parse_qs(url.query,keep_blank_values=True)
                 if set(q)-{"hours"} or "hours" in q and (len(q["hours"])!=1 or q["hours"][0] not in {"1","6","24","48"}):

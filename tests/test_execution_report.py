@@ -2,7 +2,9 @@ from datetime import datetime, timedelta, timezone
 from unittest import TestCase
 from unittest.mock import Mock, MagicMock
 from zoneinfo import ZoneInfo
-from ems_gpt_hp.research_reporting import execution_days, execution_report
+from ems_gpt_hp.research_reporting import execution_report
+from ems_gpt_hp.monitor_comparison import daily_balance, canonical_actuals, canonical_hourly
+from ems_gpt_hp.operation_power import CHANNELS
 from ems_gpt_hp.learning_store import Store
 
 UTC=timezone.utc
@@ -10,82 +12,102 @@ H=timedelta(hours=1)
 Q=timedelta(minutes=15)
 ZONE=ZoneInfo("Europe/Warsaw")
 
-
 class ExecutionTests(TestCase):
     def setUp(self):
-        self.end=datetime(2026,12,30,13,tzinfo=UTC)
+        self.end=datetime(2026,12,30,13,15,tzinfo=UTC)
         self.start=self.end-168*H
-        self.hours=[self.start+i*H for i in range(168)]
-        self.co=[dict(hour_start_utc=t,co_electric_kwh=1,co_thermal_kwh=3,defrost_sample_minutes=2) for t in self.hours]
-        self.op=[dict(hour_start_utc=t,dhw_electric_kwh=2,dhw_thermal_kwh=6,cool_electric_kwh=0,cool_thermal_kwh=0) for t in self.hours]
-        self.fc=[dict(slot_start_utc=t+i*Q,candidate_kwh=.25) for t in self.hours for i in range(4)]
+        self.slots=[self.start+i*Q for i in range(672)]
+        self.co=[dict(slot_start_utc=t,sample_count=15,expected_samples=15,co_electric_kwh=.25,co_thermal_kwh=.75,defrost_sample_minutes=2) for t in self.slots]
+        self.op={(eid,t):v for t in self.slots for eid,v in zip(CHANNELS.values(),(.5,1.5,0,0))}
+        self.fc=[dict(slot_start_utc=t,candidate_kwh=.25) for t in self.slots]
+        self.store=Mock()
+        self.store.operation_rows.side_effect=lambda *a,**k:(self.co,[],[])
+        self.store.execution_forecast_slots.side_effect=lambda *a:self.fc
+        self.power=Mock()
+        self.power.archive.read.side_effect=lambda *a:self.op
 
     def report(self):
-        return execution_days(self.co,self.op,self.fc,self.start,self.end,ZONE)["modes"]
+        return execution_report(self.store,self.power,self.end+Q,ZONE)["modes"]
 
     def test_common_window_and_ratios(self):
         modes=self.report()
         for mode,days in modes.items():
-            self.assertEqual(sum(d["expected_hours"] for d in days),168)
+            self.assertEqual(sum(d["expected_slots"] for d in days),672)
             self.assertEqual(len(days),8)
             self.assertTrue(days[0]["partial"] and days[-1]["partial"])
         co,dhw,cool=[modes[k][1] for k in ("co","dhw","cool")]
-        self.assertEqual((co["actual_ee"],co["actual_thermal"],co["actual_efficiency"],co["forecast_ee"],co["defrost_minutes"]),(24,72,3,24,48))
+        self.assertEqual((co["actual_ee"],co["actual_thermal"],co["actual_efficiency"],co["forecast_ee"],co["defrost_minutes"]),(24,72,3,24,192))
         self.assertEqual((dhw["actual_ee"],dhw["actual_efficiency"]),(48,3))
-        self.assertEqual((cool["actual_ee"],cool["actual_thermal"],cool["actual_ee_hours"],cool["actual_efficiency"]),(0,0,24,None))
-        for mode in modes:
-            self.assertIsNone(modes[mode][1]["forecast_thermal"])
-            self.assertIsNone(modes[mode][1]["forecast_efficiency"])
+        self.assertEqual((cool["actual_ee"],cool["actual_thermal"],cool["actual_ee_slots"],cool["actual_efficiency"]),(0,0,96,None))
         self.assertIsNone(dhw["forecast_ee"])
+        self.assertIsNone(co["forecast_thermal"])
 
     def test_gaps_and_invalid_readings(self):
         self.co[-1]["co_thermal_kwh"]=None
-        self.co[-1]["defrost_sample_minutes"]=61
+        self.co[-1]["defrost_sample_minutes"]=16
         self.fc[-1]["candidate_kwh"]=None
-        self.op[-1]["cool_electric_kwh"]=float("nan")
-        self.op[-1]["dhw_thermal_kwh"]=-1
+        del self.op[CHANNELS["cool_electric_kwh"],self.slots[-1]]
+        del self.op[CHANNELS["dhw_thermal_kwh"],self.slots[-1]]
         modes=self.report()
         co,dhw,cool=[modes[k][0] for k in ("co","dhw","cool")]
-        n=co["expected_hours"]
-        self.assertEqual(co["forecast_ee_hours"],n-1)
-        self.assertEqual(co["forecast_ee"],n-1)
+        n=co["expected_slots"]
+        self.assertEqual(co["forecast_ee_slots"],n-1)
+        self.assertEqual(co["forecast_ee"],(n-1)/4)
         self.assertIsNone(co["actual_efficiency"])
-        self.assertEqual(co["defrost_hours"],n-1)
+        self.assertEqual(co["defrost_slots"],n-1)
         self.assertIsNone(dhw["actual_efficiency"])
-        self.assertEqual(cool["actual_ee_hours"],n-1)
+        self.assertEqual(cool["actual_ee_slots"],n-1)
         self.assertEqual(cool["actual_ee"],0)
 
     def test_signed_co_thermal_during_defrost(self):
-        self.co[-1]["co_thermal_kwh"]=-2
+        self.co[-1]["co_thermal_kwh"]=-.5
         co=self.report()["co"][0]
-        self.assertEqual(co["actual_thermal_hours"],co["expected_hours"])
-        self.assertEqual(co["actual_thermal"],3*(co["expected_hours"]-1)-2)
+        self.assertEqual(co["actual_thermal_slots"],co["expected_slots"])
+        self.assertEqual(co["actual_thermal"],.75*(co["expected_slots"]-1)-.5)
 
     def test_no_data_not_zero(self):
-        self.co=[];self.op=[];self.fc=[]
+        self.co=[];self.op={};self.fc=[]
         for days in self.report().values():
             for d in days:
                 self.assertIsNone(d["actual_ee"])
-                self.assertEqual(d["actual_ee_hours"],0)
+                self.assertEqual(d["actual_ee_slots"],0)
                 self.assertIsNone(d["forecast_ee"])
 
     def test_dst_fall_and_spring(self):
-        for end,day,n in [(datetime(2026,10,26,12,tzinfo=UTC),"2026-10-25",25),
-                          (datetime(2026,3,30,12,tzinfo=UTC),"2026-03-29",23)]:
-            days=execution_days([],[],[],end-168*H,end,ZONE)["modes"]["co"]
+        for end,day,n in [(datetime(2026,10,26,12,tzinfo=UTC),"2026-10-25",100),
+                          (datetime(2026,3,30,12,tzinfo=UTC),"2026-03-29",92)]:
+            self.end=end;self.co=[];self.op={};self.fc=[]
+            days=self.report()["co"]
             target=next(d for d in days if d["local_day"]==day)
-            self.assertEqual(target["expected_hours"],n)
+            self.assertEqual(target["expected_slots"],n)
             self.assertFalse(target["partial"])
-            self.assertEqual(sum(d["expected_hours"] for d in days),168)
+            self.assertEqual(sum(d["expected_slots"] for d in days),672)
 
     def test_source_failure_is_independent(self):
-        store=Mock();store.hourly.return_value=self.co
-        store.execution_forecast_slots.side_effect=RuntimeError()
-        report=execution_report(store,None,self.end+Q,ZONE)
+        self.store.execution_forecast_slots.side_effect=RuntimeError()
+        report=execution_report(self.store,None,self.end+Q,ZONE)
         self.assertEqual(report["sources"],{"co":"OK","forecast":"UNAVAILABLE","operation":"UNAVAILABLE"})
         self.assertEqual(report["end_utc"],self.end)
         self.assertEqual(report["modes"]["co"][1]["actual_ee"],24)
         self.assertIsNone(report["modes"]["dhw"][1]["actual_ee"])
+
+    def test_shared_actuals_exactly_equal_both_reports_and_chart(self):
+        actuals=canonical_actuals(self.store,self.power,self.start,self.end)
+        balance=daily_balance(self.store,self.power,self.end+Q,ZONE,actuals=actuals)
+        execution=execution_report(self.store,self.power,self.end+Q,ZONE,actuals=actuals)
+        for period in ("today","yesterday"):
+            day=balance[period]
+            for mode,v in day["modes"].items():
+                row=next(r for r in execution["modes"][mode] if r["local_day"]==day["local_day"])
+                self.assertEqual(v["ee_kwh"],row["actual_ee"])
+                self.assertEqual(v["thermal_kwh"],row["actual_thermal"])
+                self.assertEqual(v["efficiency"],row["actual_efficiency"])
+                self.assertEqual(v["ee_slots"],row["actual_ee_slots"])
+        self.store.operation_rows.assert_called_once()
+        self.power.archive.read.assert_called_once()
+        chart=canonical_hourly(*actuals[:2],self.end-H-Q,self.end-Q)
+        self.assertEqual(chart[0]["co_electric_kwh"],1)
+        self.assertEqual(chart[0]["dhw_electric_kwh"],2)
 
     def test_sql_is_bounded_and_read_only(self):
         store=MagicMock()

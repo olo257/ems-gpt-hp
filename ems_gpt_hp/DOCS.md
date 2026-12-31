@@ -647,3 +647,20 @@ Monitor działa niezależnie od SQL; zbiera co 5 sekund i zachowuje maksymalnie
 danych wejściowych i wyliczenie modelu uczenia albo prognozy CO, nie publikację
 partii, nie kalibrację termiczną ani planer Core. Po restarcie historii i czasu
 poprzednich obliczeń nie odtwarza się. Nie zmienia uprawnień, schematu ani trybu shadow.
+
+
+### Wspólny cykl WebUI (0.5.28)
+
+GET /api/dashboard?hours=48 (24, 48, 168, 720) zwraca jedną generację
+HP_DASHBOARD_V1 z as_of_utc i energy_end_utc; odświeżanie co 30 s,
+maksymalnie jedno aktywne żądanie klienta, zmiana zakresu unieważnia stary wynik.
+Każdy panel przedstawia dostępność swojego źródła, bez zastępowania braków zerami.
+Bilans i Wykonanie HP używają tych samych map kanonicznych kwadransów
+CO (live, seed, recovery; priorytet per kanał), CWU i chłodzenia (archiwum
+Recorder 15 min). Wykonanie pokazuje 672 kwadranse, COP/EER wyłącznie przy
+pełnym pokryciu; prognoza tylko z archiwalnych partii przed celem. Wykres godzinowy
+agreguje wyłącznie cztery znane kwadranse kanału; starsze godziny bez archiwum
+15 min mogą być niekompletne, bez zamiany na niezależne sumy godzinowe.
+Energia ma margines 15 min, wspólne temperatury zachowują 2 min Core; po 24 h
+aktywacji obie prezentacje temperatur wykorzystują ten sam odczyt.
+Wydajność pozostaje niezależna (5 s), model uczenia i logika wykonawcza bez zmian.
