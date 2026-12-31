@@ -500,6 +500,24 @@ function renderStatus(s){
   put("analysisRejected",fmt(sc?.rejected_slots,0));
   put("analysisRejectionReasons",sc?Object.entries(sc.rejection_reasons||{}).map(([k,v])=>k+": "+v).join(" · ")||"Brak":"—");
   put("analysisRejectionWindow",sc?date(se.rejection_window_start_utc)+" – "+date(se.rejection_window_end_utc)+" · kontrola "+date(se.checked_at_utc):"—");
+  const breakdown=o=>Object.entries(o||{}).map(([k,v])=>k+": "+v).join(" · ")||"—";
+  put("analysisRejectedVersions",breakdown(sc?.unsupported_core_versions));
+  put("analysisChangedForecastFields",breakdown(sc?.forecast_changed_fields));
+  put("analysisMinuteCounts",breakdown(sc?.minute_sample_counts));
+  const diagnosticBody=$("analysisCoverageDays");
+  if(diagnosticBody){
+    diagnosticBody.replaceChildren();
+    for(const d of [...(se.coverage_days||[])].sort((a,b)=>b.local_day.localeCompare(a.local_day))){
+      const tr=document.createElement("tr");
+      for(const value of [d.local_day,fmt(d.archived_slots,0)+" / "+fmt(d.expected_slots,0),
+          fmt(d.source_header_missing_slots,0),fmt(d.pending_slots,0),fmt(d.rejected_slots,0),
+          breakdown(d.rejection_reasons),breakdown(d.unsupported_core_versions),
+          breakdown(d.forecast_changed_fields),breakdown(d.minute_sample_counts)]){
+        const td=document.createElement("td");td.textContent=value;tr.appendChild(td);
+      }
+      diagnosticBody.appendChild(tr);
+    }
+  }
   renderAnalysis(s.core_settlement_analysis||{});
 
 }
@@ -667,3 +685,4 @@ $("previewRun").addEventListener("click",async()=>{const b=$("previewRun");b.dis
   refresh();setInterval(()=>{if(document.visibilityState==="visible")refresh()},30000);
   document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")refresh()});
 })();
+

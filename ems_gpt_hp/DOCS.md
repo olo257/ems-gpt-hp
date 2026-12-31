@@ -608,3 +608,27 @@ kompletnym pokryciu obu kanałów w tym samym oknie i dodatnim EE.
 
 Wymagane w razie braku uprawnień: `sql/core_forecast_grants.example.sql`;
 bez nowych tabel, zapisów do Core i zmiany shadow.
+
+
+### Kompatybilność rozliczeń i odzysk braków (0.5.26)
+
+Rozliczenia shadow V1 dopuszczają także Core 0.41.13–0.41.15. Zmiany
+modelu CO w tych wydaniach nie zmieniły kontraktu śladu publikacji ani
+formatu przepływów. Nadal sprawdzane są fingerprint, wybór i hash
+solvera, opublikowany plan, cena, przepływy, PPD oraz pełne unikalne 15
+minut. Niezależny benchmark replay 0.41.8 pozostaje bez zmian.
+Przed każdym kolejnym wydaniem Core: porównać zmiany kontraktu śladu,
+uruchomić testy zgodności i dopisać wersję jawnie tylko po walidacji.
+Nieznane wersje odrzucamy (fail-closed).
+
+Kolektor po aktualizacji sam ponawia brakujące kwadranse w 168 h,
+z zachowaniem priorytetu najnowszego kwadransa, limitów cyklu i INSERT-only.
+Nie przywraca brakujących próbek przez imputację; jeśli poprzednia
+prognoza w źródle różni się od śladu, kwadrans nadal jest odrzucany.
+WebUI pokazuje klasyfikację braków według dnia lokalnego oraz szczegóły
+wersji, pól i liczby próbek; liczby powodów nie są liczbą prób.
+Diagnostyka jest w RAM i odbudowuje się po restarcie.
+Raport kosztów i diagnostyka mogą mieć różne granice czasowe.
+Skrypt sql/diagnose_settlement.sql zawiera ograniczone czasowo SELECT
+dla DBA do porównania źródła, śladu, próbek oraz partii publikacji.
+Nie rozszerza uprawnień użytkownika aplikacji i nie zmienia danych.

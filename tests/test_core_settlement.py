@@ -3,9 +3,10 @@ import copy
 from datetime import datetime,timedelta,timezone
 import threading
 import unittest
+from zoneinfo import ZoneInfo
 from unittest.mock import Mock
 from ems_gpt_hp.core_settlement import (
-    Q, PROCESSES, Missing, reconcile, verified_trace, summarize, SettlementWorker, digest, classify_coverage)
+    Q, PROCESSES, Missing, reconcile, verified_trace, summarize, SettlementWorker, digest, classify_coverage, classify_daily_coverage)
 from ems_gpt_hp.learning_app import Status
 from test_core_economic_replay import payload
 from test_core_replay_archive import ATTEMPT,RUN,raw
@@ -43,7 +44,7 @@ def fixture(case=None, index=0):
 
 class SettlementTests(unittest.TestCase):
     def test_settlement_explicit_core_version_compatibility(self):
-        for version in ("0.41.8","0.41.9","0.41.10","0.41.11","0.41.12"):
+        for version in ("0.41.8","0.41.9","0.41.10","0.41.11","0.41.12","0.41.13","0.41.14","0.41.15"):
             p=payload()
             p["runtime_provenance"]["app_version"]=version
             self.assertEqual(verified_trace(raw(p),ATTEMPT,RUN)["core_version"],version)
@@ -51,6 +52,76 @@ class SettlementTests(unittest.TestCase):
         p["runtime_provenance"]["app_version"]="0.41.99"
         with self.assertRaisesRegex(Missing,"UNSUPPORTED_CORE"):
             verified_trace(raw(p),ATTEMPT,RUN)
+
+    def test_new_versions_keep_full_settlement_validation(self):
+        from ems_gpt_hp.core_settlement_analysis import read_metric
+        from test_core_settlement_analysis import archived
+        for version in ("0.41.13","0.41.14","0.41.15"):
+            with self.subTest(version=version):
+                h,s,p,_=fixture()
+                body=payload();body["runtime_provenance"]["app_version"]=version
+                trace=verified_trace(raw(body),ATTEMPT,RUN)
+                e=reconcile(h,s,p,trace)
+                self.assertEqual(e["core_version"],version)
+                self.assertEqual(read_metric(archived(e))["core_version"],version)
+                self.assertFalse(e["actuation"])
+                with self.assertRaisesRegex(Missing,"MINUTE_COVERAGE"):
+                    reconcile(h,s[:-1],p,trace)
+                h["forecast_heat_pump_load_kwh"]+=.01
+                with self.assertRaisesRegex(Missing,"FORECAST_CHANGED"):
+                    reconcile(h,s,p,trace)
+
+    def test_diagnostics_record_all_forecast_fields_and_minute_count(self):
+        h,s,p,t=fixture()
+        h["forecast_heat_pump_load_kwh"]+=.01
+        h["forecast_load_kwh"]+=.02
+        with self.assertRaisesRegex(Missing,"FORECAST_CHANGED") as error:
+            reconcile(h,s,p,t)
+        self.assertEqual(error.exception.detail,("forecast_load_kwh","forecast_heat_pump_load_kwh"))
+        h,s,p,t=fixture()
+        for samples,detail in ((s[:-2],"13"),(s+[s[-1]],"16+")):
+            with self.assertRaisesRegex(Missing,"MINUTE_COVERAGE") as error:
+                reconcile(h,samples,p,t)
+            self.assertEqual(error.exception.detail,detail)
+
+    def test_daily_diagnostics_same_grid_and_dst(self):
+        zone=ZoneInfo("Europe/Warsaw")
+        for start,day,n in ((datetime(2026,3,28,23,tzinfo=timezone.utc),"2026-03-29",92),
+                            (datetime(2026,10,24,22,tzinfo=timezone.utc),"2026-10-25",100)):
+            with self.subTest(day=day):
+                end=start+n*Q
+                a,b,c,d,e=[start+i*Q for i in range(5)]
+                headers={a,b,c,d,e}
+                rejected={a:("OLD",None),b:("FORECAST_CHANGED",("load","hp")),
+                          c:("UNSUPPORTED_CORE","0.41.99"),d:("MINUTE_COVERAGE","13")}
+                totals=classify_coverage(start,end,headers,{a},rejected)
+                days=classify_daily_coverage(start,end,headers,{a},rejected,zone)
+                self.assertEqual(len(days),1)
+                self.assertEqual(days[0]["local_day"],day)
+                self.assertEqual(days[0]["expected_slots"],n)
+                self.assertEqual(days[0]["forecast_changed_fields"],{"load":1,"hp":1})
+                self.assertEqual(days[0]["unsupported_core_versions"],{"0.41.99":1})
+                self.assertEqual(days[0]["minute_sample_counts"],{"13":1})
+                for k,v in totals.items():self.assertEqual(days[0][k],v)
+                self.assertEqual(sum(days[0][k] for k in ("archived_slots","source_header_missing_slots","pending_slots","rejected_slots")),n)
+
+    def test_retry_recovery_after_missing_trace_is_available(self):
+        h,s,p,t=fixture();stamp=h["slot_start_utc"].replace(tzinfo=timezone.utc)
+        now=[stamp+2*Q];st=Mock();status=Status()
+        st.candidates.return_value=[h]
+        st.trace_for.side_effect=[Missing("TRACE_NOT_UNIQUE_OR_PENDING"),t]
+        st.read_slot.return_value=(s,p);st.summary.return_value={}
+        st.coverage_stamps.return_value=({stamp},set())
+        w=SettlementWorker(True,st,status,threading.Event(),clock=lambda:now[0])
+        w.tick()
+        st.archive.assert_not_called()
+        self.assertEqual(status.get()["core_settlement"]["coverage_168h"]["rejected_slots"],1)
+        now[0]+=timedelta(minutes=1)
+        st.coverage_stamps.return_value=({stamp},{stamp})
+        w.tick()
+        st.archive.assert_called_once()
+        self.assertEqual(status.get()["core_settlement"]["coverage_168h"]["archived_slots"],1)
+        self.assertEqual(status.get()["core_settlement"]["coverage_168h"]["rejected_slots"],0)
 
     def test_sign_separated_and_signed_tariff(self):
         h,s,p,t=fixture()
@@ -155,3 +226,4 @@ class SettlementTests(unittest.TestCase):
         st.archive.assert_not_called()
 
 if __name__=="__main__":unittest.main()
+

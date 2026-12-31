@@ -1,3 +1,10 @@
+## 0.5.26
+
+- Rozliczenia shadow: jawna zgodność Core 0.41.13–0.41.15 z niezmienionym kontraktem śladu publikacji, przepływami oraz weryfikacją PPD i 15 próbek. Nieznane wersje nadal odrzucane.
+- Diagnostyka 168 h według dni lokalnych (DST): źródło, oczekujące, odrzucone, wszystkie różniące się pola prognoz, wersje Core i liczby próbek.
+- Kolektor ponawia brakujące kwadranse w dotychczasowym oknie 168 h; cache odrzuceń śladu tylko w bieżącym cyklu. Bez imputacji, zmian archiwum, schematu ani sterowania.
+- Diagnostyczne SELECT do phpMyAdmin: porównanie pól z opublikowaną partią oraz liczby i unikalności próbek.
+
 ## 0.5.23
 
 - Jedna oś 15 min dla A, B, C, C+, odniesień, opcjonalnej średniej 7 dni, zmierzonego EE CO i rzeczywiście opublikowanego planu Core. Jawne identyfikatory/czasy partii, pokrycie, sumy znane, MAE, bias i WAPE. Dodatkowe porównanie A z ostatnim zaakceptowanym planem Core opublikowanym nie później niż emisja A, na tej samej próbie pomiarowej.
@@ -212,3 +219,4 @@
 - Kwadransowe, godzinowe i dobowe agregaty z jawną jakością.
 - Cykl uczenia, wersjonowanie zaakceptowanych modeli i prognozy shadow.
 - WebUI przez Ingress, bez funkcji sterowania lub zmian EMS-GPT Core.
+
