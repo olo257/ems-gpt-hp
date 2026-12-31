@@ -1,3 +1,10 @@
+## 0.5.31
+
+- Jeden ciężki przebieg badawczy naraz (FIFO), niezależnie od kolektora, zapisu i odzysku pomiarów; limit aren alokatora glibc.
+- Audyt, replay i rozliczenia dekodują ślad tylko raz na walidację, rozliczenia zachowują jeden wynik i nie przechowują tracebacków.
+- Porównania shadow przetwarzają archiwalne prognozy w strumieniu, z zachowaniem kohort, chronologii i metryk.
+- Wydajność: RSS procesu przed/po zadaniu, zmiana, próbkowane maksimum, czas i kolejka; brak zmian SQL, historii i sterowania.
+
 ## 0.5.30
 
 - Opcjonalne archiwum garażu: osobno temperatura i RH, okno 15 min wyłącznie z trzech statystyk 5-minutowych, jawny moment zmiany lokalizacji, odzysk 7 dni, INSERT-only.

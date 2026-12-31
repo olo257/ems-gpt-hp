@@ -60,6 +60,25 @@ class ModelShadow(TestCase):
         self.assertEqual(r["horizons"]["all"]["A_B"]["paired_slots"],1)
         self.assertEqual(r["horizons"]["all"]["A_B"]["challenger_mae_kwh"],0)
         self.assertEqual(metrics([(START,report)],obs,START)["horizons"]["all"]["A_B"]["paired_slots"],0)
+    def test_streaming_reports_not_retained_and_same_metrics(self):
+        import weakref
+        class Report(dict):pass
+        obs=[Observation(Quarter(START+i*SLOT,1,2),START+(i+1)*SLOT) for i in range(192)]
+        def new(origin):
+            return Report(steps=[dict(start_utc=(origin+i*SLOT).isoformat(),a_kwh=.5,weather_kwh=.25)
+                                 for i in range(192)])
+        origins=[START+i*SLOT for i in range(100)]
+        refs=[]
+        def reports():
+            for origin in origins:
+                report=new(origin);refs.append(weakref.ref(report))
+                self.assertLessEqual(sum(r() is not None for r in refs),2)
+                yield origin,report
+        cutoff=START+4*DAY
+        expected=metrics([(o,new(o)) for o in origins],obs,cutoff)
+        self.assertEqual(metrics(reports(),obs,cutoff),expected)
+        self.assertTrue(all(r() is None for r in refs))
+
     def test_humidity_comparison_cohort(self):
         step={"start_utc":START.isoformat(),"weather_kwh":.25,
               "weather_no_humidity_kwh":.5,"weather_absolute_humidity_kwh":.3}

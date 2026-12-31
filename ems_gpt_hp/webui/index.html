@@ -451,6 +451,14 @@
           </div>
           <p>Próbki co 5 s; wykres pokazuje maksimum w przedziale. Historia do 48 h w pamięci, od ostatniego uruchomienia dodatku. Metryki systemowe nie są limitami kontenera.</p>
         </details>
+        <h3>Pamięć zadań badawczych</h3>
+        <p id="perfTaskActive">—</p>
+        <div class="analysis-table-wrap" tabindex="0"><table class="analysis-table" aria-label="Pamięć zadań badawczych">
+          <thead><tr><th>Zadanie</th><th>Przebiegi</th><th>Czas (s)</th><th>RSS przed / po (MiB)</th><th>Zmiana (MiB)</th><th>Szczyt próbki / maks. (MiB)</th></tr></thead>
+          <tbody id="perfTaskRows"></tbody>
+        </table></div>
+        <p class="footnote">Jedno ciężkie zadanie naraz. RSS dotyczy całego procesu, nie samego wątku; szczyt jest próbkowany co 5 s i może pominąć krótkie skoki. Kolektor minutowy i zapis SQL nie czekają na tę kolejkę.</p>
+
       </article>
     </section>
     <section id="data" class="page hidden">

@@ -675,6 +675,17 @@ $("previewRun").addEventListener("click",async()=>{const b=$("previewRun");b.dis
     put("perfSystem",fmt(stale?null:latest?.system_cpu_pct,1,"%")+" / "+fmt(stale?null:latest?.system_ram_pct,1,"%"));
     put("perfCalc",fmt(run?.duration_s,3,"s"));
     put("perfCalcDetail",run?(run.kind==="FORECAST_CO"?"Prognoza CO":"Uczenie")+" · "+stamp(run.finished_at)+" · "+(labels[run.status]||run.status):"Brak obliczeń od uruchomienia");
+    const research=d?.research_memory,taskNames={LEARNING:"Uczenie",FORECAST_CO:"Prognoza CO",WEATHER_SHADOW:"Modele pogodowe",TRACE_ARCHIVE:"Archiwizacja śladów",TRACE_AUDIT:"Audyt śladów",ECONOMIC_REPLAY:"Replay ekonomiczny",SETTLEMENT:"Rozliczenia Core",SETTLEMENT_ANALYSIS:"Analiza ekonomiczna",THERMAL_CALIBRATION:"Kalibracja domu",GARAGE_THERMAL:"Garaż"};
+    const active=research?.active?.kind,waiting=research?.waiting||[];
+    put("perfTaskActive",!research?"Brak pomiarów zadań":(active?"W toku: "+(taskNames[active]||active):"Brak ciężkiego zadania w toku")+" · kolejka: "+waiting.length);
+    const taskRows=$("perfTaskRows");
+    if(taskRows){taskRows.replaceChildren();for(const [kind,r] of Object.entries(research?.tasks||{})){
+      const tr=document.createElement("tr");
+      for(const value of [taskNames[kind]||kind,fmt(r.runs,0),fmt(r.duration_s,3),fmt(r.rss_before_mib,1)+" / "+fmt(r.rss_after_mib,1),fmt(r.rss_delta_mib,1),fmt(r.rss_sampled_peak_mib,1)+" / "+fmt(r.max_sampled_peak_mib,1)]){
+        const td=document.createElement("td");td.textContent=value;tr.appendChild(td)
+      }
+      taskRows.appendChild(tr)
+    }}
     put("perfCoverage",d?d.sample_count+" próbek · od "+stamp(d.first_sample_at)+" · przedział "+d.bucket_seconds+" s":"Brak próbek");
     drawPerf();
   }

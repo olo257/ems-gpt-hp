@@ -94,14 +94,19 @@ def inspect_trace(raw, attempt_id, run_id):
     Full production replay still needs exact build, settings, original forecast
     identity, actuals, and an independent economics/constraint validator.
     """
+    try:
+        p = _strict_json(raw)
+    except (ValueError, UnicodeError, RecursionError):
+        return _inspect_payload(None, attempt_id, run_id)
+    return _inspect_payload(p, attempt_id, run_id)
+
+
+def _inspect_payload(p, attempt_id, run_id):
+    """Reuse a strictly decoded payload within a single validation task."""
     report = {"trace_quality":"ARCHIVED_INCOMPLETE", "reason":"INVALID_TRACE_JSON",
               "schema_version":None, "slot_count":None, "first_slot_utc":None,
               "last_slot_utc":None, "optimizer_evidence":False,
               "full_replay_status":"NOT_VALIDATED", "source_build":None}
-    try:
-        p = _strict_json(raw)
-    except (ValueError, UnicodeError, RecursionError):
-        return report
     if not isinstance(p, dict):
         return report
     schema = p.get("schema_version")
@@ -344,3 +349,4 @@ class ReplayWorker:
         while not self.stop.is_set():
             self.tick()
             self.stop.wait(15 if self.enabled else 60)
+

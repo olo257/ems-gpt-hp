@@ -71,6 +71,45 @@ class PerformanceTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):m.calculate("LEARNING",Mock(side_effect=RuntimeError))
         self.assertEqual(m.snapshot()["last_calculation"]["status"],"ERROR")
 
+    def test_task_rss_before_after_and_peak(self):
+        m=self.monitor
+        def work():
+            self.rss=95.;self.advance();m.sample()
+            self.rss=53.;self.advance(seconds=1)
+            return "ok"
+        self.assertEqual(m.run_task("TRACE_AUDIT",work),"ok")
+        r=m.snapshot()["research_memory"]
+        self.assertIsNone(r["active"])
+        self.assertEqual(r["tasks"]["TRACE_AUDIT"]["rss_before_mib"],42.)
+        self.assertEqual(r["tasks"]["TRACE_AUDIT"]["rss_after_mib"],53.)
+        self.assertEqual(r["tasks"]["TRACE_AUDIT"]["rss_sampled_peak_mib"],95.)
+        self.assertEqual(r["tasks"]["TRACE_AUDIT"]["rss_delta_mib"],11.)
+        m.run_task("TRACE_AUDIT",lambda:None)
+        self.assertEqual(m.snapshot()["research_memory"]["tasks"]["TRACE_AUDIT"]["runs"],1)
+
+    def test_serial_fifo_and_stop(self):
+        import time
+        m=PerformanceMonitor(rss=lambda:40.)
+        left=threading.Event();release=threading.Event();order=[]
+        def one():
+            order.append(1);left.set();release.wait(3)
+        threads=[threading.Thread(target=m.run_task,args=("ONE",one))]
+        threads[0].start();self.assertTrue(left.wait(2))
+        stop=threading.Event()
+        for kind,n in (("TWO",2),("THREE",3)):
+            t=threading.Thread(target=m.run_task,args=(kind,lambda n=n:order.append(n),stop if n==2 else None))
+            threads.append(t);t.start()
+            for _ in range(100):
+                if kind in m.snapshot()["research_memory"]["waiting"]:break
+                time.sleep(.005)
+            self.assertIn(kind,m.snapshot()["research_memory"]["waiting"])
+        self.assertEqual(order,[1]);stop.set();release.set()
+        for t in threads:t.join(3);self.assertFalse(t.is_alive())
+        self.assertEqual(order,[1,3]);self.assertEqual(m.snapshot()["research_memory"]["waiting"],[])
+        with self.assertRaises(RuntimeError):m.run_task("ERROR",Mock(side_effect=RuntimeError))
+        self.assertEqual(m.run_task("NEXT",lambda:3),3)
+        self.assertIsNone(m.snapshot()["research_memory"]["active"])
+
     def test_api_independent_of_sql_and_range_validation(self):
         m=self.monitor;m.sample();store=Mock()
         server=ThreadingHTTPServer(("127.0.0.1",0),make_handler(store,Status(),ZoneInfo("UTC"),allowed_ip="127.0.0.1",performance=m))

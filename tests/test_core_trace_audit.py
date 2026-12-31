@@ -51,6 +51,19 @@ class AuditTests(unittest.TestCase):
     def test_valid_physics_and_objective(self):
         r=self.audit(audited_fixture())
         self.assertEqual(r,dict(outcome="CHECKS_PASSED",calls={"CHECKS_PASSED":1},reasons={},publication="LEGACY_UNBOUND",runtime="LEGACY_MISSING",flow_rows="LEGACY_MISSING",row_reasons=[]))
+    def test_one_decode_per_validation(self):
+        from unittest.mock import patch
+        from ems_gpt_hp.core_replay_archive import _strict_json
+        from ems_gpt_hp.core_settlement import verified_trace
+        from ems_gpt_hp.core_economic_replay import replay_trace
+        from test_core_economic_replay import payload
+        body=raw(payload())
+        for module,fn in (("core_trace_audit",lambda:audit_trace(body,ATTEMPT,RUN,include_metadata=True)),
+                          ("core_settlement",lambda:verified_trace(body,ATTEMPT,RUN)),
+                          ("core_economic_replay",lambda:replay_trace(body,ATTEMPT,RUN))):
+            with patch("ems_gpt_hp."+module+"._strict_json",wraps=_strict_json) as decode:
+                fn();self.assertEqual(decode.call_count,1,module)
+
     def test_strings_for_decimal(self):
         p=audited_fixture()
         p["stages"][2]["optimizer_inputs"]["eta_c"]="0.9"
@@ -157,3 +170,4 @@ class WorkerTests(unittest.TestCase):
         self.time+=timedelta(seconds=60);self.worker.tick()
         self.assertEqual(self.get()["state"],"CYCLE_COMPLETE")
         self.assertEqual(self.store.audit_page.call_args.args[1],(START,RUN))
+

@@ -333,6 +333,12 @@ class MariaDBIntegration(unittest.TestCase):
                                  new_origin+timedelta(minutes=2),site,dict(report2,c_plus_status="CHANGED")))
         self.assertEqual(s.latest(site)["report"]["c_plus_status"],"RESEARCH_PARTIAL")
         self.assertEqual(s.eligible_origins(new_origin+timedelta(days=2),origin),{new_origin})
+        batches=s.batches(site,new_origin+timedelta(hours=1))
+        self.assertEqual(next(batches)[0],origin)
+        t,body=next(batches)
+        self.assertEqual(t,new_origin);self.assertEqual(body["c_plus_status"],"RESEARCH_PARTIAL")
+        self.assertEqual(list(batches),[])
+
         for stmt in (f"UPDATE {TABLE} SET status='x'",f"DELETE FROM {TABLE}",
                      f"REPLACE INTO {TABLE} SELECT * FROM {TABLE}",f"ALTER TABLE {TABLE} ADD forbidden INT"):
             with self.assertRaises(self.pymysql.MySQLError):

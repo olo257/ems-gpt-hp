@@ -10,7 +10,7 @@ import math
 import time
 import zlib
 
-from .core_replay_archive import _finite, _grid, _strict_json, _stage, inspect_trace
+from .core_replay_archive import _finite, _grid, _strict_json, _stage, _inspect_payload
 from .weather_shadow import now, utc, read_utc
 from .core_publication_evidence import linked_entry, runtime_status
 from .core_published_rows import verify_rows
@@ -147,13 +147,16 @@ def audit_call(entry, corrected, stamps):
     return ("VIOLATION" if errors else "CHECKS_PASSED"), sorted(errors)
 
 
-def audit_trace(raw, attempt, run):
-    quality = inspect_trace(raw, attempt, run)
+def audit_trace(raw, attempt, run, *, include_metadata=False):
+    try:
+        p = _strict_json(raw)
+    except (ValueError, UnicodeError, RecursionError):
+        p = None
+    quality = _inspect_payload(p, attempt, run)
     if quality["trace_quality"] != "INPUT_EVIDENCE_PRESENT":
         return {"outcome": "INCOMPLETE_EVIDENCE", "calls": {}, "reasons": {quality["reason"]: 1},
                 "publication": "TRACE_INCOMPLETE", "runtime": "TRACE_INCOMPLETE",
                 "flow_rows": "TRACE_INCOMPLETE", "row_reasons": []}
-    p = _strict_json(raw)
     corrected = _stage(p["stages"], "HP_ENERGY_INPUT")["rows"]
     stamps = _grid(corrected)
     states, reasons = Counter(), Counter()
@@ -172,9 +175,20 @@ def audit_trace(raw, attempt, run):
                "CHECKS_PASSED")
     if link == "LINKED":
         link = "LINKED_"+(selected_outcome or "INCOMPLETE_EVIDENCE")
-    return {"outcome": outcome, "calls": dict(states), "reasons": dict(reasons),
+    report = {"outcome": outcome, "calls": dict(states), "reasons": dict(reasons),
             "publication": link, "runtime": runtime_status(p),
             "flow_rows": row_state, "row_reasons": row_reasons}
+    if include_metadata:
+        if report["runtime"] == "DECLARED_FINGERPRINT":
+            runtime = p["runtime_provenance"]
+            report.update(core_version=runtime["app_version"], backend=runtime["backend"],
+                source_sha256=runtime["python_source_sha256"], solver_sha256=runtime["solver_artifact_sha256"],
+                kernel_sha256=runtime.get("native_kernel_sha256"))
+        if report["publication"].startswith("LINKED_"):
+            marker = p["publication_evidence"]
+            report.update(optimizer_stage=marker["optimizer_stage"], optimizer_sequence=marker["optimizer_sequence"],
+                published_slots=marker["published_slots"])
+    return report
 
 
 class AuditWorker:
@@ -197,16 +211,16 @@ class AuditWorker:
         self.info.update(kw)
         self.status.update(core_trace_audit=dict(self.info))
 
-    def report(self, attempt, run):
+    def report(self, attempt, run, *, include_metadata=False):
         try:
             raw = self.store.read_verified(attempt)
             if raw is None:
                 raise ValueError("archive unavailable or invalid envelope")
-            return audit_trace(raw, attempt, run), raw
+            return audit_trace(raw, attempt, run, include_metadata=include_metadata)
         except (ValueError, EOFError, OSError, zlib.error, RecursionError):
             return dict(outcome="INTEGRITY_ERROR", calls={}, reasons={"ARCHIVE_INTEGRITY":1},
                         publication="INTEGRITY_ERROR", runtime="INTEGRITY_ERROR",
-                        flow_rows="INTEGRITY_ERROR", row_reasons=[]), None
+                        flow_rows="INTEGRITY_ERROR", row_reasons=[])
 
     def tick_latest(self, t):
         if self.latest_next is not None and t < self.latest_next:
@@ -221,21 +235,9 @@ class AuditWorker:
             key, attempt, run = candidate
             if key == self.latest_key and self.info["latest"].get("state") == "CHECKED":
                 return  # immutable archive: no repeated decompression
-            report, raw = self.report(attempt, run)
+            report = self.report(attempt, run, include_metadata=True)
             summary = dict(state="CHECKED", archived_at_utc=read_utc(key[0]), checked_at_utc=utc(self.clock()),
                            **report)
-            payload = _strict_json(raw) if raw is not None and (report["runtime"] == "DECLARED_FINGERPRINT" or report["publication"].startswith("LINKED_")) else {}
-            if report["runtime"] == "DECLARED_FINGERPRINT":
-                runtime = payload["runtime_provenance"]
-                summary.update(core_version=runtime["app_version"], backend=runtime["backend"],
-                    source_sha256=runtime["python_source_sha256"],
-                    solver_sha256=runtime["solver_artifact_sha256"],
-                    kernel_sha256=runtime.get("native_kernel_sha256"))
-            if report["publication"].startswith("LINKED_"):
-                marker = payload["publication_evidence"]
-                summary.update(optimizer_stage=marker["optimizer_stage"],
-                               optimizer_sequence=marker["optimizer_sequence"],
-                               published_slots=marker["published_slots"])
             self.latest_key = key
             self.publish(latest=summary)
         except Exception:
@@ -265,7 +267,7 @@ class AuditWorker:
                 if self.stop.is_set() or index and self.monotonic()-start >= BUDGET:
                     done = False
                     break
-                report, _ = self.report(attempt, run)
+                report = self.report(attempt, run)
                 self.trace_states[report["outcome"]] += 1
                 self.call_states.update(report["calls"])
                 self.reasons.update(report["reasons"])
@@ -295,3 +297,4 @@ class AuditWorker:
         while not self.stop.is_set():
             self.tick()
             self.stop.wait(15 if self.enabled else 60)
+
