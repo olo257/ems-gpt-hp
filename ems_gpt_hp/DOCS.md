@@ -612,8 +612,9 @@ bez nowych tabel, zapisów do Core i zmiany shadow.
 
 ### Kompatybilność rozliczeń i odzysk braków (0.5.26)
 
-Rozliczenia shadow V1 dopuszczają także Core 0.41.13–0.41.15. Zmiany
-modelu CO w tych wydaniach nie zmieniły kontraktu śladu publikacji ani
+Rozliczenia shadow V1 dopuszczają także Core 0.41.13–0.41.16. Zmiany
+modelu CO oraz zachowanie prognoz przy zamknięciu slotu w 0.41.16
+nie zmieniły kontraktu śladu publikacji ani
 formatu przepływów. Nadal sprawdzane są fingerprint, wybór i hash
 solvera, opublikowany plan, cena, przepływy, PPD oraz pełne unikalne 15
 minut. Niezależny benchmark replay 0.41.8 pozostaje bez zmian.

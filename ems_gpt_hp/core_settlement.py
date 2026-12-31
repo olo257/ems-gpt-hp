@@ -19,7 +19,7 @@ from .core_economic_replay import SUPPORTED
 
 # Settlement only: unchanged V1 trace and independent evidence validation.
 SETTLEMENT_SUPPORTED = SUPPORTED | {"0.41.9", "0.41.10", "0.41.11", "0.41.12",
-                                    "0.41.13", "0.41.14", "0.41.15"}
+                                    "0.41.13", "0.41.14", "0.41.15", "0.41.16"}
 from .learning_store import Store
 from .weather_shadow import now, sql, utc, read_utc
 
