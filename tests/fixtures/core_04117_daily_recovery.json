@@ -1,0 +1,217 @@
+{
+  "name": "core_04117_daily_close_recovery",
+  "inputs": {
+    "rows": [
+      {
+        "slot_start": "2026-01-01T23:30:00",
+        "price_buy_pln_kwh": 0.94,
+        "price_sell_pln_kwh": 0.0,
+        "buy_window": true,
+        "sale_window": false,
+        "market_window": "BUY",
+        "forecast_load_kwh": 0.325,
+        "forecast_pv_total_kwh": 0,
+        "slot_start_utc": "2026-01-01T22:30:00",
+        "price_source": "PSE_API",
+        "forecast_heat_pump_load_kwh": 0.0
+      },
+      {
+        "slot_start": "2026-01-01T23:45:00",
+        "price_buy_pln_kwh": 0.85,
+        "price_sell_pln_kwh": 0.0,
+        "buy_window": true,
+        "sale_window": false,
+        "market_window": "BUY",
+        "forecast_load_kwh": 0.31,
+        "forecast_pv_total_kwh": 0,
+        "slot_start_utc": "2026-01-01T22:45:00",
+        "price_source": "PSE_API",
+        "forecast_heat_pump_load_kwh": 0.0
+      },
+      {
+        "slot_start": "2026-01-02T00:00:00",
+        "price_buy_pln_kwh": 0.95,
+        "price_sell_pln_kwh": 0.0,
+        "buy_window": false,
+        "sale_window": false,
+        "market_window": "NEUTRAL",
+        "forecast_load_kwh": 0.32,
+        "forecast_pv_total_kwh": 0,
+        "slot_start_utc": "2026-01-01T23:00:00",
+        "price_source": "PSE_API",
+        "forecast_heat_pump_load_kwh": 0.0
+      },
+      {
+        "slot_start": "2026-01-02T00:15:00",
+        "price_buy_pln_kwh": 0.5,
+        "price_sell_pln_kwh": 0.0,
+        "buy_window": true,
+        "sale_window": false,
+        "market_window": "BUY",
+        "forecast_load_kwh": 0.3,
+        "forecast_pv_total_kwh": 0,
+        "slot_start_utc": "2026-01-01T23:15:00",
+        "price_source": "PSE_API",
+        "forecast_heat_pump_load_kwh": 0.0
+      }
+    ],
+    "initial_soc_pct": 22.0,
+    "capacity_kwh": 15.0,
+    "reserve_pct": 12.0,
+    "eta_c": 0.975,
+    "eta_d": 0.975,
+    "degradation": 0.08,
+    "min_margin": 0.05,
+    "max_power_kw": 5.0,
+    "slot_minutes": 15,
+    "sale_floor_pct": [
+      12.0,
+      12.0,
+      12.0,
+      12.0
+    ],
+    "terminal_soc_pct": 40.0,
+    "soc_step_pct": 0.1,
+    "max_soc_pct": 100.0,
+    "minimum_soc_targets": [
+      30.1,
+      38.2,
+      36.1,
+      40.0
+    ],
+    "hard_target_indices": [],
+    "target_due_indices": [],
+    "required_soc_pcts": [
+      12.0,
+      38.2,
+      12.0,
+      40.0
+    ],
+    "battery_sales_enabled": false,
+    "allow_terminal_shortfall": false,
+    "max_grid_import_kw": 12.0,
+    "grid_charge_caps": [
+      100.0,
+      100.0,
+      100.0,
+      100.0
+    ],
+    "minimum_grid_charge_kwh": 0.02,
+    "allow_buy_target_shortfall": false,
+    "economic_target_selection": false,
+    "forbid_reserve_grid_load": true,
+    "preserve_buy_alternatives": true,
+    "full_volume_soc_caps": [
+      46.400000000000006,
+      44.300000000000004,
+      42.1,
+      40.0
+    ]
+  },
+  "result": {
+    "flows": [
+      {
+        "soc_start_pct": 22.0,
+        "soc_end_pct": 30.1,
+        "pv_kwh": 0.0,
+        "load_kwh": 0.325,
+        "pv_to_bat_kwh": 0.0,
+        "grid_charge_kwh": 1.246153846153846,
+        "grid_load_kwh": 0.325,
+        "battery_to_load_kwh": 0.0,
+        "battery_sell_kwh": 0.0,
+        "battery_discharge_internal_kwh": 0.0,
+        "battery_charge_internal_kwh": 1.2149999999999999,
+        "voluntary_grid_load_kwh": 0.325,
+        "economic_grid_feed": false,
+        "pv_export_kwh": 0.0,
+        "pv_curtail_kwh": 0.0,
+        "slot_cost_pln": 1.4768846153846151
+      },
+      {
+        "soc_start_pct": 30.1,
+        "soc_end_pct": 38.2,
+        "pv_kwh": 0.0,
+        "load_kwh": 0.31,
+        "pv_to_bat_kwh": 0.0,
+        "grid_charge_kwh": 1.246153846153846,
+        "grid_load_kwh": 0.31,
+        "battery_to_load_kwh": 0.0,
+        "battery_sell_kwh": 0.0,
+        "battery_discharge_internal_kwh": 0.0,
+        "battery_charge_internal_kwh": 1.2149999999999999,
+        "voluntary_grid_load_kwh": 0.31,
+        "economic_grid_feed": false,
+        "pv_export_kwh": 0.0,
+        "pv_curtail_kwh": 0.0,
+        "slot_cost_pln": 1.322730769230769
+      },
+      {
+        "soc_start_pct": 38.2,
+        "soc_end_pct": 36.1,
+        "pv_kwh": 0.0,
+        "load_kwh": 0.32,
+        "pv_to_bat_kwh": 0.0,
+        "grid_charge_kwh": 0.0,
+        "grid_load_kwh": 0.012875000000000025,
+        "battery_to_load_kwh": 0.307125,
+        "battery_sell_kwh": 0.0,
+        "battery_discharge_internal_kwh": 0.315,
+        "battery_charge_internal_kwh": 0.0,
+        "voluntary_grid_load_kwh": 0.012875000000000025,
+        "economic_grid_feed": false,
+        "pv_export_kwh": 0.0,
+        "pv_curtail_kwh": 0.0,
+        "slot_cost_pln": 0.03680125000000002
+      },
+      {
+        "soc_start_pct": 36.1,
+        "soc_end_pct": 40.0,
+        "pv_kwh": 0.0,
+        "load_kwh": 0.3,
+        "pv_to_bat_kwh": 0.0,
+        "grid_charge_kwh": 0.6,
+        "grid_load_kwh": 0.3,
+        "battery_to_load_kwh": 0.0,
+        "battery_sell_kwh": 0.0,
+        "battery_discharge_internal_kwh": 0.0,
+        "battery_charge_internal_kwh": 0.585,
+        "voluntary_grid_load_kwh": 0.3,
+        "economic_grid_feed": false,
+        "pv_export_kwh": 0.0,
+        "pv_curtail_kwh": 0.0,
+        "slot_cost_pln": 0.44999999999999996
+      }
+    ],
+    "objective_pln": 3.286417,
+    "buy_target_shortfalls": [],
+    "soc_step_pct": 0.1,
+    "terminal_soc_pct": 40.0,
+    "achieved_terminal_soc_pct": 40.0,
+    "terminal_shortfall_pct": 0.0,
+    "effective_target_pcts": [
+      30.1,
+      38.2,
+      36.1,
+      40.0
+    ],
+    "requested_target_pcts": [
+      30.1,
+      38.2,
+      36.1,
+      40.0
+    ]
+  },
+  "shortfalls": [
+    {
+      "slot_index": 1,
+      "slot_start": "2026-01-01 23:45:00",
+      "requested_soc_pct": 40.0,
+      "safety_soc_pct": 12.0,
+      "optimistic_ceiling_pct": 38.2,
+      "effective_required_soc_pct": 38.2,
+      "planned_soc_pct": 38.2,
+      "shortfall_pct": 1.7999999999999972
+    }
+  ]
+}

@@ -9,17 +9,25 @@ from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
 import math
+import re
 import time
 
 from .core_replay_archive import _grid, _id, _stage, _strict_json, _inspect_payload, ReplayArchive, TABLE
 from .core_publication_evidence import linked_entry, runtime_status
 from .core_published_rows import verify_rows, FIELDS
 from .core_trace_audit import audit_call
-from .core_economic_replay import SUPPORTED
+# Settlement only: accept any stable release at or above the earliest
+# validated V1 producer. All evidence checks remain mandatory independently.
+SETTLEMENT_MIN_CORE = (0, 41, 8)
 
-# Settlement only: unchanged V1 trace and independent evidence validation.
-SETTLEMENT_SUPPORTED = SUPPORTED | {"0.41.9", "0.41.10", "0.41.11", "0.41.12",
-                                    "0.41.13", "0.41.14", "0.41.15", "0.41.16"}
+
+def settlement_supported(version):
+    if not isinstance(version, str) or len(version) > 24:
+        return False
+    if re.fullmatch(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", version) is None:
+        return False
+    return tuple(map(int, version.split("."))) >= SETTLEMENT_MIN_CORE
+
 from .learning_store import Store
 from .weather_shadow import now, sql, utc, read_utc
 
@@ -84,7 +92,7 @@ def verified_trace(raw, attempt, run):
     need(_inspect_payload(p,attempt,run)["trace_quality"]=="INPUT_EVIDENCE_PRESENT","INCOMPLETE_TRACE")
     need(runtime_status(p)=="DECLARED_FINGERPRINT", "UNSUPPORTED_CORE")
     version = p["runtime_provenance"]["app_version"]
-    if version not in SETTLEMENT_SUPPORTED:
+    if not settlement_supported(version):
         exc = Missing("UNSUPPORTED_CORE")
         exc.detail = version if isinstance(version, str) and len(version) <= 24 and all(
             part.isdecimal() for part in version.split(".")) else "UNKNOWN"

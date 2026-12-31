@@ -15,6 +15,10 @@ PPD_ID="36db2a2b-ec5a-45ba-a3cb-1c4cb297c83e"
 
 def fixture(case=None, index=0):
     p=payload() if case is None else payload(case)
+    n=len(p["stages"][2]["optimizer_inputs"]["rows"])
+    p["result"]["rows"]=n
+    p["publication_evidence"].update(expected_slots=n,published_slots=n)
+    p["stages"][-1]["rows"]=n
     trace=verified_trace(raw(p),ATTEMPT,RUN)
     start=list(trace["slots"])[index]
     r,f,m=trace["slots"][start]
@@ -43,20 +47,44 @@ def fixture(case=None, index=0):
     return h,samples,processes,trace
 
 class SettlementTests(unittest.TestCase):
-    def test_settlement_explicit_core_version_compatibility(self):
-        for version in ("0.41.8","0.41.9","0.41.10","0.41.11","0.41.12","0.41.13","0.41.14","0.41.15","0.41.16"):
+    def test_settlement_minimum_core_version_and_strict_stable_format(self):
+        for version in ("0.41.8","0.41.9","0.41.10","0.41.11","0.41.12","0.41.13","0.41.14","0.41.15","0.41.16","0.41.17","0.41.99","0.42.0","1.0.0"):
             p=payload()
             p["runtime_provenance"]["app_version"]=version
             self.assertEqual(verified_trace(raw(p),ATTEMPT,RUN)["core_version"],version)
-        p=payload()
-        p["runtime_provenance"]["app_version"]="0.41.99"
-        with self.assertRaisesRegex(Missing,"UNSUPPORTED_CORE"):
-            verified_trace(raw(p),ATTEMPT,RUN)
+        for version in ("0.41.7","0.40.999","0.9.999","0.41.17-dev","0.41.017","0.41","0.41.17.1","garbage"):
+            with self.subTest(version=version):
+                p=payload()
+                p["runtime_provenance"]["app_version"]=version
+                with self.assertRaisesRegex(Missing,"UNSUPPORTED_CORE"):
+                    verified_trace(raw(p),ATTEMPT,RUN)
+
+    def test_future_version_never_bypasses_schema_link_or_flow_validation(self):
+        from ems_gpt_hp.core_settlement_analysis import read_metric
+        from test_core_settlement_analysis import archived
+        from test_core_economic_replay import bind, replay_trace
+        p=payload();p["runtime_provenance"]["app_version"]="1.0.0"
+        h,s,ppd,_=fixture()
+        e=reconcile(h,s,ppd,verified_trace(raw(p),ATTEMPT,RUN))
+        self.assertEqual(read_metric(archived(e))["core_version"],"1.0.0")
+        e["core_version"]="0.41.7"
+        with self.assertRaisesRegex(Missing,"ARCHIVE_INTEGRITY"):
+            read_metric(archived(e))
+        self.assertEqual(replay_trace(raw(p),ATTEMPT,RUN)["reason"],"UNSUPPORTED_RUNTIME")
+        bad=copy.deepcopy(p);bad["schema_version"]=2
+        with self.assertRaisesRegex(Missing,"INCOMPLETE_TRACE"):
+            verified_trace(raw(bad),ATTEMPT,RUN)
+        bad=copy.deepcopy(p);bad["publication_evidence"]["optimizer_sha256"]="0"*64
+        with self.assertRaisesRegex(Missing,"UNVERIFIED_PUBLICATION"):
+            verified_trace(raw(bad),ATTEMPT,RUN)
+        bad=copy.deepcopy(p);bad["stages"][2]["optimizer_result"]["objective_pln"]+=100;bind(bad)
+        with self.assertRaisesRegex(Missing,"UNVERIFIED_FLOW"):
+            verified_trace(raw(bad),ATTEMPT,RUN)
 
     def test_new_versions_keep_full_settlement_validation(self):
         from ems_gpt_hp.core_settlement_analysis import read_metric
         from test_core_settlement_analysis import archived
-        for version in ("0.41.13","0.41.14","0.41.15","0.41.16"):
+        for version in ("0.41.13","0.41.14","0.41.15","0.41.16","0.41.17","0.41.99","0.42.0","1.0.0"):
             with self.subTest(version=version):
                 h,s,p,_=fixture()
                 body=payload();body["runtime_provenance"]["app_version"]=version
@@ -70,6 +98,36 @@ class SettlementTests(unittest.TestCase):
                 h["forecast_heat_pump_load_kwh"]+=.01
                 with self.assertRaisesRegex(Missing,"FORECAST_CHANGED"):
                     reconcile(h,s,p,trace)
+
+    def test_core_04117_daily_recovery_wire_contract(self):
+        import json
+        from pathlib import Path
+        from ems_gpt_hp.core_settlement_analysis import read_metric
+        from test_core_settlement_analysis import archived
+        case=json.loads((Path(__file__).parent/"fixtures/core_04117_daily_recovery.json").read_text())
+        body=payload(case)
+        body["runtime_provenance"]["app_version"]="0.41.17"
+        n=len(case["inputs"]["rows"])
+        body["result"].update(rows=n,validation_reason="DAILY_CLOSE_SOC_SHORTFALL")
+        body["publication_evidence"].update(expected_slots=n,published_slots=n)
+        body["stages"][-1]["rows"]=n
+        body["stages"].append(dict(sequence=6,stage="DAILY_CLOSE_SOC_SHORTFALL",status="WARNING",reports=case["shortfalls"]))
+        trace=verified_trace(raw(body),ATTEMPT,RUN)
+        self.assertEqual(len(trace["slots"]),n)
+        self.assertAlmostEqual(case["shortfalls"][0]["planned_soc_pct"],38.2)
+        self.assertEqual(case["inputs"]["required_soc_pcts"][-1],40.)
+        # Construct SQL-like closure evidence from the very same selected flow.
+        for i in range(n):
+            h,s,p,_=fixture(case,index=i)
+            h["plan_validation_reason"]="DAILY_CLOSE_SOC_SHORTFALL"
+            e=reconcile(h,s,p,trace)
+            self.assertEqual(read_metric(archived(e))["core_version"],"0.41.17")
+            self.assertFalse(e["actuation"])
+            with self.assertRaisesRegex(Missing,"MINUTE_COVERAGE"):
+                reconcile(h,s[:-1],p,trace)
+            h["plan_validation_status"]="REJECTED"
+            with self.assertRaisesRegex(Missing,"PLAN_NOT_FINAL"):
+                reconcile(h,s,p,trace)
 
     def test_diagnostics_record_all_forecast_fields_and_minute_count(self):
         h,s,p,t=fixture()
@@ -93,14 +151,14 @@ class SettlementTests(unittest.TestCase):
                 a,b,c,d,e=[start+i*Q for i in range(5)]
                 headers={a,b,c,d,e}
                 rejected={a:("OLD",None),b:("FORECAST_CHANGED",("load","hp")),
-                          c:("UNSUPPORTED_CORE","0.41.99"),d:("MINUTE_COVERAGE","13")}
+                          c:("UNSUPPORTED_CORE","0.41.7"),d:("MINUTE_COVERAGE","13")}
                 totals=classify_coverage(start,end,headers,{a},rejected)
                 days=classify_daily_coverage(start,end,headers,{a},rejected,zone)
                 self.assertEqual(len(days),1)
                 self.assertEqual(days[0]["local_day"],day)
                 self.assertEqual(days[0]["expected_slots"],n)
                 self.assertEqual(days[0]["forecast_changed_fields"],{"load":1,"hp":1})
-                self.assertEqual(days[0]["unsupported_core_versions"],{"0.41.99":1})
+                self.assertEqual(days[0]["unsupported_core_versions"],{"0.41.7":1})
                 self.assertEqual(days[0]["minute_sample_counts"],{"13":1})
                 for k,v in totals.items():self.assertEqual(days[0][k],v)
                 self.assertEqual(sum(days[0][k] for k in ("archived_slots","source_header_missing_slots","pending_slots","rejected_slots")),n)
