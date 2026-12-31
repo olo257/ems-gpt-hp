@@ -365,6 +365,16 @@ class TestWeb(unittest.TestCase):
         self.assertEqual(self.request("/api/temperatures","POST")[0],405)
         self.assertEqual(self.request("/api/temperatures",allowed="172.30.32.2")[0],403)
 
+    def test_monitor_reports_ingress_and_no_actuation(self):
+        for endpoint in ("/api/forecast-comparison","/api/daily-balance"):
+            code,body,headers=self.request(endpoint)
+            self.assertEqual(code,200)
+            self.assertFalse(json.loads(body)["actuation"])
+            self.assertEqual(headers["Cache-Control"],"no-store")
+            self.assertEqual(self.request(endpoint+"?hours=1")[0],400)
+            self.assertEqual(self.request(endpoint,"POST")[0],405)
+            self.assertEqual(self.request(endpoint,allowed="172.30.32.2")[0],403)
+
     def test_api_query_validation_and_db_state(self):
         self.assertEqual(self.request("/api/history?hours=1")[0],400)
         self.assertEqual(self.request("/api/history?hours=24&hours=48")[0],400)

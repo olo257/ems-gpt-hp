@@ -64,16 +64,11 @@
           <p id="historyEmpty" class="empty">Oczekiwanie na dane.</p>
         </article>
         <article class="card">
-          <h2>Dzisiejszy bilans</h2><p>Wartości znane; pełna suma dopiero po zamknięciu doby.</p>
-          <dl class="stats">
-            <div><dt>CO elektryczne</dt><dd id="dayElectric">—</dd></div>
-            <div><dt>CO cieplne</dt><dd id="dayHeat">—</dd></div>
-            <div><dt>CWU elektryczne (pełna doba)</dt><dd id="dayDhw">—</dd></div>
-            <div><dt>COP CO (pełna doba)</dt><dd id="dayCop">—</dd></div>
-            <div><dt>Kwadranse kompletne</dt><dd id="dayCoverage">—</dd></div>
-          </dl>
-          <div class="progress"><div id="dayProgress"></div></div>
-          <p class="footnote">Brak pomiaru to brak wartości, nie zero kWh.</p>
+          <h2>Bilans dzienny</h2><p id="dailyBalanceStatus" role="status">Oczekiwanie na dane.</p>
+          <div class="analysis-table-wrap" tabindex="0">
+            <table class="analysis-table daily-balance"><thead><tr><th>Tryb / parametr</th><th>Dzisiaj<br>narastająco</th><th id="balanceYesterday">Wczoraj</th></tr></thead><tbody id="balanceRows"></tbody></table>
+          </div>
+          <p class="footnote">EE / energia cieplna lub chłodnicza w kWh. Sumy znanych zamkniętych kwadransów od północy lokalnej; COP/EER tylko przy pełnym pokryciu obu kanałów w danym okresie. Brak danych nie jest zerem.</p>
         </article>
       </div>
       <div class="layout">
@@ -187,13 +182,19 @@
       </article>
     </section>
 
-    <section id="forecast" class="page hidden"><article class="card chart-card"><h2>CO EE · średnia z 7 dni (orientacyjna) · 48 h</h2><p>Średnia CO z odpowiadających kwadransów lokalnych ostatnich 7 dni; minimum 3 dni z pomiarem. Badawcza, bez sterowania i bez zapisu do archiwum modeli A–C+.</p><button id="previewRun">Oblicz prognozę z dostępnej historii</button><p id="previewStatus" role="status">Nie obliczono.</p><canvas id="previewChart" aria-label="Orientacyjna prognoza CO, kWh na 15 minut"></canvas></article>
+    <section id="forecast" class="page hidden">
       <article class="card chart-card">
-        <div class="card-head"><div><h2>CO EE · model historyczny (A) · 48 h</h2><p>Regresja z historii zużycia i temperatury, bez przyszłej pogody. 192 kwadranse; wszystkie serie to EE CO (kWh/15 min), bez wysyłania planu do Core.</p></div><span class="pill" id="forecastStatus">—</span></div>
-        <div class="legend"><span><i class="teal"></i> Model historyczny (A)</span><span><i class="amber"></i> Odniesienie Core (proxy 7/14/28 dni)</span><span><i class="blue"></i> Odniesienie — średnia EE ostatnich 24 h</span></div>
-        <canvas id="forecastChart" aria-label="Wykres prognozy CO, kWh na 15 minut"></canvas>
-        <p class="empty" id="forecastEmpty">Wymagane co najmniej 14 dni historii i poprawne dane.</p>
-        <p id="forecastIssued" class="footnote">—</p><p id="forecastCoverage" class="footnote">—</p><p class="footnote">Proxy Core jest obliczane przez HP z historycznych aktywnych kwadransów; nie jest prognozą faktycznie opublikowaną przez Core. Obie serie odniesienia nie są modelami B ani C.</p>
+        <div class="card-head"><div><h2>Prognozy EE CO i pomiary · wspólna oś czasu</h2><p>Wartości w kWh/15 min; absolutne kwadranse UTC, etykiety w czasie lokalnym. Core: zaakceptowany opublikowany plan kondycjonowania (bez CWU), nie historyczny proxy.</p></div><span class="pill" id="forecastStatus">—</span></div>
+        <div id="comparisonLegend" class="legend"></div>
+        <canvas id="forecastChart" aria-label="Wszystkie prognozy i pomiary EE CO, kWh na 15 minut"></canvas>
+        <p id="coreForecastStatus" role="status">Oczekiwanie na Core.</p><p id="coreReferenceStatus" class="footnote">—</p>
+        <p class="empty" id="forecastEmpty"></p>
+        <p id="forecastIssued" class="footnote">—</p><p id="forecastCoverage" class="footnote">—</p>
+        <p id="shadowForecastStatus" class="footnote">—</p><p id="shadowForecastCoverage" class="footnote">—</p>
+        <button id="previewRun">Dodaj orientacyjną średnią CO z 7 dni</button><p id="previewStatus" role="status">Nie obliczono.</p>
+        <h3>Statystyki prognoz</h3>
+        <div class="analysis-table-wrap" tabindex="0"><table class="analysis-table"><thead><tr><th>Model</th><th>Pokrycie</th><th>Suma znana (kWh)</th><th>Pary z pomiarem</th><th>MAE (kWh/15 min)</th><th>Bias (kWh/15 min)</th><th>WAPE</th></tr></thead><tbody id="forecastStats"></tbody></table></div>
+        <p id="overlapCoreStats" role="status">—</p><p id="matchedCoreStats" role="status">—</p><p class="footnote">Sumy zawierają wyłącznie znane wartości. Błędy liczone względem późniejszych pomiarów CO w dostępnych kwadransach danej partii; liczby par mogą się różnić. Core porównywany z CO tylko przy potwierdzonym trybie grzania. Średnia orientacyjna i proxy nie są produkcyjną prognozą Core. Brak prognozy lub pomiaru to luka, nie zero.</p>
         <dl class="stats">
           <div><dt>Ostatnia próba A — poprawne pary CO / temperatura</dt><dd id="inputPairs">—</dd></div>
           <div><dt>Model historyczny (A) — kontekst 24 h</dt><dd id="inputContext">—</dd></div>
@@ -217,12 +218,7 @@
       <article class="card">
         <h2>CO EE · modele porównawcze (shadow)</h2><p>Model historyczny (A) — bez przyszłej pogody; model pogodowy (B) — archiwalna prognoza Open-Meteo; model pogodowo-odszraniania (C) — B rozszerzony o ryzyko odszraniania; model pogodowo-modulacyjny (C+) — dodatkowo częstotliwość sprężarki i kontekst odszraniania. Wszystkie przewidują EE CO, nie energię cieplną ani COP.</p>
         <p id="modelShadowState" class="notice" role="status">Oczekiwanie na archiwum porównawcze.</p>
-        <h3>Ostatnia wspólna partia A–C+ · 48 h</h3>
-        <div class="legend"><span><i class="teal"></i> Model historyczny (A)</span><span><i class="blue"></i> Model pogodowy (B)</span><span><i class="amber"></i> Model pogodowo-odszraniania (C)</span><span><i class="model-cplus"></i> Model pogodowo-modulacyjny (C+)</span></div>
-        <canvas id="shadowForecastChart" aria-label="Archiwalne prognozy A, B, C, C+ EE CO, kWh na 15 minut"></canvas>
-        <p id="shadowForecastStatus" class="footnote" role="status">Oczekiwanie na dane.</p>
-        <p id="shadowForecastCoverage" class="footnote">—</p>
-        <p class="footnote">A pochodzi z tej samej zarchiwizowanej partii co B–C+. Nie łączymy najnowszego A z inną partią pogody ani nie przeliczamy historii.</p>
+        <p class="footnote">Serie z ostatniej wspólnej partii A–C+ znajdują się na wykresie powyżej. A z tej partii pozostaje oddzielny od nowszej prognozy A, jeśli identyfikatory partii są różne.</p>
         <dl class="stats">
           <div><dt>Początek ostatniej partii porównawczej</dt><dd id="modelShadowIssued">—</dd></div>
           <div><dt>Model pogodowy (B) — status / przyczyna braku</dt><dd id="modelShadowReason">—</dd></div>

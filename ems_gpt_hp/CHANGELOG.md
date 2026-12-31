@@ -1,3 +1,9 @@
+## 0.5.23
+
+- Jedna oś 15 min dla A, B, C, C+, odniesień, opcjonalnej średniej 7 dni, zmierzonego EE CO i rzeczywiście opublikowanego planu Core. Jawne identyfikatory/czasy partii, pokrycie, sumy znane, MAE, bias i WAPE. Dodatkowe porównanie A z ostatnim zaakceptowanym planem Core opublikowanym nie później niż emisja A, na tej samej próbie pomiarowej.
+- Bilans monitora: CO, CWU i chłodzenie narastająco od lokalnej północy do zamkniętego kwadransa; równoległa kolumna poprzedniej doby lokalnej, pokrycie EE i energii cieplnej/chłodu, COP/EER tylko przy pełnym pokryciu. Doby 23/25 h i luki obsłużone bez imputacji.
+- Wyłącznie odczyt, bez nowych tabel, zmian progów uczenia i bez sterowania. Do Core potrzebne ograniczone uprawnienia SELECT z przykładu SQL; ich brak nie ukrywa pozostałych danych.
+
 ## 0.5.22
 
 - Ponawianie odczytu HA przy przejściowych błędach wykorzystuje budżet do 34 s minuty, z granicą startu 35 s i zachowaną granicą pomiaru 50 s. Nie odtwarza minut bez pomiarów.
