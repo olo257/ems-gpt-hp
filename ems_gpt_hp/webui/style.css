@@ -53,3 +53,9 @@
 .hp-live-values small{margin-left:5px;color:var(--muted)}
 .hp-live .hp-live-source{margin:12px 0 0;color:var(--text);font-weight:550}
 @media(max-width:520px){.hp-live-values{grid-template-columns:1fr}.hp-live-values>div{padding:9px 12px}.hp-live-values strong{font-size:22px}}
+
+:root{--core-forecast:#f3e78d;--proxy-forecast:#ca9b77;--persistence-forecast:#7fa6b1;--preview-forecast:#f78bb5;--actual-forecast:#ffffff}
+@media(prefers-color-scheme:light){:root{--core-forecast:#996800;--proxy-forecast:#98634a;--persistence-forecast:#4e707e;--preview-forecast:#ae3574;--actual-forecast:#142436}}
+#forecastChart{height:350px;max-height:none}
+.daily-balance th,.daily-balance td{padding:7px 5px}
+@media(max-width:460px){#forecastChart{height:270px}}

@@ -4,7 +4,7 @@ const fmt=(v,n=1,unit="")=>typeof v==="number"&&Number.isFinite(v)?v.toLocaleStr
 const put=(id,v)=>{const el=$(id);if(el)el.textContent=v??"—"};
 let uiTimezone="Europe/Warsaw";
 const date=v=>v?new Date(v).toLocaleString("pl-PL",{timeZone:uiTimezone,month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit"}):"—";
-let hours=48,history=[],operationHistory=[],forecast=[],shadowForecast=[],previewRows=[],connected=false,generation=0;
+let hours=48,history=[],operationHistory=[],forecast=[],shadowForecast=[],previewRows=[],coreForecast=[],coreReference=[],actualForecast=[],coreIsCo=false,referenceIsCo=false,referenceSame=false,coreExpected=null,referenceExpected=null,connected=false,generation=0;
 const labels={SHARED_CORE:"Odzysk zarządzany przez Core",AVAILABLE:"Dostępna",LEGACY:"Tryb dotychczasowy",WAITING_SCHEMA:"Oczekiwanie na schemat",WAITING_DB_PASSWORD:"Wprowadź hasło SQL",CONNECTED:"Połączona",COLLECTING:"Zbieranie danych",PAUSED:"Wstrzymano",WAITING:"Oczekiwanie",MISSING:"Brak próbki",RESEARCH_ACCEPTED:"Zaliczone badawczo",RESEARCH_COMPLETE:"Badanie zakończone",INSUFFICIENT_HISTORY:"Za krótka historia",INSUFFICIENT_VALID_HISTORY:"Za mało poprawnych pomiarów",RESEARCH_PARTIAL:"Niepełna prognoza",NOT_CALIBRATED_NO_IRRADIANCE:"Brak danych W/m²",CALENDAR_SLOT_MISSING:"Brak kwadransu w kalendarzu",LINKED:"Powiązany",DISABLED:"Wyłączony",CALENDAR_UNAVAILABLE:"Brak dostępu",NOT_CHECKED:"Jeszcze nie sprawdzono",HEAT:"CO",DHW:"CWU",DEFROST:"Odszranianie",IDLE:"Postój",MIXED:"Mieszany",AUX:"Grzałka",UNKNOWN:"Nieznany",SCHEMA_OR_CONNECTION_ERROR:"Brak schematu lub połączenia",LEARNING_OR_SQL_ERROR:"Błąd SQL/uczenia",NO_VALID_NUMERIC:"Brak poprawnych liczb",READ_OR_SQL_ERROR:"Błąd odczytu lub zapisu",NOT_CALIBRATED:"Nie skalibrowano",UNAVAILABLE:"Niedostępny",REJECTED:"Odrzucony"};
 Object.assign(labels,{RECOVERY_SCHEMA_REQUIRED:"Wymagany schemat odzysku SQL",READ_ERROR:"Błąd odczytu",WRITE_ERROR:"Błąd zapisu SQL",MISSED_DEADLINE:"Pominięta minuta",ROLLUP:"Agregacja",WAITING_ROLLUP:"Oczekiwanie na zamknięcie kwadransa",LEARNING:"Uczenie",FORECASTING:"Prognozowanie",ERROR:"Błąd",STARTING:"Rozruch",OUTAGE:"Przerwa w zapisie",GAPS:"Luki lub brak mocy CO",OK:"Zapis ciągły",MONITOR_STALE:"Brak świeżej kontroli SQL",READ_UNAVAILABLE:"Brak dostępu do odczytu bazy",SPOOL_ERROR:"Błąd kolejki lokalnej",PENDING:"Oczekujące zapisy",EMPTY:"Pusta",FULL:"Pełna",FLUSHING:"Zapisywanie kolejki",RETRYING:"Ponawianie SQL",SCANNING:"Sprawdzanie luk",GAPS_REMAIN:"Pozostały luki"});
 Object.assign(labels,{HA_RETRYING:"Ponawianie odczytu HA",HA_TIMEOUT:"Przekroczony czas odpowiedzi HA",HA_CONNECTION:"Niedostępne połączenie HA",HA_INVALID_RESPONSE:"Nieprawidłowa odpowiedź HA",HA_READ_ERROR:"Inny błąd odczytu HA"});
@@ -24,8 +24,8 @@ function plot(id,rows,series,timeKey,unit=""){
   const x=i=>left+ww*i/Math.max(1,rows.length-1),y=v=>top+hh*(hi-v)/(hi-lo);
   for(let i=0;i<=4;i++){const value=lo+(hi-lo)*i/4,k=y(value);ctx.strokeStyle=line;ctx.beginPath();ctx.moveTo(left,k);ctx.lineTo(w-right,k);ctx.stroke();ctx.fillStyle=color;ctx.textAlign="right";ctx.fillText(value.toLocaleString("pl-PL",{maximumFractionDigits:unit.includes("kWh")?3:1}),left-6,k+4)}
   const ticks=Math.min(rows.length,w<420?2:5);for(let i=0;i<ticks;i++){const k=Math.round(i*(rows.length-1)/Math.max(1,ticks-1));ctx.fillStyle=color;ctx.textAlign=i===0?"left":i===ticks-1?"right":"center";ctx.fillText(date(rows[k][timeKey]),x(k),h-7)}
-  for(const s of series){ctx.strokeStyle=style.getPropertyValue(s.color).trim();ctx.lineWidth=2;ctx.beginPath();let drawing=false;
-    rows.forEach((r,i)=>{const value=r[s.key];if(typeof value!=="number"||!Number.isFinite(value)){drawing=false;return}if(!drawing){ctx.moveTo(x(i),y(value));drawing=true}else ctx.lineTo(x(i),y(value))});ctx.stroke();
+  for(const s of series){ctx.strokeStyle=style.getPropertyValue(s.color).trim();ctx.lineWidth=2;if(ctx.setLineDash)ctx.setLineDash(s.dash||[]);ctx.beginPath();let drawing=false;
+    rows.forEach((r,i)=>{const value=r[s.key];if(typeof value!=="number"||!Number.isFinite(value)){drawing=false;return}if(!drawing){ctx.moveTo(x(i),y(value));drawing=true}else ctx.lineTo(x(i),y(value))});ctx.stroke();if(ctx.setLineDash)ctx.setLineDash([]);
     ctx.fillStyle=style.getPropertyValue(s.color).trim();
     rows.forEach((r,i)=>{const v=r[s.key];if(Number.isFinite(v)&&!Number.isFinite(rows[i-1]?.[s.key])&&!Number.isFinite(rows[i+1]?.[s.key])){ctx.beginPath();ctx.arc(x(i),y(v),2,0,Math.PI*2);ctx.fill()}});
   }
@@ -100,6 +100,7 @@ function drawOperationChart(rows){
   const ticks=Math.min(rows.length,w<420?2:5);
   for(let i=0;i<ticks;i++){const k=Math.round(i*(rows.length-1)/Math.max(1,ticks-1));ctx.fillStyle=color("--muted");ctx.textAlign=i===0?"left":i===ticks-1?"right":"center";ctx.fillText(date(rows[k].hour_start_utc),i===0?left:i===ticks-1?w-right:x(k),h-7)}
 }
+let latestAId=null,shadowAId=null,latestACutoff=null,shadowCutoff=null;
 const A_MODEL_KIND="QUARTER_HOUR_CO_0.5.2";
 const A_SERIES=[{key:"candidate_kwh",color:"--teal",name:"A"},{key:"core_proxy_kwh",color:"--amber",name:"Proxy Core"},{key:"persistence_kwh",color:"--blue",name:"Średnia 24 h"}];
 const SHADOW_SERIES=[{key:"a_kwh",color:"--teal",name:"A"},{key:"weather_kwh",color:"--blue",name:"B"},{key:"weather_defrost_kwh",color:"--amber",name:"C"},{key:"c_plus_kwh",color:"--defrost",name:"C+"}];
@@ -127,6 +128,7 @@ function forecastReason(v){
 }
 function renderForecastBatch(f,failed=false){
   const batch=f?.batch,known=batch?.model_kind===A_MODEL_KIND;
+  latestAId=known?batch.forecast_id:null;latestACutoff=known?Date.parse(batch.issued_at_utc)+QUARTER_MS:null;
   forecast=known?forecastGrid(batch.issued_at_utc,f.steps,"slot_start_utc",A_SERIES):[];
   put("forecastStatus",failed?"Odczyt niedostępny":batch?known?(batch.status==="RESEARCH_COMPLETE"?"Pełna prognoza":label(batch.status)):"Starszy lub inny model":"Brak partii");
   put("forecastEmpty",failed?"Odczyt archiwum niedostępny.":batch&&!known?"Partia innego modelu — nie prezentujemy jej jako A.":forecast.some(r=>Number.isFinite(r.candidate_kwh))?"":"Brak zapisanej prognozy A; serie odniesienia mogą być dostępne.");
@@ -140,21 +142,116 @@ async function loadShadowForecast(){
     const r=await get("shadow/forecast"),data=r.latest,meta=data?.metadata,report=data?.report;
     if(mine!==shadowRequest)return;
     const valid=meta&&report&&report.a_forecast_id===meta.forecast_id&&report.a_model_kind===A_MODEL_KIND&&Date.parse(report.issued_at_utc)===Date.parse(meta.origin_utc);
+    shadowAId=valid?meta.forecast_id:null;shadowCutoff=valid?Date.parse(meta.finished_at_utc):null;
     shadowForecast=valid?forecastGrid(meta.origin_utc,report.steps,"start_utc",SHADOW_SERIES):[];
     put("shadowForecastStatus",valid?"Początek: "+date(meta.origin_utc)+" · decyzja: "+date(meta.decision_at_utc)+" · zapis: "+date(meta.finished_at_utc)+" · "+forecastReason(report.reason||report.status):data?"Partia starsza lub niespójna — pominięta":"Brak zarchiwizowanej partii");
     put("shadowForecastCoverage",forecastCoverage(shadowForecast,SHADOW_SERIES));
   }catch{
     if(mine!==shadowRequest)return;
-    shadowForecast=[];put("shadowForecastStatus","Archiwum porównawcze niedostępne lub wyłączone");put("shadowForecastCoverage","—");
+    shadowAId=null;shadowCutoff=null;shadowForecast=[];put("shadowForecastStatus","Archiwum porównawcze niedostępne lub wyłączone");put("shadowForecastCoverage","—");
   }
-  draw();
+  if(typeof renderCoreForecast==="function"){
+    try{const c=await get("forecast-comparison");if(mine===shadowRequest)renderCoreForecast(c)}
+    catch{if(mine===shadowRequest)renderCoreForecast(null)}
+  }
+  if(mine===shadowRequest)draw();
 }
-function draw(){plot("previewChart",previewRows,[{key:"candidate_kwh",color:"--teal"}],"slot_start_utc","kWh / 15 min");
-  drawOperationChart(operationChartRows(history,operationHistory));
+const COMPARE_SERIES=[
+  {key:"candidate_kwh",name:"A · najnowsza",color:"--teal"},
+  {key:"a_kwh",name:"A · wspólna partia",color:"--teal",dash:[3,3]},
+  {key:"weather_kwh",name:"B · pogoda",color:"--blue"},
+  {key:"weather_defrost_kwh",name:"C · odszranianie",color:"--amber"},
+  {key:"c_plus_kwh",name:"C+ · modulacja",color:"--defrost"},
+  {key:"core_kwh",name:"Core · aktualny plan",color:"--core-forecast"},
+  {key:"reference_kwh",name:"Core · plan przed A",color:"--core-forecast",dash:[7,3]},
+  {key:"core_proxy_kwh",name:"Proxy Core",color:"--proxy-forecast",dash:[5,3]},
+  {key:"persistence_kwh",name:"Średnia 24 h",color:"--persistence-forecast",dash:[3,3]},
+  {key:"preview_kwh",name:"Średnia 7 dni",color:"--preview-forecast",dash:[7,3]},
+  {key:"actual_kwh",name:"Pomiar CO",color:"--actual-forecast"}
+];
+function comparisonGrid(groups){
+  const grid=new Map();
+  for(const [rs,timeKey,keys] of groups){
+    for(const row of rs){
+      const t=Date.parse(row[timeKey]);
+      if(!Number.isFinite(t)||t%QUARTER_MS!==0)continue;
+      const item=grid.get(t)||{slot_start_utc:new Date(t).toISOString()};
+      for(const key of keys)if(Number.isFinite(row[key])&&row[key]>=0)item[key]=row[key];
+      grid.set(t,item);
+    }
+  }
+  if(!grid.size)return [];
+  const first=Math.min(...grid.keys()),last=Math.max(...grid.keys());
+  // Guard against unexpectedly stale batches; avoid unbounded canvas allocation.
+  const start=Math.max(first,last-7*96*QUARTER_MS);
+  return Array.from({length:1+(last-start)/QUARTER_MS},(_,i)=>{const t=start+i*QUARTER_MS;return grid.get(t)||{slot_start_utc:new Date(t).toISOString()}});
+}
+function statsFor(rows,key,allowError=true,cutoff=-Infinity){
+  const known=rows.filter(r=>Number.isFinite(r[key]));
+  const paired=allowError?known.filter(r=>Number.isFinite(r.actual_kwh)&&Date.parse(r.slot_start_utc)>=cutoff):[];
+  const sum=(rs,fn)=>rs.reduce((a,r)=>a+fn(r),0);
+  const actual=sum(paired,r=>r.actual_kwh),abs=sum(paired,r=>Math.abs(r[key]-r.actual_kwh));
+  return {count:known.length,total:known.length?sum(known,r=>r[key]):null,pairs:paired.length,
+    mae:paired.length?abs/paired.length:null,bias:paired.length?sum(paired,r=>r[key]-r.actual_kwh)/paired.length:null,
+    wape:paired.length&&actual>0?100*abs/actual:null};
+}
+function tableRows(id,items){
+  const body=$(id);if(!body)return;body.replaceChildren();
+  for(const item of items){const tr=document.createElement("tr");for(const value of item){const td=document.createElement("td");td.textContent=value??"—";tr.append(td)}body.append(tr)}
+}
+function drawComparison(){
+  const same=latestAId&&latestAId===shadowAId;
+  const fkeys=A_SERIES.map(s=>s.key);
+  const groups=[[forecast,"slot_start_utc",fkeys],[shadowForecast,"start_utc",SHADOW_SERIES.filter(s=>!same||s.key!=="a_kwh").map(s=>s.key)],
+    [coreForecast,"slot_start_utc",["core_kwh"]],[coreReference,"slot_start_utc",["reference_kwh"]],[previewRows.map(r=>({...r,preview_kwh:r.candidate_kwh})),"slot_start_utc",["preview_kwh"]]];
+  const base=comparisonGrid(groups);
+  const lower=Date.parse(base[0]?.slot_start_utc),upper=Date.parse(base.at(-1)?.slot_start_utc);
+  groups.push([actualForecast.filter(r=>{const t=Date.parse(r.slot_start_utc);return t>=lower&&t<=upper}),"slot_start_utc",["actual_kwh"]]);
+  const grid=comparisonGrid(groups);
+  const series=COMPARE_SERIES.filter(s=>!(same&&s.key==="a_kwh")&&!(s.key==="reference_kwh"&&referenceSame)&&!(s.key==="preview_kwh"&&!previewRows.length));
+  plot("forecastChart",grid,series,"slot_start_utc","kWh / 15 min");
+  const legend=$("comparisonLegend");
+  if(legend){legend.replaceChildren();for(const spec of series){const span=document.createElement("span"),swatch=document.createElement("i");swatch.style.backgroundColor="var("+spec.color+")";span.append(swatch,document.createTextNode(spec.name));legend.append(span)}}
+  tableRows("forecastStats",series.filter(s=>s.key!=="actual_kwh").map(s=>{
+    const cut=["a_kwh","weather_kwh","weather_defrost_kwh","c_plus_kwh"].includes(s.key)?shadowCutoff:["candidate_kwh","core_proxy_kwh","persistence_kwh"].includes(s.key)?latestACutoff:-Infinity;
+    const v=statsFor(grid,s.key,s.key==="core_kwh"?coreIsCo:s.key==="reference_kwh"?referenceIsCo:s.key!=="preview_kwh"&&Number.isFinite(cut),cut??Infinity);
+    const expected=s.key==="core_kwh"?coreExpected:s.key==="reference_kwh"?referenceExpected:192;
+    return [s.name,v.count+" / "+(expected??"—"),fmt(v.total,3),v.pairs,fmt(v.mae,4),fmt(v.bias,4),fmt(v.wape,1,"%")];
+  }));
+  const overlap=grid.filter(r=>coreIsCo&&Number.isFinite(r.core_kwh)&&Number.isFinite(r.candidate_kwh));
+  const energyA=statsFor(overlap,"candidate_kwh").total,energyCore=statsFor(overlap,"core_kwh").total;
+  put("overlapCoreStats",overlap.length?"Wspólny horyzont A / aktualny Core: "+overlap.length+" kwadransów · A "+fmt(energyA,3,"kWh")+" / Core "+fmt(energyCore,3,"kWh")+" · różnica A − Core "+fmt(energyA-energyCore,3,"kWh"):"Brak wspólnego horyzontu z potwierdzonym CO.");
+  const common=grid.filter(r=>referenceIsCo&&Number.isFinite(r.reference_kwh)&&Number.isFinite(r.candidate_kwh)&&Number.isFinite(r.actual_kwh)&&Date.parse(r.slot_start_utc)>=latestACutoff);
+  const a=statsFor(common,"candidate_kwh"),c=statsFor(common,"reference_kwh");
+  put("matchedCoreStats",common.length?"Wspólna próba A i Core opublikowany przed emisją A: "+common.length+" par · MAE A / Core "+fmt(a.mae,4)+" / "+fmt(c.mae,4)+" kWh/15 min · WAPE "+fmt(a.wape,1,"%")+" / "+fmt(c.wape,1,"%"):"Wspólna próba A i Core: brak późniejszych kompletnych pomiarów lub potwierdzonego trybu CO.");
+}
+function renderCoreForecast(data){
+  const core=data?.core;
+  coreForecast=core?.status==="OK"?core.steps||[]:[];coreExpected=core?.expected_slots??null;
+  actualForecast=data?.actual||[];coreIsCo=core?.is_co===true;
+  const ref=latestAId&&data?.reference_a_forecast_id===latestAId?data?.reference:null;
+  referenceExpected=ref?.expected_slots??null;referenceIsCo=ref?.is_co===true;referenceSame=ref?.run_id!=null&&ref.run_id===core?.run_id;
+  coreReference=ref?.status==="OK"?(ref.steps||[]).map(r=>({...r,reference_kwh:r.core_kwh})):[];
+  put("coreReferenceStatus",ref?.status==="OK"?"Core przed emisją A · publikacja "+date(ref.issued_at_utc)+(referenceSame?" · ta sama partia co aktualny plan":""):"Archiwalny plan Core przed emisją A niedostępny.");
+  put("coreForecastStatus",core?.status==="OK"?"Core · publikacja "+date(core.issued_at_utc)+" · "+(core.mode||"niepotwierdzony tryb")+" · "+(core.model||"model nieustalony")+(coreIsCo?"":" · bez oceny błędu CO"):
+    "Prognoza opublikowana przez Core niedostępna"+(core?.status?" ("+core.status+")":""));
+}
+function renderDailyBalance(data){
+  const today=data?.today,yesterday=data?.yesterday;
+  put("dailyBalanceStatus",today?"Dzisiaj "+today.local_day+" · do "+date(today.end_utc)+" · "+today.expected_slots+" zamkniętych kwadransów"+(Object.values(data.sources||{}).some(s=>s!=="OK")?" · częściowy odczyt":""):"Bilans niedostępny.");
+  put("balanceYesterday",yesterday?"Wczoraj "+yesterday.local_day:"Wczoraj");
+  const rows=[];
+  const val=(day,mode,key)=>{const r=day?.modes?.[mode];if(!r)return "—";const coverage=key==="ee_kwh"?r.ee_slots:r.thermal_slots;return key==="efficiency"?fmt(r[key],2):fmt(r[key],2)+" ("+coverage+"/"+day.expected_slots+")"};
+  for(const [mode,name] of [["co","CO"],["dhw","CWU"],["cool","Chłodzenie"]]){
+    for(const [key,metric] of [["ee_kwh","EE"],["thermal_kwh","E "+(mode==="cool"?"chł.":"cieplna")],["efficiency",mode==="cool"?"EER":"COP"]])
+      rows.push([name+" · "+metric,val(today,mode,key),val(yesterday,mode,key)]);
+  }
+  tableRows("balanceRows",rows);
+}
+function draw(){drawOperationChart(operationChartRows(history,operationHistory));
   plot("temperatureChart",temperatureHistory(history),[{key:"room_c",color:"--teal"},{key:"supply_c",color:"--blue"},{key:"outdoor_c",color:"--amber"}],"hour_start_utc");
-  plot("forecastChart",forecast,A_SERIES,"slot_start_utc","kWh / 15 min");
-  plot("shadowForecastChart",shadowForecast,SHADOW_SERIES,"start_utc","kWh / 15 min")}
-function clearData(){history=[];operationHistory=[];shadowForecast=[];++shadowRequest;renderForecastBatch(null,true);put("shadowForecastStatus","Archiwum niedostępne");put("shadowForecastCoverage","—");draw();put("historyEmpty","Brak dostępnej historii.")}
+  if(!$("forecast")?.classList.contains("hidden"))drawComparison()}
+function clearData(){history=[];operationHistory=[];shadowForecast=[];previewRows=[];++shadowRequest;renderForecastBatch(null,true);renderCoreForecast(null);renderDailyBalance(null);put("shadowForecastStatus","Archiwum niedostępne");put("shadowForecastCoverage","—");draw();put("historyEmpty","Brak dostępnej historii.")}
 // Installation-specific entity mappings remain in local HA options, not in this UI.
 function renderAnalysis(a){
   const n=$("settlementAnalysisState"),states={DISABLED:"Wyłączony — włącz kolektor rozliczeń shadow",WAITING:"Oczekiwanie na pierwszy raport",PARTIAL:"Raport częściowy — wyłącznie dostępne kwadranse",COMPLETE:"Pełne pokrycie okna",NO_DATA:"Brak rozliczonych kwadransów",UNAVAILABLE:"Raport niedostępny",RETRYING:"Ponawianie odczytu",STALE:"Raport nieaktualny"};
@@ -270,9 +367,6 @@ function renderStatus(s){
     (expired?" · nie do uczenia":""):sample.room==null?"Brak odczytu":"Pomiar");
 
   put("water",fmt(sample.outlet,1)+" / "+fmt(sample.inlet,1)+" °C");put("freq",fmt(sample.freq,0,"Hz"));put("flow",fmt(sample.flow,1,"l/min"));put("lastSample",date(sample.captured_at_utc));
-  put("dayElectric",fmt(day.known_co_electric_kwh,2,"kWh"));put("dayHeat",fmt(day.known_co_thermal_kwh,2,"kWh"));put("dayDhw",fmt(day.dhw_electric_kwh,2,"kWh"));put("dayCop",fmt(day.cop,2));
-  put("dayCoverage",day.expected_slots!==undefined?day.complete_slots+" / "+day.expected_slots:"—");
-  $("dayProgress").style.width=(day.expected_slots?Math.min(100,100*day.complete_slots/day.expected_slots):0)+"%";
   put("seedQuarters",fmt(d.seed_history?.quarters,0));put("seedHours",fmt(d.seed_history?.hours,0));
   put("learningStatus",label(run.status||s.learning));put("lastRun",date(run.finished_at_utc));put("trainingSlots",fmt(run.training_slots,0));put("hybridStatus",label(run.hybrid_status));put("acceptedModel",date(model.created_at_utc));
   put("copCoverage",fmt(typeof metrics.coverage==="number"?metrics.coverage*100:null,1,"%"));put("copPoints",fmt(metrics.common_test_points,0));
@@ -438,13 +532,14 @@ async function refresh(){
   const mine=++generation;
   try{const s=await get("status");if(mine!==generation)return;renderStatus(s);
     if(!connected){clearData();return}
-    const results=await Promise.allSettled([get("history?hours="+hours),get("forecast"),get("operation-power?hours="+hours)]);if(mine!==generation)return;
+    const results=await Promise.allSettled([get("history?hours="+hours),get("forecast"),get("operation-power?hours="+hours),get("daily-balance")]);if(mine!==generation)return;
     history=results[0].status==="fulfilled"?results[0].value.rows||[]:[];
     const op=results[2].status==="fulfilled"?results[2].value:null;
     operationHistory=op?.rows||[];
     put("operationPowerStatus",op?"MariaDB · archiwum Recorder HA · "+date(op.start_utc)+" – "+date(op.end_utc)+" · tylko zamknięte godziny":"Statystyki CWU/chłodzenia niedostępne");
     const f=results[1].status==="fulfilled"?results[1].value:{batch:null,steps:[]};
     renderForecastBatch(f,results[1].status!=="fulfilled");
+    renderDailyBalance(results[3].status==="fulfilled"?results[3].value:null);
     put("historyEmpty",operationChartRows(history,operationHistory).some(r=>[...ENERGY_SERIES.map(s=>s.key),"defrost_sample_minutes"].some(k=>Number.isFinite(r[k])))?"":"Brak pełnych godzin z pomiarami.");
     draw();
     if(!$("forecast").classList.contains("hidden"))loadShadowForecast();

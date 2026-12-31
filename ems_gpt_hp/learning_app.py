@@ -522,6 +522,15 @@ def make_handler(store,status,tz,*,allowed_ip=INGRESS_IP,clock=now,weather_store
                 try:self._json(store.temperature_view(clock(),tz.key))
                 except Exception:self._json({"error":"TEMPERATURE_VIEW_UNAVAILABLE"},503)
                 return
+            if path in {"/api/forecast-comparison","/api/daily-balance"}:
+                if url.query:
+                    self._json({"error":"INVALID_QUERY"},400);return
+                from .monitor_comparison import comparison, daily_balance
+                try:
+                    self._json(comparison(store,clock(),tz) if path=="/api/forecast-comparison"
+                               else daily_balance(store,operation_power,clock(),tz))
+                except Exception:self._json({"error":"MONITOR_REPORT_UNAVAILABLE"},503)
+                return
             if path=="/api/execution-report":
                 if url.query:
                     self._json({"error":"INVALID_QUERY"},400);return

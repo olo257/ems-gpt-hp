@@ -582,3 +582,29 @@ Przejściowe błędy HA (m.in. HTTP 502) są ponawiane z odstępami 2/5/10 s, na
 W monitorze kolejki MariaDB widoczne są rodzaj błędu, klasyfikacja i czas od pierwszego błędu. Timeout/zerwane połączenie/blokada to rozpoznane usterki potencjalnie przejściowe, a nie automatyczne rozpoznanie backupu. Po 180 s bez odzyskania zapisu incydent jest utrzymujący się; znane błędy uprawnień i schematu wymagają uwagi od razu. Kolejka nadal ponawia zapis, nawet przy trwałym błędzie; żadna próbka nie jest celowo usuwana. Wznowienie zapisu nie jest dowodem uzupełnienia luk Recorder.
 
 Log `HP Recorder quarter recovered slot_utc=... source=...` potwierdza nowy INSERT kwadransa dopiero po commit. Nie pojawia się po rollbacku lub duplikacie. Surowej historii minutowej nie zmieniamy. Brak zmian DDL, GRANT, konfiguracji Core, sterowania lub progów kalibracji.
+
+
+## 0.5.23 — wspólna prognoza i bilans kwadransowy
+
+`GET /api/forecast-comparison`: aktualny i referencyjny plan produkcyjny Core,
+wyłącznie PUBLISHED + ACCEPTED, pobór ze zarchiwizowanych wierszy danego run_id
+(`forecast_heat_pump_load_kwh`, bez CWU), nie z nadpisywanych bieżących slotów.
+Core zapisuje czas publikacji lokalnie, kwadranse w UTC; niejednoznaczne
+czasy publikacji DST są odrzucane. Dla statystyk CO wymagany potwierdzony tryb
+grzania z wydarzenia planner_consumption_batch. Plan przed A jest wybierany
+według czasu publikacji nie późniejszego niż zapisany origin A; nie jest to
+reprognoza wstecz. Porównanie wspólnej próby to wyłącznie znane wartości z
+tych samych docelowych kwadransów po emisji A i późniejszego pomiaru.
+MAE/bias w kWh/15 min; WAPE = suma błędów bezwzględnych / suma pomiarów,
+nieokreślone przy zerowym mianowniku. Oddzielne statystyki per partia nie
+stanowią rankingu na identycznych próbach. Prognoza modelowa Core może
+obejmować chłodzenie; nie jest wtedy oceniana względem CO.
+
+`GET /api/daily-balance`: sumy znanych kwadransów od północy do końca
+okna z 15-minutowym opóźnieniem finalizacji i poprzednia pełna doba lokalna.
+CO z niezależnych kanałów live/seed/recovery, CWU i chłodzenie z archiwum
+operacyjnym 15 min. Braki są null i widoczne w pokryciu; COP/EER tylko przy
+kompletnym pokryciu obu kanałów w tym samym oknie i dodatnim EE.
+
+Wymagane w razie braku uprawnień: `sql/core_forecast_grants.example.sql`;
+bez nowych tabel, zapisów do Core i zmiany shadow.

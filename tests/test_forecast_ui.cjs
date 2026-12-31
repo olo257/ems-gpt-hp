@@ -28,3 +28,21 @@ assert.equal(vm.runInContext('shadowForecast.length',sandbox),0);
 assert(putValues.shadowForecastStatus.includes('niespójna'));
 console.log('forecast UI: labels, exact quarter grid, zeros, no mixed batches, coverage PASS');
 })().catch(err=>{console.error(err);process.exitCode=1});
+
+// New single-chart helpers: absolute time merge, gaps, signed bias, actual zero.
+const compare={QUARTER_MS:900000};
+vm.createContext(compare);
+vm.runInContext(app.slice(app.indexOf("function comparisonGrid("),app.indexOf("function tableRows(")),compare);
+compare.groups=[[[{slot_start_utc:start,candidate_kwh:0},{slot_start_utc:third,candidate_kwh:0.2}],"slot_start_utc",["candidate_kwh"]],
+ [[{slot_start_utc:next,core_kwh:0.3},{slot_start_utc:third,core_kwh:0.1}],"slot_start_utc",["core_kwh"]],
+ [[{slot_start_utc:start,actual_kwh:0},{slot_start_utc:third,actual_kwh:0.3}],"slot_start_utc",["actual_kwh"]]];
+vm.runInContext("var combined=comparisonGrid(groups)",compare);
+assert.equal(vm.runInContext("combined.length",compare),3);
+assert.equal(vm.runInContext("combined[0].candidate_kwh",compare),0);
+assert.equal(vm.runInContext("combined[1].candidate_kwh",compare),undefined);
+const metrics=vm.runInContext('statsFor(combined,"candidate_kwh",true,Date.parse("2026-12-30T12:15:00Z"))',compare);
+assert.equal(metrics.count,2);assert.equal(metrics.pairs,1);assert(Math.abs(metrics.bias+0.1)<1e-8);
+assert.equal(vm.runInContext('statsFor(combined,"core_kwh",false).pairs',compare),0);
+assert.equal((html.match(/<canvas id="forecastChart"/g)||[]).length,1);
+assert(!html.includes('id="previewChart"'));assert(!html.includes('id="shadowForecastChart"'));
+assert(html.includes('id="balanceRows"')&&html.includes('id="balanceYesterday"')&&html.includes('id="matchedCoreStats"'));
