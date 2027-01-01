@@ -1,5 +1,6 @@
 """Opt-in append-only garage climate and independent two-zone thermal research."""
 from dataclasses import dataclass
+from .thermal_calibration import retry_probe_due, retry_data_ready, usable_input_stamps
 from datetime import datetime, timedelta
 from hashlib import sha256
 from math import isfinite
@@ -138,7 +139,7 @@ class GarageStore:
 class GarageWorker:
     def __init__(self,opts,archive,reader,history,thermal,status,stop,*,clock=now):
         self.opts,self.archive,self.reader,self.history,self.thermal,self.status,self.stop=opts,archive,reader,history,thermal,status,stop
-        self.clock=clock;self.cursor=None;self.last_attempt=None
+        self.clock=clock;self.cursor=None;self.last_attempt=None;self.last_probe=None
 
     def tick(self):
         settings=self.opts.garage
@@ -190,19 +191,23 @@ class GarageWorker:
             latest=self.thermal.latest(scope,contract=TWO_ZONE_CONTRACT)
             accepted=self.thermal.latest(scope,accepted=True,contract=TWO_ZONE_CONTRACT)
             due=latest is None or at-aware(latest["finished_at_utc"])>=timedelta(hours=self.opts.learning_interval_hours)
-            if due and (self.last_attempt is None or at-self.last_attempt>=timedelta(minutes=15)):
-                self.last_attempt=at
+            probe=retry_probe_due(latest,at,self.last_probe)
+            if (due or probe) and (self.last_attempt is None or at-self.last_attempt>=timedelta(minutes=15)):
+                self.last_probe=at
                 model_start=max(settings.from_utc,thermal_end-timedelta(days=self.opts.history_days))
                 raw=self.history.quarters(thermal_end,self.opts.history_days)
                 rad=self.thermal.radiation(site,model_start,thermal_end)
                 radiation={t:(v,sha256(dump([secs,digest]).encode()).hexdigest()) for t,(v,secs,digest) in rad.items()}
                 heat=self.thermal.minute_circuit(model_start,thermal_end)
                 model_climate=self.archive.read(model_start,thermal_end)
-                report=evaluate_two_zone(raw,model_climate,radiation,thermal_end,self.opts.history_days,settings.from_utc,heat,fireplace=fireplace)
-                if self.stop.is_set():return
-                self.thermal.append_run(scope,report,self.clock())
-                latest=self.thermal.latest(scope,contract=TWO_ZONE_CONTRACT)
-                accepted=self.thermal.latest(scope,accepted=True,contract=TWO_ZONE_CONTRACT)
+                if due or retry_data_ready(latest,usable_input_stamps(raw,radiation,thermal_end,
+                        self.opts.history_days,heat,model_climate,model_start)):
+                    self.last_attempt=at
+                    report=evaluate_two_zone(raw,model_climate,radiation,thermal_end,self.opts.history_days,settings.from_utc,heat,fireplace=fireplace)
+                    if self.stop.is_set():return
+                    self.thermal.append_run(scope,report,self.clock())
+                    latest=self.thermal.latest(scope,contract=TWO_ZONE_CONTRACT)
+                    accepted=self.thermal.latest(scope,accepted=True,contract=TWO_ZONE_CONTRACT)
             self.status.update(garage_thermal={**state,"state":"IDLE","latest":latest,"accepted":accepted})
         except Exception:
             self.status.update(garage_thermal={**state,"state":"CALIBRATION_UNAVAILABLE","error_code":"GARAGE_THERMAL_INPUT_ERROR"})

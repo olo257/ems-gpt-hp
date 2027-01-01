@@ -216,7 +216,15 @@ class AuditWorker:
             raw = self.store.read_verified(attempt)
             if raw is None:
                 raise ValueError("archive unavailable or invalid envelope")
-            return audit_trace(raw, attempt, run, include_metadata=include_metadata)
+            from hashlib import sha256
+            key=(attempt,run,sha256(raw).hexdigest())
+            cache=getattr(self,"_report_cache",None)
+            if cache is None:self._report_cache=cache={}
+            if key in cache:return cache[key]
+            report=audit_trace(raw, attempt, run, include_metadata=True)
+            if len(cache)>=4:cache.pop(next(iter(cache)))
+            cache[key]=report
+            return report
         except (ValueError, EOFError, OSError, zlib.error, RecursionError):
             return dict(outcome="INTEGRITY_ERROR", calls={}, reasons={"ARCHIVE_INTEGRITY":1},
                         publication="INTEGRITY_ERROR", runtime="INTEGRITY_ERROR",

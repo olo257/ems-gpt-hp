@@ -361,6 +361,9 @@ function renderStatus(s){
   put("roomRmse",fmt(run.house_pilot?.room_rmse_c,3,"°C"));
   const th=s.thermal_calibration||{},tr=th.latest||{},ta=th.accepted||{},tp=ta.parameters||{};
   const thermalLabels={STALE:"Kontrola nieświeża",DISABLED:"Wyłączona",LOCATION_NOT_ENABLED:"Włącz archiwum pogody z właściwą lokalizacją",UNAVAILABLE:"Brak dostępu do danych / schematu",WAITING:"Oczekiwanie",MISSING_RADIATION:"Brak promieniowania",INSUFFICIENT_HISTORY:"Za krótka historia",INSUFFICIENT_VALID_HISTORY:"Za mało poprawnych par",UNIDENTIFIABLE_PARAMETERS:"Nieidentyfikowalne parametry",INSUFFICIENT_HOLDOUT:"Za mało pełnych bloków walidacji",UNSTABLE_HOLDOUT:"Niestabilna symulacja",HOLDOUT_REJECTED:"Walidacja odrzucona",RESEARCH_ACCEPTED:"Zaakceptowana badawczo"};
+  const fitReasons={NO_FEATURE_VARIATION:"Brak zmienności wejść",RANK_OR_CONDITION:"Zależne wejścia / złe uwarunkowanie",NONPOSITIVE_CAPACITY:"Niedodatnia pojemność",NONPHYSICAL_COEFFICIENT:"Niefizyczny współczynnik",NONPOSITIVE_EXCHANGE_SCALE:"Niedodatnia skala wymiany",COMMON_PAIRS_INSUFFICIENT:"Za mało wspólnych par"};
+  const fitText=r=>Object.entries(r?.fit_diagnostics||{}).map(([k,n])=>(fitReasons[k]||(k.startsWith("OUT_OF_BOUNDS_")?"Poza zakresem: "+k.slice(14).toLowerCase():k))+" ("+n+")").join(" · ")||"—";
+  put("thermalFitDiagnostics",fitText(tr));
   put("thermalLast",date(tr.finished_at_utc));put("thermalResult",thermalLabels[tr.status||th.state]||"—");
   put("physicalStatus",thermalLabels[tr.status||th.state]||label(run.physical_status));
   put("thermalSource",th.source?"Open-Meteo · satelita (W/m²)":"—");
@@ -377,6 +380,7 @@ function renderStatus(s){
   const gt=s.garage_thermal||{},gr=gt.latest||{},ga=gt.accepted||{},gp=ga.parameters||{},gv=gt.latest_values||{};
   const garageLabels={...thermalLabels,COLLECTING:"Zbieranie danych",IDLE:"Zbieranie i kalibracja",CALIBRATION_UNAVAILABLE:"Archiwum działa; kalibracja niedostępna"};
   put("garageModelState",garageLabels[gr.status||gt.state]||"—");
+  put("garageFitDiagnostics",fitText(gr));
   put("garageFrom",date(gt.garage_from_utc));
   put("garageTemperature",gv.temperature?fmt(gv.temperature.value,2,"°C")+" · "+date(gv.temperature.slot_start_utc):"—");
   put("garageHumidity",gv.humidity?fmt(gv.humidity.value,2,"%")+" · "+date(gv.humidity.slot_start_utc):"—");

@@ -189,6 +189,7 @@ def snapshot(at, s, temp=None, actuals=None, energy_end=None, forecast=None):
         available=cov.get("archived_slots"),expected=cov.get("expected_slots"),pending=cov.get("pending_slots"),threshold=180,
         error=ec.get("reason") if ec.get("state")=="RETRYING" else None,
         warning=bool(cov.get("rejected_slots")),detail="7 dni · odrzucone: "+str(cov.get("rejected_slots","—"))+
+        (" · checkpoint: "+str(ec["checkpoint_state"]) if ec.get("checkpoint_state") else "")+
         (" · "+", ".join(str(k)+": "+str(v) for k,v in sorted(reasons.items())) if reasons else ""))
     an=s.get("core_settlement_analysis") or {}
     add("analysis","Analiza ekonomiczna","cykl kontrolny",an.get("state"),checked=an.get("checked_at_utc"),

@@ -1,4 +1,4 @@
-"""Independent, bounded economic replay of the exact selected Core 0.41.8 call.
+"""Independent, bounded economic replay of the exact selected validated Core call.
 
 Read-only. This is the archived forecast objective, not actual PPD/settlement.
 No import of Core or its optimizer; NumPy reduces an independently enumerated
@@ -20,7 +20,7 @@ from .core_trace_audit import audit_call, number, boolean
 from .weather_shadow import now, utc, read_utc
 
 CONTRACT = "CORE_SELECTED_ECONOMIC_REPLAY_V1"
-SUPPORTED = {"0.41.8"}
+SUPPORTED = {"0.41.8", "0.41.19"}  # separately tested optimizer contracts; future releases fail closed
 EPS = 1e-9
 COST_TOL = 1e-5
 MAX_TRANSITIONS = 110_000_000

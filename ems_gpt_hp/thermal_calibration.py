@@ -122,6 +122,41 @@ def heat_input(r):
     return None
 
 
+RETRY_MIN_HOURS = 6
+RETRY_MIN_QUARTERS = 24
+
+def retry_probe_due(latest, at, last_probe=None):
+    """Probe a rejected model at most hourly, from six hours after its run."""
+    return bool(latest and not latest.get("accepted") and
+        aware(at)-aware(latest["finished_at_utc"])>=timedelta(hours=RETRY_MIN_HOURS) and
+        (last_probe is None or aware(at)-aware(last_probe)>=timedelta(hours=1)))
+
+def usable_input_stamps(raw, radiation, end, days, minute_heat=None, climate=None, start=None):
+    """Cheap preflight, not a replacement for full training/holdout gates."""
+    if climate is not None:
+        from .shared_temperature import ESTIMATED_SOURCE
+        raw=[dict(r,**{k:None for k in ("room","outdoor") if r.get(k+"_source")==ESTIMATED_SOURCE})
+             for r in raw if start is None or aware(r["slot_start_utc"])>=start]
+    rows=as_quarters(raw,end,days)
+    result=set()
+    for r in rows:
+        h=heat_input(r)
+        if h is None:h=(minute_heat or {}).get(r.start)
+        sun=radiation.get(r.start,(None,None))[0]
+        if (r.room is not None and r.outdoor is not None and r.wind is not None and
+            h is not None and type(sun) in (int,float) and isfinite(sun) and 0<=sun<=1600 and
+            (climate is None or (type(climate.get(r.start,{}).get("temperature")) in (int,float) and -30<=climate[r.start]["temperature"]<=55 and type(h) in (int,float) and isfinite(h) and -30<=h<=30))):
+            result.add(r.start)
+    return result
+
+def retry_data_ready(latest, stamps):
+    """Require 24 newly usable quarters or a net improvement to the prior cohort."""
+    prior_end=aware(latest["window_end_utc"])
+    old=latest.get("usable_input_quarters")
+    return (sum(t>=prior_end for t in stamps)>=RETRY_MIN_QUARTERS or
+            type(old) is int and len(stamps)-old>=RETRY_MIN_QUARTERS)
+
+
 def _track(rows, tau, inputs):
     """Mean delivered power on each quarter from exact storage energy balance.
 
@@ -164,19 +199,22 @@ def _pair(a, b, fa, fb):
     return x + (((fa[4]+fb[4])/2,) if len(fa)==5 else ()), (b.room-a.room)/DT
 
 
-def _fit(pairs, tau):
+def _fit(pairs, tau, diagnostics=None):
+    def reject(reason):
+        if diagnostics is not None:diagnostics[reason]=diagnostics.get(reason,0)+1
+        return None
     x, y = np.asarray([p[0] for p in pairs]), np.asarray([p[1] for p in pairs])
     scale = np.linalg.norm(x, axis=0)
     if np.any(scale < 1e-8):
-        return None
+        return reject("NO_FEATURE_VARIATION")
     z = x/scale
     coef, _, rank, singular = np.linalg.lstsq(z, y, rcond=None)
     if rank != x.shape[1] or singular[-1] <= 0 or singular[0]/singular[-1] > 1e4:
-        return None
+        return reject("RANK_OR_CONDITION")
     coef = coef/scale
     a, b, solar, gain, inv_c = map(float, coef[:5])
     if inv_c <= 0:
-        return None
+        return reject("NONPOSITIVE_CAPACITY")
     c = 1/inv_c
     p = {"loss_kw_k":a*c, "wind_loss_kw_k_per_kmh":b*c,
          "room_capacity_kwh_k":c, "solar_gain_kw_per_kwm2":solar*c,
@@ -188,6 +226,8 @@ def _fit(pairs, tau):
         p["fireplace_gain_kw"]=float(coef[5])*c
         bounds["fireplace_gain_kw"]=(0.,20.)
     if any(not isfinite(p[k]) or not lo <= p[k] <= hi for k,(lo,hi) in bounds.items()):
+        for k,(lo,hi) in bounds.items():
+            if not isfinite(p[k]) or not lo <= p[k] <= hi:reject("OUT_OF_BOUNDS_"+k.upper())
         return None
     return float(np.mean((x@coef-y)**2)), p, float(singular[0]/singular[-1])
 
@@ -264,7 +304,11 @@ def evaluate(raw, radiation, end, days, minute_heat=None, *, fireplace=None):
            "thresholds":{"training_pairs":MIN_TRAIN,"blocks_per_horizon":MIN_BLOCKS,
                          "rmse_c":ROOM_RMSE_LIMIT,"max_abs_c":ROOM_MAX_LIMIT,
                          "minimum_improvement_pct":100*MIN_IMPROVEMENT},
-           "validation":{},"training_pairs":0,"parameters":None}
+           "validation":{},"training_pairs":0,"parameters":None,
+           "usable_input_quarters":sum(r.room is not None and r.outdoor is not None and r.wind is not None
+                and u is not None and type(v) in (int,float) and isfinite(v) and 0<=v<=1600
+                for r,u,v in zip(rows,inputs,values)),
+           "fit_diagnostics":{}}
     if enabled:
         out["fireplace"]=fireplace.metadata()
         out["validation_kind"]="CONDITIONAL_HINDCAST_ASSUMED_FIREPLACE_SCHEDULE"
@@ -294,8 +338,10 @@ def evaluate(raw, radiation, end, days, minute_heat=None, *, fireplace=None):
     best=None
     out["tested_floor_delays_h"]=[tau for tau,_,_ in candidates]
     for tau,forcing,pairs in candidates:
-        if len(common)<MIN_TRAIN:break
-        fit=_fit([pairs[i] for i in sorted(common)],tau)
+        if len(common)<MIN_TRAIN:
+            out["fit_diagnostics"]["COMMON_PAIRS_INSUFFICIENT"]=1
+            break
+        fit=_fit([pairs[i] for i in sorted(common)],tau,out["fit_diagnostics"])
         if fit is not None and (best is None or fit[0] < best[0]):
             best=(*fit,forcing,len(common))
     if best is None:
