@@ -422,6 +422,10 @@ function renderStatus(s){
   put("modelShadowReason",forecastReason(sl.reason||sl.status));
   put("modelShadowAvailability",sm.b_availability==null?"—":fmt(100*sm.b_availability,1)+"%");
   put("modelShadowDays",fmt(sm.matured_issue_days,0));
+  const ready=sh.readiness||{};
+  put("modelShadowReadiness","B/C: "+fmt(ready.bc_issue_days,0)+" / "+fmt(ready.bc_required_issue_days,0)+
+      " (brakuje "+fmt(ready.bc_missing_issue_days,0)+") · C+: "+fmt(ready.c_plus_issue_days,0)+" / "+fmt(ready.c_plus_required_issue_days,0)+
+      " (brakuje "+fmt(ready.c_plus_missing_issue_days,0)+"). Dni kwalifikujące się, nie termin gotowości.");
   put("modelShadowContract",sm.input_contract||"—");
   const sq=sh.input_quality||{};
   put("inputBContext",sq.b?.context_paired_slots==null?"—":fmt(sq.b.context_paired_slots,0)+" / 96");
@@ -559,7 +563,7 @@ function renderInstantPower(data,failed=false){
 // A single in-flight generation. All related panels are rendered synchronously
 // from one response; a changed chart range invalidates the older generation.
 let refreshBusy=false,refreshPending=false,lastRefresh=0;
-const collectorHealth={OK:"OK",WARNING:"Uwaga",ERROR:"Błąd",UNKNOWN:"Nieustalone",DISABLED:"Nie dotyczy"};
+const collectorHealth={OK:"OK",CURRENT:"Uwaga bieżąca",HISTORY:"Braki historyczne",RESEARCH:"Gotowość modeli",PROGRESS:"Audyt w toku",WARNING:"Uwaga",ERROR:"Błąd",UNKNOWN:"Nieustalone",DISABLED:"Nie dotyczy"};
 const defrostGapReason={INCOMPLETE_LIVE:"Niepełne próbki minutowe live",UNKNOWN_DEFROST_FLAG:"Niepełna / niepoprawna flaga odszraniania",RECOVERED_ENERGY_ONLY:"Tylko odzysk energii, brak flag live",NO_LIVE_EVIDENCE:"Brak dowodu live"};
 function collectorDuration(v){if(!Number.isFinite(v))return "—";if(v<60)return fmt(v,1,"s");if(v<3600)return fmt(v/60,1,"min");return fmt(v/3600,1,"h")}
 const collectorTime=v=>v&&Number.isFinite(Date.parse(v))?new Date(v).toLocaleString("pl-PL",{timeZone:uiTimezone,month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit"}):"—";
@@ -570,22 +574,30 @@ function renderCollectors(d){
   if(d?.contract!=="HP_COLLECTOR_MONITOR_V1"){
     put("collectorsStamp","Dane monitoringu niedostępne.");
     put("defrostGapSummary","Brak potwierdzonego odczytu.");
+    put("collectorCoverageComparison","—");
     const tr=document.createElement("tr"),td=document.createElement("td");td.colSpan=9;td.textContent="Dane niedostępne";tr.append(td);body.append(tr);return;
   }
   put("collectorsStamp","Wspólny odczyt: "+collectorTime(d.as_of_utc));
   const rows=Array.isArray(d.rows)?d.rows:[];
+  const kind=r=>collectorHealth[r.category]?r.category:r.health;
+  const cmp=d.settlement_coverage||{},strict=cmp.strict||{},research=cmp.research||{};
+  const ratio=(n,total)=>Number.isInteger(n)&&Number.isInteger(total)?n+" / "+total:"—";
+  put("collectorCoverageComparison","Rozliczenia ścisłe: "+ratio(strict.available,strict.expected)+" (kontrola "+collectorTime(strict.checked_at_utc)+
+    ") · pełne minuty live: "+ratio(research.original_complete_quarters,research.expected_quarters)+
+    " · po odzysku badawczym: "+ratio(research.research_complete_quarters,research.expected_quarters)+
+    " (kontrola "+collectorTime(cmp.research_checked_at_utc)+"). Okna mogą się różnić; odzysk nie zatwierdza rozliczeń.");
   for(const [key,name] of Object.entries(collectorHealth)){
-    const chip=document.createElement("span");chip.className="collector-chip "+key.toLowerCase();chip.textContent=name+": "+rows.filter(r=>r.health===key).length;summary.append(chip);
+    const chip=document.createElement("span");chip.className="collector-chip "+key.toLowerCase();chip.textContent=name+": "+rows.filter(r=>kind(r)===key).length;summary.append(chip);
   }
   const headers=["Kolektor / cykl","Stan","Kontrola","Czas danych","Ostatni zapis","Opóźnienie","Pokrycie","Kolejka","Diagnostyka"];
   for(const r of rows){
     const tr=document.createElement("tr");tr.dataset.collector=r.id;
-    const values=[r.title+" · "+r.cadence,collectorHealth[r.health]||"Nieustalone",collectorTime(r.checked_at_utc),
+    const values=[r.title+" · "+r.cadence,collectorHealth[kind(r)]||"Nieustalone",collectorTime(r.checked_at_utc),
        collectorTime(r.latest_at_utc)+(Number.isFinite(r.age_seconds)?" · wiek "+collectorDuration(r.age_seconds):""),
        collectorTime(r.last_write_utc),collectorDuration(r.delay_seconds),
        Number.isInteger(r.available)&&Number.isInteger(r.expected)?r.available+" / "+r.expected:"—",
        Number.isInteger(r.pending)?String(r.pending):"—",[r.error,r.detail].filter(Boolean).join(" · ")||"—"];
-    values.forEach((value,i)=>{const td=document.createElement("td");td.dataset.label=headers[i];td.textContent=value;if(i===1)td.className="collector-health "+(collectorHealth[r.health]?r.health.toLowerCase():"unknown");tr.append(td)});
+    values.forEach((value,i)=>{const td=document.createElement("td");td.dataset.label=headers[i];td.textContent=value;if(i===1)td.className="collector-health "+(collectorHealth[kind(r)]?kind(r).toLowerCase():"unknown");tr.append(td)});
     body.append(tr);
   }
   const defrost=rows.find(r=>r.id==="defrost_minutes");

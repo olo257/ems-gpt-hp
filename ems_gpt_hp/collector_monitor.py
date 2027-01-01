@@ -33,7 +33,7 @@ def snapshot(at, s, temp=None, actuals=None, energy_end=None, forecast=None):
     rows = []
     def add(key, title, cadence, state=None, *, checked=None, latest=None, written=None,
             close=None, threshold=None, available=None, expected=None, pending=None,
-            error=None, detail=None, warning=False, data_age=None):
+            error=None, detail=None, warning=False, data_age=None, category=None):
         checked, latest, written, close = (stamp(x, at) for x in (checked, latest, written, close))
         available, expected, pending = map(count, (available, expected, pending))
         # Never claim freshness of an unavailable source, nor infer exact commit from a check.
@@ -43,14 +43,18 @@ def snapshot(at, s, temp=None, actuals=None, energy_end=None, forecast=None):
             health = "DISABLED"
         elif error or state in BAD:
             health = "ERROR"
-        elif state in WARN or warning or pending not in (None, 0) or (available is not None and expected is not None and available < expected):
+        elif state in {"STALE", "MONITOR_STALE"} or (threshold is not None and checked is not None and (at-checked).total_seconds() > threshold):
             health = "WARNING"
-        elif threshold is not None and checked is not None and (at-checked).total_seconds() > threshold:
-            health = "WARNING"
+            category = "CURRENT"
             detail = (detail + " · " if detail else "") + "Brak świeżej kontroli"
         elif data_age is not None and age is not None and age > data_age:
             health = "WARNING"
+            category = "CURRENT"
             detail = (detail + " · " if detail else "") + "Najnowsze dane nieaktualne"
+        elif state in WARN or warning or pending not in (None, 0) or (available is not None and expected is not None and available < expected):
+            health = "WARNING"
+            if state in {"HA_RETRYING", "BACKLOG", "PENDING"}:
+                category = "CURRENT"
         elif state is None or state in WAIT or (checked is None and latest is None and written is None):
             health = "UNKNOWN"
         else:
@@ -58,7 +62,8 @@ def snapshot(at, s, temp=None, actuals=None, energy_end=None, forecast=None):
         rows.append(dict(id=key,title=title,cadence=cadence,state=state,health=health,
                          checked_at_utc=checked,latest_at_utc=latest,last_write_utc=written,
                          delay_seconds=delay,age_seconds=age,available=available,expected=expected,
-                         pending=pending,error=error,detail=detail))
+                         pending=pending,error=error,detail=detail,
+                         category=(category or "CURRENT") if health=="WARNING" else health))
     c=s.get("continuity") or {}; out=s.get("outbox") or {}
     add("poll","Odczyt HASS","1 min",s.get("collector"),checked=s.get("last_poll_utc"),
         latest=s.get("last_success_utc"),threshold=180,data_age=180,error=s.get("last_error_code"),
@@ -84,7 +89,7 @@ def snapshot(at, s, temp=None, actuals=None, energy_end=None, forecast=None):
         checked=core.get("checked_at_utc"),latest=core.get("latest_minute_utc"),
         available=core.get("written_minutes"),expected=core.get("expected_minutes"),
         threshold=180,error=core.get("error"),
-        warning=bool(core.get("duplicate_minutes") or core.get("invalid_rows")),detail=details)
+        warning=bool(core.get("duplicate_minutes") or core.get("invalid_rows")),detail=details,category=None if core.get("invalid_rows") else "HISTORY")
     rec=s.get("core_recorder_research_coverage") or {}
     for period,title in (("coverage_24h","Core · pokrycie badawcze 24 h"),("coverage_7d","Core · pokrycie badawcze 7 dni")):
         v=rec.get(period) or {}
@@ -96,7 +101,7 @@ def snapshot(at, s, temp=None, actuals=None, energy_end=None, forecast=None):
         add("core_recorder_"+period,title,"5 min · shadow",rec.get("state"),
             checked=rec.get("checked_at_utc"),available=v.get("research_complete_quarters"),
             expected=v.get("expected_quarters"),pending=v.get("unresolved_quarters"),
-            threshold=600,error=rec.get("error"),warning=bool(rec.get("invalid_rows")),detail=detail)
+            threshold=600,error=rec.get("error"),warning=bool(rec.get("invalid_rows")),detail=detail,category=None if rec.get("invalid_rows") else "HISTORY")
     data=s.get("data") or {}; slot=data.get("latest_slot") or {}; catch=s.get("catchup") or {}
     add("rollup","Agregaty 15 min / godzina / doba","1 min",s.get("research"),
         checked=s.get("research_checked_utc"),latest=slot.get("slot_start_utc"),written=slot.get("updated_at_utc"),
@@ -116,7 +121,7 @@ def snapshot(at, s, temp=None, actuals=None, energy_end=None, forecast=None):
         add("temp_"+key,title,"15 min + 2 min",temp.get("status"),
             checked=temp.get("checked_at_utc"),latest=t,written=last.get("recorded_at_utc"),
             close=t+Q if t else None,available=v.get("available"),expected=v.get("expected"),
-            data_age=32*60,detail="24 h · historyczne opóźnione: "+str(v.get("late","—")))
+            data_age=32*60,detail="24 h · historyczne opóźnione: "+str(v.get("late","—")),category="HISTORY")
     gaps=[]
     # Exactly the same canonical window and channels as execution/balance, independent of graph range.
     co,op,sources=actuals if actuals is not None else ({},{},{})
@@ -145,7 +150,8 @@ def snapshot(at, s, temp=None, actuals=None, energy_end=None, forecast=None):
             checked=worker.get("checked_at_utc") if source=="operation" else s.get("research_checked_utc"),
             latest=t,written=w,close=t+Q if t else None,available=n,expected=exp,
             data_age=46*60,error=worker.get("error_code") if source=="operation" else s.get("research_error_code"),
-            detail="24 h · pełne próbki live" if key=="defrost_minutes" else "24 h · kanoniczne kwadranse")
+            detail="24 h · pełne próbki live" if key=="defrost_minutes" else "24 h · kanoniczne kwadranse",
+            category="HISTORY" if t is not None and energy_end is not None and t==energy_end-Q else None)
     opstate=s.get("operation_recovery") or {}
     add("operation_recovery","Odzysk CWU / chłodzenia","1 min",opstate.get("state"),
         checked=opstate.get("checked_at_utc"),threshold=180,
@@ -167,10 +173,15 @@ def snapshot(at, s, temp=None, actuals=None, energy_end=None, forecast=None):
     add("radiation","Promieniowanie · satelita","6 h + 3 h dostępności",th.get("state"),
         checked=th.get("checked_at_utc"),latest=th.get("radiation_last_slot_utc"),written=th.get("radiation_last_write_utc"),
         close=stamp(th.get("radiation_last_slot_utc"),at)+Q if stamp(th.get("radiation_last_slot_utc"),at) else None,available=th.get("radiation_quarters"),expected=th.get("expected_quarters"),threshold=1800,
-        error=th.get("archive_error") or th.get("error_code"),detail="Archiwum · zwłoka dostawcy jest oczekiwana")
+        error=th.get("archive_error") or th.get("error_code"),category="HISTORY",
+        detail="Archiwum · zwłoka dostawcy jest oczekiwana · luki historyczne: "+str(th.get("radiation_historical_missing","—"))+
+        " · ostatnia próba odzysku: "+str(th.get("radiation_retry_result","—")))
     add("thermal","Kalibracja termiczna","cykl uczenia",th.get("state"),checked=th.get("checked_at_utc"),
         written=tr.get("finished_at_utc"),threshold=1800,error=th.get("error_code"),
-        warning=tr.get("accepted") is False,detail=tr.get("status"))
+        warning=tr.get("accepted") is False,category="RESEARCH",
+        detail=" · ".join(filter(None,[tr.get("status"),
+            ("Pary: "+str(tr["training_pairs"])+" / "+str((tr.get("thresholds") or {}).get("training_pairs","—"))) if type(tr.get("training_pairs")) is int else None,
+            ", ".join(str(k)+": "+str(v) for k,v in sorted((tr.get("fit_diagnostics") or {}).items()))])))
     run=data.get("latest_run") or {}; fb=(forecast or {}).get("batch") or {}
     add("learning","Uczenie i COP","cykl uczenia",s.get("learning"),checked=s.get("research_checked_utc"),
         written=run.get("finished_at_utc"),error=s.get("research_error_code"),detail=run.get("status"))
@@ -180,7 +191,10 @@ def snapshot(at, s, temp=None, actuals=None, energy_end=None, forecast=None):
     sh=s.get("model_shadow") or {}; sl=sh.get("latest") or {}
     add("shadow","Prognozy B / C / C+","po emisji A",sh.get("state"),checked=sh.get("checked_at_utc"),
         latest=sl.get("origin_utc"),written=sl.get("finished_at_utc"),error=sh.get("error_code"),
-        warning=bool(sl and sl.get("status")!="RESEARCH_COMPLETE"),detail=sl.get("reason") or sl.get("status"))
+        warning=bool(sl and sl.get("status")!="RESEARCH_COMPLETE"),category="RESEARCH",
+        detail=" · ".join(filter(None,[sl.get("reason") or sl.get("status"),
+            "B/C: brakujące kwalifikujące się dni: "+str((sh.get("readiness") or {}).get("bc_missing_issue_days","—")),
+            "C+: brakujące dni: "+str((sh.get("readiness") or {}).get("c_plus_missing_issue_days","—"))])))
     a=s.get("core_replay_archive") or {}
     add("trace_archive","Archiwum śladów Core","5 min / 1 min zaległości",a.get("state"),
         checked=a.get("checked_at_utc"),written=a.get("last_archived_utc"),pending=a.get("pending"),threshold=660,
@@ -188,8 +202,11 @@ def snapshot(at, s, temp=None, actuals=None, energy_end=None, forecast=None):
     a=s.get("core_trace_audit") or {}; la=a.get("latest") or {}
     add("audit","Audyt śladu Core","cykl kontrolny",a.get("state"),checked=a.get("checked_at_utc"),
         latest=la.get("archived_at_utc"),available=a.get("checked"),expected=a.get("expected"),
-        error=a.get("error_code"),warning=la.get("outcome") in {"VIOLATION","INCOMPLETE_EVIDENCE"},
-        detail=la.get("publication"))
+        error=a.get("error_code") or la.get("error_code") or ("ARCHIVE_INTEGRITY" if la.get("outcome")=="INTEGRITY_ERROR" or (a.get("outcomes") or {}).get("INTEGRITY_ERROR") else None),
+        warning=la.get("outcome") in {"VIOLATION","INCOMPLETE_EVIDENCE"} or bool((a.get("outcomes") or {}).get("VIOLATION")) or bool((a.get("outcomes") or {}).get("INCOMPLETE_EVIDENCE")),
+        category="PROGRESS" if a.get("state")=="SCANNING" and la.get("outcome") not in {"VIOLATION","INCOMPLETE_EVIDENCE"} and not any((a.get("outcomes") or {}).get(k) for k in ("VIOLATION","INCOMPLETE_EVIDENCE","INTEGRITY_ERROR")) else None,
+        detail=" · ".join(filter(None,[la.get("publication"),a.get("state"),
+            "Wyniki: "+", ".join(str(k)+": "+str(v) for k,v in sorted((a.get("outcomes") or {}).items()))])))
     er=s.get("core_economic_replay") or {}
     add("replay","Niezależny replay Core","po nowym śladzie",
         "DISABLED" if er.get("reason")=="UNSUPPORTED_RUNTIME" else er.get("state"),
@@ -200,11 +217,18 @@ def snapshot(at, s, temp=None, actuals=None, energy_end=None, forecast=None):
         checked=ec.get("checked_at_utc"),latest=t,written=el.get("archived_at_utc"),close=t+Q if t else None,
         available=cov.get("archived_slots"),expected=cov.get("expected_slots"),pending=cov.get("pending_slots"),threshold=180,
         error=ec.get("reason") if ec.get("state")=="RETRYING" else None,
-        warning=bool(cov.get("rejected_slots")),detail="7 dni · odrzucone: "+str(cov.get("rejected_slots","—"))+
+        warning=bool(cov.get("rejected_slots")),category="HISTORY" if cov.get("pending_slots")==0 else None,detail="7 dni · odrzucone: "+str(cov.get("rejected_slots","—"))+
         (" · checkpoint: "+str(ec["checkpoint_state"]) if ec.get("checkpoint_state") else "")+
         (" · "+", ".join(str(k)+": "+str(v) for k,v in sorted(reasons.items())) if reasons else ""))
     an=s.get("core_settlement_analysis") or {}
     add("analysis","Analiza ekonomiczna","cykl kontrolny",an.get("state"),checked=an.get("checked_at_utc"),
         available=an.get("accepted_slots"),expected=an.get("expected_slots"),error=an.get("reason") if an.get("state")=="UNAVAILABLE" else None,
-        detail="7 dni · odczyt, nie zapis")
-    return dict(contract="HP_COLLECTOR_MONITOR_V1",as_of_utc=at,actuation=False,rows=rows,defrost_gaps=gaps)
+        detail="7 dni · odczyt, nie zapis",category="HISTORY")
+    # Different source windows: do not subtract or combine their counters.
+    comparison={"strict": {"available":count(cov.get("archived_slots")),"expected":count(cov.get("expected_slots")),
+                            "checked_at_utc":stamp(ec.get("checked_at_utc"),at)},
+                "research": {k:count((rec.get("coverage_7d") or {}).get(k)) for k in
+                             ("original_complete_quarters","shadow_completed_quarters","research_complete_quarters","expected_quarters")},
+                "research_checked_at_utc":stamp(rec.get("checked_at_utc"),at)}
+    return dict(contract="HP_COLLECTOR_MONITOR_V1",as_of_utc=at,actuation=False,rows=rows,defrost_gaps=gaps,
+                settlement_coverage=comparison)

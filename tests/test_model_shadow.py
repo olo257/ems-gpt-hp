@@ -126,3 +126,11 @@ class ModelShadow(TestCase):
         r=attach_a({"steps":[{"start_utc":START.isoformat()},{"start_utc":(START+SLOT).isoformat()}]},a)
         self.assertEqual([x["a_kwh"] for x in r["steps"]],[0.0,None])
 
+
+class ReadinessTests(TestCase):
+    def test_counts_only_qualified_issue_days(self):
+        from ems_gpt_hp.model_shadow import readiness
+        r=readiness(dict(reason="INSUFFICIENT_ARCHIVED_ISSUES",training_vintages=["a","a","b"],c_plus_training_issue_days=2))
+        self.assertEqual(r["bc_missing_issue_days"],4)
+        self.assertEqual(r["c_plus_missing_issue_days"],5)
+        self.assertIsNone(readiness(dict(reason="MISSING_OR_STALE_WEATHER",training_vintages=[]))["bc_missing_issue_days"])

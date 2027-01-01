@@ -220,11 +220,29 @@ def metrics(batches,obs,cutoff,eligible_origins=None,archive_started_at=None):
             "promotion":"NOT_AUTHORIZED","economic_replay":"PENDING_ACTUAL_CORE_REPLAY","c_plus":c_plus}
 
 
+def readiness(report):
+    """Count qualifying training days, not simply elapsed calendar days."""
+    from .weather_research import MIN_ARCHIVED_ISSUE_DAYS
+    from .modulation_research import MIN_ISSUE_DAYS
+    if not report:
+        return {}
+    vintages=report.get("training_vintages")
+    # Earlier gates may have prevented counting historical issues at all.
+    counted=(report.get("reason") in ("INSUFFICIENT_ARCHIVED_ISSUES","INSUFFICIENT_WEATHER_TRAINING")
+             or report.get("status")=="RESEARCH_FORECAST")
+    bc=len(vintages) if counted and isinstance(vintages,list) else None
+    cp=report.get("c_plus_training_issue_days")
+    return {"bc_issue_days":bc,"bc_required_issue_days":MIN_ARCHIVED_ISSUE_DAYS,
+            "bc_missing_issue_days":max(0,MIN_ARCHIVED_ISSUE_DAYS-bc) if bc is not None else None,
+            "c_plus_issue_days":cp,"c_plus_required_issue_days":MIN_ISSUE_DAYS,
+            "c_plus_missing_issue_days":max(0,MIN_ISSUE_DAYS-cp) if type(cp) is int and counted else None}
+
+
 class ShadowWorker:
     def __init__(self,opts,store,weather,archive,status,stop,*,clock=now):
         self.opts,self.store,self.weather,self.archive=opts,store,weather,archive
         self.status,self.stop,self.clock=status,stop,clock
-        self.last_metrics=None;self.summary=None;self.last_id=None;self.quality_id=None;self.latest_quality=None;self.latest_modulation=None
+        self.last_metrics=None;self.summary=None;self.last_id=None;self.quality_id=None;self.latest_quality=None;self.latest_modulation=None;self.latest_readiness={}
     def tick(self):
         if not self.opts.weather.enabled:
             self.status.update(model_shadow={"state":"DISABLED","actuation":False});return
@@ -285,9 +303,10 @@ class ShadowWorker:
                 self.latest_quality=archived["report"].get("input_quality") if archived else None
                 self.latest_modulation=({k:v for k,v in archived["report"].items() if k.startswith("c_plus_")
                                          and k!="c_plus_training_vintages"} if archived else None)
+                self.latest_readiness=readiness(archived["report"] if archived else None)
                 self.quality_id=archived["metadata"]["forecast_id"] if archived else None
             self.status.update(model_shadow={"state":"IDLE","actuation":False,"checked_at_utc":self.clock(),"latest":meta,
-                                              "metrics":self.summary,"input_quality":self.latest_quality,"c_plus":self.latest_modulation})
+                                              "metrics":self.summary,"input_quality":self.latest_quality,"c_plus":self.latest_modulation,"readiness":self.latest_readiness})
         except Exception:
             previous=self.status.get().get("model_shadow",{})
             self.status.update(model_shadow={"state":"UNAVAILABLE","actuation":False,

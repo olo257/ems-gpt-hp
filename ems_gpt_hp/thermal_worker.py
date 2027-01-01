@@ -105,6 +105,7 @@ class ThermalWorker:
         self.opts=opts;self.history=history;self.store=store;self.status=status;self.stop=stop
         self.provider=provider or Satellite();self.clock=clock;self.last_fetch=None;self.last_attempt=None
         self.last_imported=0;self.archive_error=None;self.last_probe=None
+        self.radiation_retry_done=False;self.radiation_retry_result=None
 
     def tick(self):
         if not self.opts.thermal_calibration_enabled:
@@ -129,20 +130,36 @@ class ThermalWorker:
         try:
             recorded={}
             radiation=self.store.radiation(site,start,end,recorded=recorded)
-            if self.last_fetch is None or at-self.last_fetch>=timedelta(hours=6):
-                self.last_fetch=at;self.archive_error=None
+            # Extra retry once per six-hour cycle for older, bounded gaps only.
+            # The same provider/native-overlap validator is used; no interpolation.
+            def older_gaps():
+                return {start+i*timedelta(minutes=15) for i in range(int((end-start)/timedelta(minutes=15)))
+                        if start+i*timedelta(minutes=15)<end-timedelta(hours=6)
+                        and start+i*timedelta(minutes=15) not in radiation}
+            gaps=older_gaps()
+            regular=self.last_fetch is None or at-self.last_fetch>=timedelta(hours=6)
+            retry_gaps=not regular and not self.radiation_retry_done and 0<len(gaps)<=96 and at-self.last_fetch>=timedelta(hours=1)
+            if regular or retry_gaps:
+                if regular:
+                    self.last_fetch=at;self.radiation_retry_done=False
+                else:
+                    self.radiation_retry_done=True
+                self.archive_error=None
                 try:
                     fetched=self.provider.fetch(self.opts.weather,start,end,self.opts.history_days)
                 except Exception:
                     self.archive_error="RADIATION_PROVIDER_UNAVAILABLE"
+                    if retry_gaps:self.radiation_retry_result="PROVIDER_UNAVAILABLE"
                 else:
                     if self.stop.is_set():return
-                    missing={t:v for t,v in fetched.items() if t not in radiation and start<=t<end}
+                    missing={t:v for t,v in fetched.items() if t not in radiation and start<=t<end and (regular or t in gaps)}
                     self.store.append_radiation(site,missing,self.clock())
                     # Read only durable, verified rows, never uncommitted fetched values.
                     recorded.clear()
                     radiation=self.store.radiation(site,start,end,recorded=recorded)
                     self.last_imported=len(missing)
+                    if retry_gaps:self.radiation_retry_result="RECOVERED "+str(len(gaps)-len(gaps-radiation.keys()))+" / "+str(len(gaps))
+            gaps=older_gaps()
             latest=self.store.latest(scope,contract=contract)
             accepted=self.store.latest(scope,accepted=True,contract=contract)
             # Run immediately on first enable, then at the configured learning cadence.
@@ -165,6 +182,7 @@ class ThermalWorker:
                     latest=self.store.latest(scope,contract=contract);accepted=self.store.latest(scope,accepted=True,contract=contract)
             self.status.update(thermal_calibration={**state,"state":"IDLE","archive_error":self.archive_error,
                 "radiation_last_slot_utc":max(radiation,default=None),"radiation_last_write_utc":recorded.get(max(radiation,default=None)),"radiation_quarters":len(radiation),"expected_quarters":int((end-start)/timedelta(minutes=15)),
+                "radiation_historical_missing":len(gaps),"radiation_retry_result":self.radiation_retry_result,
                 "window_start_utc":start.isoformat(),"window_end_utc":end.isoformat(),"latest":latest,"accepted":accepted,
                 "checked_at_utc":at.isoformat()})
         except Exception:

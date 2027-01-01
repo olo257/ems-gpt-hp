@@ -782,3 +782,19 @@ automatyczny odzysk zamkniętego kwadransa z Recorder używa dotychczasowych
 progów, osobnego źródła i tabel odzysku. WebUI pokazuje ostatni incydent
 kanału od startu i liczbę ponowień w ostatniej minucie, odrębnie od
 błędów transportu HA. Brak zmian sterowania, schematu i uprawnień MariaDB.
+
+
+### Monitoring gotowości i odzysku (0.5.40)
+
+Kategoria monitoringu jest dodatkowa względem dotychczasowego health. Nieświeży
+odczyt ma pierwszeństwo przed historycznym pokryciem. Trwający audyt nie
+oznacza awarii; naruszenie lub błąd nadal jest widoczny. Porównanie rozliczeń
+ścisłych i pokrycia badawczego pokazuje niezależne czasy odczytu i okna.
+Licznik dni B/C oraz C+ pochodzi z faktycznych kwalifikujących się emisji
+w ostatniej partii, nie z liczby dni kalendarzowych. Brak licznika oznacza
+brak potwierdzenia, nie zero. Parametry odrzuconych modeli nie są publikowane;
+diagnostyka wskazuje kierunek przekroczenia istniejących granic.
+Archiwum satelitarne: dla 1–96 historycznych luk starszych niż sześć godzin
+względem zamkniętego okna jedna dodatkowa próba godzinę po regularnym pobraniu,
+co najwyżej raz na cykl sześciogodzinny. Ten sam provider i walidator,
+INSERT-only, bez interpolacji i bez zmiany kryteriów uczenia.
