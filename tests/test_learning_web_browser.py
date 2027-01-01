@@ -88,7 +88,7 @@ class BrowserSmoke(unittest.TestCase):
         store.forecast_quarters.return_value=[]
         store.temperature_view.return_value=dict(contract="CORE_TEMPERATURE_VIEW_V1",status="LEGACY",
             recovery_status="NOT_APPLICABLE",expected_quarters=0,channels={},quarters=[])
-        performance=PerformanceMonitor(wall=lambda:START.timestamp(),rss=lambda:42.5,system_ram=lambda:58.)
+        performance=PerformanceMonitor(wall=lambda:START.timestamp(),rss=lambda:42.5,system_ram=lambda:58.,private=lambda:32.5)
         performance.sample()
         performance.record_calculation("FORECAST_CO",2.144,"RESEARCH_COMPLETE")
         server=ThreadingHTTPServer(("127.0.0.1",0),make_handler(store,s,TZ,allowed_ip="127.0.0.1",clock=lambda:START,performance=performance))
@@ -130,6 +130,11 @@ class BrowserSmoke(unittest.TestCase):
                     self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
                     page.locator("[data-tab='performance']").click()
                     page.wait_for_function("document.getElementById('perfRam').textContent.includes('42,5')")
+                    self.assertIn("32,5",page.locator("#perfPrivate").inner_text())
+                    self.assertEqual(page.locator("#perfCollectorRows").count(),1)
+                    page.locator("#perfEventCount").click()
+                    self.assertTrue(page.locator("#perfEvents").evaluate("(e)=>e.open"))
+                    page.locator("#perfEventCount").click()
                     self.assertIn("2,144",page.locator("#perfCalc").inner_text())
                     self.assertIn("Prognoza CO",page.locator("#perfCalcDetail").inner_text())
                     self.assertTrue(page.locator("#perfCpuChart").is_visible())

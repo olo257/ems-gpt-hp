@@ -1,3 +1,10 @@
+## 0.5.36
+
+- Bounded process RSS event history, independent collector observations and private resident memory sampling.
+- Best-effort glibc heap trimming after growth, only when the research queue is idle; no forced GC or change to collector scheduling.
+- Read Core trace as original binary bytes, avoiding the intermediate decoded SQL string and extra copy; preserve SHA-256, strict JSON and archive limits.
+- No changes to SQL schema, validation thresholds, forecasts or LEARNING/shadow actuation policy.
+
 ## 0.5.35
 
 - Wszystkie kanały temperatur (salon, ogród, zewnętrzna, zasilanie i powrót): poprawna bieżąca wartość HA nie wygasa z powodu wieku raportu. Nadal odrzucamy niedostępność, brak stanu, wartości poza zakresem, złą jednostkę oraz przyszły czas.

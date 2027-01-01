@@ -16,7 +16,7 @@ class PerformanceTests(unittest.TestCase):
         self.sys, self.rss, self.ram = (1000, 500), 42., 58.
         self.monitor = PerformanceMonitor(wall=lambda:self.wall, monotonic=lambda:self.mono,
             cpu=lambda:self.cpu, rss=lambda:self.rss, system_cpu=lambda:self.sys,
-            system_ram=lambda:self.ram)
+            system_ram=lambda:self.ram, private=lambda:31., trim=lambda:True)
 
     def advance(self, seconds=5, cpu=2.5):
         self.wall += seconds
@@ -109,6 +109,82 @@ class PerformanceTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):m.run_task("ERROR",Mock(side_effect=RuntimeError))
         self.assertEqual(m.run_task("NEXT",lambda:3),3)
         self.assertIsNone(m.snapshot()["research_memory"]["active"])
+
+    def test_private_sampling_and_bounded_history(self):
+        m=self.monitor
+        calls=[]
+        m.private=lambda: calls.append(self.wall) or 31.
+        m.sample()
+        for i in range(5):self.advance();m.sample()
+        self.assertEqual(len(calls),1)
+        self.advance();m.sample()
+        self.assertEqual(len(calls),2)
+        self.assertEqual(m.snapshot()["research_memory"]["private_mib"],31.)
+        for i in range(m.MAX_EVENTS+20):
+            def work():self.advance(1)
+            m.observe("TELEMETRY",work)
+        r=m.snapshot()["research_memory"]
+        self.assertEqual(len(r["events"]),m.MAX_EVENTS)
+        self.assertEqual(r["collectors"]["TELEMETRY"]["runs"],m.MAX_EVENTS+20)
+        self.advance(3601)
+        self.assertEqual(m.snapshot()["research_memory"]["events"],[])
+
+    def test_trim_requires_idle_growth_and_cooldown(self):
+        m=self.monitor;m.sample()
+        calls=[]
+        def trim():
+            calls.append(self.wall)
+            self.rss=65.
+            return True
+        m.trim=trim
+        m.maybe_trim();self.assertEqual(calls,[])
+        def work():
+            self.rss=120.
+            self.advance(1)
+            m.maybe_trim()
+            self.assertEqual(len(calls),0)
+        m.run_task("TRACE_ARCHIVE",work)
+        m.observe("SQL_WRITER",m.maybe_trim)
+        self.assertEqual(len(calls),0)
+        m.maybe_trim()
+        self.assertEqual(len(calls),1)
+        r=m.snapshot()["research_memory"]
+        self.assertEqual(r["allocator_trim"]["rss_delta_mib"],-55.)
+        self.assertEqual(r["events"][-1]["scope"],"MAINTENANCE")
+        def growth():self.rss=140.;self.advance(1)
+        m.run_task("TRACE_ARCHIVE",growth);m.maybe_trim()
+        self.assertEqual(len(calls),1)
+        self.advance(300);m.maybe_trim()
+        self.assertEqual(len(calls),2)
+
+    def test_trim_failure_does_not_block_research_or_collectors(self):
+        m=self.monitor;m.sample()
+        def growth():self.rss=130.;self.advance(1)
+        m.run_task("SETTLEMENT",growth)
+        m.trim=Mock(side_effect=RuntimeError)
+        m.maybe_trim()
+        self.assertEqual(m.snapshot()["research_memory"]["allocator_trim"]["status"],"ERROR")
+        self.assertEqual(m.run_task("NEXT",lambda:5),5)
+        self.assertEqual(m.observe("SQL_WRITER",lambda:6),6)
+
+    def test_collector_does_not_wait_on_research(self):
+        m=self.monitor
+        left=threading.Event();release=threading.Event()
+        def research():
+            left.set();release.wait(3)
+        t=threading.Thread(target=m.run_task,args=("TRACE_AUDIT",research))
+        t.start()
+        try:
+            self.assertTrue(left.wait(2))
+            def collector():
+                self.advance(1)
+                return "written"
+            self.assertEqual(m.observe("SQL_WRITER",collector),"written")
+            r=m.snapshot()["research_memory"]
+            self.assertEqual(r["active"]["kind"],"TRACE_AUDIT")
+            self.assertEqual(r["collectors"]["SQL_WRITER"]["runs"],1)
+        finally:
+            release.set();t.join(3)
 
     def test_api_independent_of_sql_and_range_validation(self):
         m=self.monitor;m.sample();store=Mock()
