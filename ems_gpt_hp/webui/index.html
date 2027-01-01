@@ -225,6 +225,30 @@
         </tbody></table></div>
         <p class="footnote">Warunkowa symulacja historyczna; obie strefy muszą przejść walidację, inaczej parametry nie są publikowane. Model nie wpływa na sterowanie.</p>
       </article>
+      <article class="card"><h2>Model referencyjny domu V2 · shadow</h2>
+        <p>Stała hipoteza dwustrefowa, nie zaakceptowana kalibracja. Porównanie na nowych pomiarach po 01.01.2027, niezależnie od automatycznych modeli domu i garażu.</p>
+        <dl class="stats">
+          <div><dt>Wynik referencyjny</dt><dd id="refV2State">—</dd></div>
+          <div><dt>Ostatni raport</dt><dd id="refV2Last">—</dd></div>
+          <div><dt>Okno od / do</dt><dd id="refV2Window">—</dd></div>
+          <div><dt>Pary oceny / minimum</dt><dd id="refV2Pairs">—</dd></div>
+          <div><dt>Straty domu / garażu</dt><dd id="refV2Loss">—</dd></div>
+          <div><dt>Pojemność domu / garażu</dt><dd id="refV2Capacity">—</dd></div>
+          <div><dt>Wymiana ciepła</dt><dd id="refV2Exchange">—</dd></div>
+          <div><dt>Stała czasowa podłogówki</dt><dd id="refV2Delay">—</dd></div>
+          <div><dt>Udział CO garażu (założenie)</dt><dd id="refV2Share">—</dd></div>
+          <div><dt>Moc efektywna kominka (założenie)</dt><dd id="refV2Fireplace">—</dd></div>
+          <div><dt>Wpływ wiatru dom / garaż</dt><dd id="refV2Wind">—</dd></div>
+          <div><dt>Zyski słoneczne dom / garaż</dt><dd id="refV2Solar">—</dd></div>
+          <div><dt>Zyski wewnętrzne dom / garaż</dt><dd id="refV2Gain">—</dd></div>
+        </dl>
+        <div class="analysis-table-wrap" tabindex="0"><table class="analysis-table"><thead><tr><th>Horyzont</th><th>Bloki</th><th>RMSE dom / garaż (°C)</th><th>RMSE utrzymania temp. dom / garaż</th><th>Maks. błąd dom / garaż (°C)</th></tr></thead><tbody>
+          <tr><td>6 h</td><td id="refV2Blocks6">—</td><td id="refV2Rmse6">—</td><td id="refV2Base6">—</td><td id="refV2Max6">—</td></tr>
+          <tr><td>12 h</td><td id="refV2Blocks12">—</td><td id="refV2Rmse12">—</td><td id="refV2Base12">—</td><td id="refV2Max12">—</td></tr>
+          <tr><td>24 h</td><td id="refV2Blocks24">—</td><td id="refV2Rmse24">—</td><td id="refV2Base24">—</td><td id="refV2Max24">—</td></tr>
+        </tbody></table></div>
+        <p class="footnote">Ocena warunkowa na znanej pogodzie i mocy CO, nie prognoza wyprzedzająca. Przed pełnym pokryciem wyniki są wstępne. Nawet spełnienie progów nie powoduje akceptacji automatycznego modelu ani sterowania.</p>
+      </article>
     </section>
 
     <section id="forecast" class="page hidden">

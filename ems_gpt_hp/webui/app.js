@@ -411,6 +411,23 @@ function renderStatus(s){
   put("garageFireplace",fmt(gp.fireplace_gain_kw,2,"kW"));
   for(const h of [6,12,24]){const v=gr.validation?.[h]||{};put("garageBlocks"+h,fmt(v.blocks,0));put("garageHomeRmse"+h,fmt(v.home?.rmse_c,3)+" / "+fmt(v.home?.persistence_rmse_c,3));put("garageRmse"+h,fmt(v.garage?.rmse_c,3)+" / "+fmt(v.garage?.persistence_rmse_c,3));}
 
+  const ref=s.thermal_reference_v2||{},rr=ref.latest||{},rp=ref.reference_parameters||{};
+  const refLabels={WAITING:"Oczekiwanie na nowe dane",DISABLED:"Wyłączony",STALE:"Kontrola nieświeża",UNAVAILABLE:"Dane niedostępne",IDLE:"Ocena badawcza",INSUFFICIENT_REFERENCE_HISTORY:"Ocena wstępna — za mało danych",REFERENCE_UNSTABLE:"Niestabilna symulacja",REFERENCE_THRESHOLDS_MET:"Spełnia progi badawcze (bez akceptacji)",REFERENCE_THRESHOLDS_NOT_MET:"Nie spełnia progów badawczych"};
+  put("refV2State",refLabels[rr.status||ref.state]||"—");put("refV2Last",date(rr.finished_at_utc));
+  put("refV2Window",date(rr.window_start_utc||ref.reference_from_utc)+" / "+date(rr.window_end_utc));
+  put("refV2Pairs",fmt(rr.evaluation_pairs,0)+" / "+fmt(ref.thresholds?.evaluation_pairs,0));
+  const refPair=(a,b,n,u)=>fmt(a,n)+" / "+fmt(b,n,u);
+  put("refV2Loss",refPair(rp.home_loss_kw_k==null?null:rp.home_loss_kw_k*1000,rp.garage_loss_kw_k==null?null:rp.garage_loss_kw_k*1000,0,"W/K"));
+  put("refV2Capacity",refPair(rp.home_capacity_kwh_k,rp.garage_capacity_kwh_k,2,"kWh/K"));
+  put("refV2Exchange",fmt(rp.exchange_kw_k,3,"kW/K"));put("refV2Delay",fmt(rp.floor_delay_h,1,"h"));
+  put("refV2Share",fmt(rp.garage_heat_fraction==null?null:100*rp.garage_heat_fraction,0,"%"));
+  put("refV2Fireplace",fmt(rp.fireplace_gain_kw,1,"kW"));
+  put("refV2Wind",refPair(rp.home_wind_kw_k_per_kmh,rp.garage_wind_kw_k_per_kmh,4,"kW/K/(km/h)"));
+  put("refV2Solar",refPair(rp.home_solar_kw_per_kwm2,rp.garage_solar_kw_per_kwm2,2,"kW/(kW/m²)"));
+  put("refV2Gain",refPair(rp.home_internal_gain_kw,rp.garage_internal_gain_kw,2,"kW"));
+  for(const h of [6,12,24]){const v=rr.validation?.[h]||{};put("refV2Blocks"+h,fmt(v.blocks,0));
+    for(const [id,key] of [["refV2Rmse","rmse_c"],["refV2Base","persistence_rmse_c"],["refV2Max","max_abs_c"]])put(id+h,refPair(v.home?.[key],v.garage?.[key],3,"°C"));}
+
   put("core",label(d.core_calendar));put("qTotal",fmt(cov.n,0));put("qFull",fmt(Number.isFinite(cov.full_slots)?cov.full_slots:Number(cov.full_slots??NaN),0));put("qLinked",fmt(Number.isFinite(cov.linked_slots)?cov.linked_slots:Number(cov.linked_slots??NaN),0));put("presentCount",sample.numeric_present!==undefined?sample.numeric_present+" / "+(sample.quality?.numeric_expected??14)+" poprawnych pól liczbowych":"Brak próbki");
   const list=$("issues");list.replaceChildren();const problems=Object.entries(sample.quality?.issues||{});
   if(!problems.length){const li=document.createElement("li");li.textContent=sample.numeric_present===undefined?"Brak danych":"Brak zgłoszonych problemów w ostatnim odczycie";list.append(li)}

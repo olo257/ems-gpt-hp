@@ -827,3 +827,25 @@ persistencji pozostają obowiązkowe, jak dotychczasowe fizyczne granice paramet
 Nowa rewizja `HOUSE_DELAY_GRID_0_5H_V2` uruchamia jedną próbę po aktualizacji
 i wchodzi do hasha wejść; istniejące raporty są niezmienne. Garaż i profil
 kominka bez zmian. Tylko badanie shadow, nie sterowanie.
+
+
+### Model referencyjny V2 (0.5.43)
+
+Stały punkt odniesienia dwustrefowy, bez uczenia parametrów, z oddzielnym kontraktem
+`THERMAL_TWO_ZONE_REFERENCE_V2` w istniejącym archiwum `ems_gpt_hp_thermal_runs`.
+Założenia: dom/garaż 150/45 W/K, 5,8/3,5 kWh/K, wymiana 50 W/K,
+τ podłogi 3 h, 10% mocy CO do garażu, zyski stałe 0,3/0,1 kW, słoneczne
+3/0,5 kW/(kW/m²), wiatr 1,5/0,5 W/K/(km/h), nominalny kominek 3 kW wg
+istniejącego profilu. Są hipotezą, nie identyfikacją pełnego budynku.
+
+Ocena tylko dla kwadransów od 2027-01-01 15:00 UTC (16:00 CET) oraz po
+aktywacji czujnika garażu; niezależna od danych wykorzystanych do przygotowania
+hipotezy. Bez interpolacji, z aktualnym wymaganiem rozgrzewania 4τ. Wstępne wyniki
+mogą pojawić się wcześniej, pełna ocena wymaga 672 par, co najmniej 2
+niezależnych bloków na horyzont 6/12/24 h; obie strefy muszą spełnić RMSE ≤0,5°C,
+maksymalny błąd ≤1,5°C i poprawę ≥10% względem utrzymania temperatury początkowej.
+Wynik warunkowej symulacji używa rzeczywistej pogody i mocy wodnego obiegu CO,
+nie jest prognozą z wyprzedzeniem. Raport nigdy nie jest `accepted`, parametry
+kalibracji pozostają `None`; nie zasila planera, nie zmienia automatycznych
+modeli. Dane i ustawienia nie są zmieniane, raporty tylko dopisywane, bez nowej
+tabeli czy uprawnień. Zakładka Model pokazuje parametry i wyniki referencyjne.

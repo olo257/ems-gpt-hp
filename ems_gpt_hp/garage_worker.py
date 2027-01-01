@@ -3,13 +3,15 @@ from dataclasses import dataclass
 from .thermal_calibration import retry_probe_due, retry_data_ready, usable_input_stamps
 from datetime import datetime, timedelta
 from hashlib import sha256
-from math import isfinite
+from math import isfinite, ceil
 from statistics import mean
 from .learning_data import ENTITY_PATTERN, aware, quarter_at, sqltime, get_states
 from .recorder_recovery import STATS, stamp, request_json
 from .thermal_calibration import TWO_ZONE_CONTRACT
 from .thermal_radiation import GRACE as RADIATION_GRACE, site_key
 from .garage_thermal import evaluate_two_zone, AREAS
+from .thermal_reference import REFERENCE_FROM, reference_metadata, evaluate_reference
+from .thermal_calibration import REFERENCE_V2_CONTRACT
 from .weather_shadow import dump, now
 
 TABLE="ems_gpt_hp_garage_climate_15"
@@ -149,16 +151,47 @@ class GarageWorker:
     def __init__(self,opts,archive,reader,history,thermal,status,stop,*,clock=now):
         self.opts,self.archive,self.reader,self.history,self.thermal,self.status,self.stop=opts,archive,reader,history,thermal,status,stop
         self.clock=clock;self.cursor=None;self.last_attempt=None;self.last_probe=None
+        self.reference_attempt=None;self.reference_latest=None;self.reference_scope=None
+
+    def reference_tick(self,at,end,settings,climate):
+        # Independent from automatic calibration and its schedule/acceptance.
+        base={**reference_metadata(),"checked_at_utc":at.isoformat()}
+        try:
+            site=site_key(self.opts.weather);fireplace=self.opts.fireplace
+            scope=sha256(dump([site,settings.scope,sorted(self.opts.entities.items()),
+                self.opts.shared_temperature_from.isoformat() if self.opts.shared_temperature_from is not None else None,
+                reference_metadata(),fireplace.metadata() if fireplace.enabled else None]).encode()).hexdigest()
+            if scope!=self.reference_scope:
+                self.reference_latest=self.thermal.latest(scope,contract=REFERENCE_V2_CONTRACT)
+                self.reference_scope=scope;self.reference_attempt=None
+            start=max(REFERENCE_FROM,settings.from_utc,end-timedelta(days=self.opts.history_days))
+            latest=self.reference_latest
+            due=(self.reference_attempt is None or at-self.reference_attempt>=timedelta(hours=self.opts.learning_interval_hours))
+            if latest is not None and aware(latest["window_end_utc"])>=end:due=False
+            if due and end>start:
+                self.reference_attempt=at
+                days=max(1,ceil((end-start)/timedelta(days=1)))
+                raw=self.history.quarters(end,days)
+                rad=self.thermal.radiation(site,start,end)
+                radiation={t:(v,sha256(dump([secs,digest]).encode()).hexdigest()) for t,(v,secs,digest) in rad.items()}
+                heat=self.thermal.minute_circuit(start,end)
+                report=evaluate_reference(raw,climate,radiation,end,self.opts.history_days,settings.from_utc,heat,fireplace=fireplace)
+                if self.stop.is_set():return
+                self.thermal.append_run(scope,report,self.clock())
+                self.reference_latest=self.thermal.latest(scope,contract=REFERENCE_V2_CONTRACT)
+            self.status.update(thermal_reference_v2={**base,"state":"IDLE" if self.reference_latest else "WAITING", "latest":self.reference_latest})
+        except Exception:
+            self.status.update(thermal_reference_v2={**base,"state":"UNAVAILABLE","error_code":"REFERENCE_V2_INPUT_ERROR"})
 
     def tick(self):
         settings=self.opts.garage
         base={"research_only":True,"actuation":False,**AREAS}
         if not settings.enabled:
-            self.status.update(garage_thermal={**base,"state":"DISABLED"});return
+            self.status.update(garage_thermal={**base,"state":"DISABLED"},thermal_reference_v2={**reference_metadata(),"state":"DISABLED"});return
         at=self.clock();end=quarter_at(at-GRACE);start=max(settings.from_utc,end-timedelta(days=self.opts.history_days))
         base.update(checked_at_utc=at.isoformat(),garage_from_utc=settings.from_utc.isoformat(),entities=settings.entities)
         if self.status.get()["database"]!="CONNECTED" or start>=end:
-            self.status.update(garage_thermal={**base,"state":"WAITING"});return
+            self.status.update(garage_thermal={**base,"state":"WAITING"},thermal_reference_v2={**reference_metadata(),"state":"WAITING","checked_at_utc":at.isoformat()});return
         try:
             recorded={}
             climate=self.archive.read(start,end,recorded=recorded)
@@ -187,9 +220,10 @@ class GarageWorker:
                    "temperature_quarters":sum("temperature" in v for v in climate.values()),
                    "humidity_quarters":sum("humidity" in v for v in climate.values()),"latest_values":latest_values}
         except Exception:
-            self.status.update(garage_thermal={**base,"state":"UNAVAILABLE","error_code":"GARAGE_ARCHIVE_OR_RECORDER_ERROR"});return
+            self.status.update(garage_thermal={**base,"state":"UNAVAILABLE","error_code":"GARAGE_ARCHIVE_OR_RECORDER_ERROR"},thermal_reference_v2={**reference_metadata(),"state":"UNAVAILABLE","checked_at_utc":at.isoformat(),"error_code":"GARAGE_ARCHIVE_OR_RECORDER_ERROR"});return
         self.status.update(garage_thermal=state)
-        if not self.opts.thermal_calibration_enabled or not self.opts.weather.enabled:return
+        if not self.opts.thermal_calibration_enabled or not self.opts.weather.enabled:
+            self.status.update(thermal_reference_v2={**reference_metadata(),"state":"DISABLED"});return
         thermal_end=quarter_at(at-RADIATION_GRACE)
         if thermal_end<=settings.from_utc:return
         try:
@@ -220,6 +254,8 @@ class GarageWorker:
             self.status.update(garage_thermal={**state,"state":"IDLE","latest":latest,"accepted":accepted})
         except Exception:
             self.status.update(garage_thermal={**state,"state":"CALIBRATION_UNAVAILABLE","error_code":"GARAGE_THERMAL_INPUT_ERROR"})
+
+        if not self.stop.is_set():self.reference_tick(at,thermal_end,settings,climate)
 
     def loop(self):
         while not self.stop.is_set():
