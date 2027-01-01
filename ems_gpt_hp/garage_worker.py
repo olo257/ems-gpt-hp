@@ -16,8 +16,17 @@ TABLE="ems_gpt_hp_garage_climate_15"
 SOURCE="HA_RECORDER_5MIN_X3_V1"
 Q=timedelta(minutes=15)
 GRACE=timedelta(minutes=5)
+# A small phase offset lets Recorder publish the final native statistic.
+CHECK_OFFSET=timedelta(seconds=10)
 RECOVERY=timedelta(days=7)
 CHANNELS={"temperature":("°C",-30,55),"humidity":("%",0,100)}
+
+
+def next_garage_check(at):
+    """First quarter boundary + Recorder grace + offset strictly after at."""
+    at=aware(at)
+    phase=GRACE+CHECK_OFFSET
+    return quarter_at(at-phase)+Q+phase
 
 
 @dataclass(frozen=True)
@@ -214,4 +223,9 @@ class GarageWorker:
 
     def loop(self):
         while not self.stop.is_set():
-            self.tick();self.stop.wait(15*60)
+            began=self.clock()
+            self.tick()
+            # Anchor to UTC quarter boundaries, not process start or duration.
+            # If a check crossed the next deadline, catch up immediately once.
+            due=next_garage_check(began)
+            self.stop.wait(max(0,(due-aware(self.clock())).total_seconds()))
