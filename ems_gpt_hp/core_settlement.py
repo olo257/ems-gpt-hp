@@ -232,6 +232,29 @@ def reconcile(header, samples, processes, trace):
         soc_basis="FIRST_LAST_MINUTE_SAMPLES",actuation=False)
 
 
+def minute_source_coverage(rows,start,end,zone):
+    """Count unique original minutes on the UTC grid, not simply SQL rows."""
+    counts=Counter()
+    invalid=0
+    for r in rows:
+        try:
+            q=read_utc(r["slot_start_utc"])
+            local=q.astimezone(zone).replace(tzinfo=None)
+            elapsed=(date(r["captured_at"])-local).total_seconds()
+            if not start<=q<end or not 0<=elapsed<900 or q.minute%15 or q.second or q.microsecond:
+                raise ValueError("outside slot")
+            counts[q+timedelta(minutes=int(elapsed//60))]+=1
+        except (Missing,ValueError,TypeError,KeyError,AttributeError):
+            invalid+=1
+    expected=int((end-start).total_seconds()//60)
+    missing=[start+timedelta(minutes=i) for i in range(expected) if start+timedelta(minutes=i) not in counts]
+    return dict(window_start_utc=start,window_end_utc=end,expected_minutes=expected,
+                written_minutes=len(counts),missing_minutes=len(missing),
+                duplicate_minutes=sum(n>1 for n in counts.values()),invalid_rows=invalid,
+                latest_minute_utc=max(counts,default=None),
+                missing_minute_utc=missing)
+
+
 class SettlementStore(Store):
     def candidates(self,start,end,after):
         with self.connection() as conn,conn.cursor() as c:
@@ -240,6 +263,16 @@ class SettlementStore(Store):
                 AND s.slot_start_utc<%s AND a.slot_start_utc IS NULL
                 ORDER BY s.slot_start_utc DESC LIMIT %s""",(sql(start),sql(end),sql(after),PAGE))
             return list(c.fetchall())
+
+    def minute_coverage(self,start,end,zone):
+        # Last closed day through the established read-only view. No grants required.
+        with self.connection() as conn,conn.cursor() as c:
+            c.execute(f"""SELECT slot_start_utc,captured_at FROM {SAMPLES}
+                WHERE slot_start_utc>=%s AND slot_start_utc<%s
+                ORDER BY slot_start_utc,captured_at LIMIT 3001""",(sql(start),sql(end)))
+            rows=list(c.fetchall())
+        if len(rows)>3000:raise ValueError("minute rows exceed bound")
+        return minute_source_coverage(rows,start,end,zone)
 
     def coverage_stamps(self,start,end):
         """One bounded read of available source headers and archived identities."""
@@ -407,6 +440,8 @@ class SettlementWorker:
         if self.cursor is None or self.cursor<start:
             self.cursor=end
             self.reasons.clear()
+        # Monitor is independent of evidence rejection and does not change validation.
+        # Prioritize the established settlement work; run the extra bounded read after it.
         deadline=self.monotonic()+MAX_SECONDS
         try:
             candidates=self.store.candidates(start,end,self.cursor)
@@ -463,6 +498,15 @@ class SettlementWorker:
             code=getattr(exc,"args",())[0] if getattr(exc,"args",()) else None
             self.publish(dict(state="RETRYING",reason="SCHEMA_OR_GRANTS" if code in (1044,1142,1146,1356,1449) else "SQL_OR_INTEGRITY",
                               checked_at_utc=t))
+
+        try:
+            v=self.store.minute_coverage(end-timedelta(hours=24),end,self.zone)
+            if not isinstance(v,dict):raise ValueError("unexpected coverage")
+            self.status.update(core_minute_coverage=dict(v,state="OK",
+                checked_at_utc=t,research_only=True,actuation=False))
+        except Exception:
+            self.status.update(core_minute_coverage=dict(state="UNAVAILABLE",checked_at_utc=t,
+                error="CORE_MINUTE_VIEW_UNAVAILABLE",research_only=True,actuation=False))
 
     def loop(self):
         while not self.stop.is_set():

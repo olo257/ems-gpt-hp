@@ -71,6 +71,20 @@ def snapshot(at, s, temp=None, actuals=None, energy_end=None, forecast=None):
     add("continuity","Kontrola ciągłości","1 min",s.get("continuity_status"),checked=s.get("continuity_checked_utc"),
         latest=c.get("latest_minute_utc"),available=c.get("written_minutes"),expected=c.get("expected_minutes"),
         threshold=180,detail="Niepoprawne minuty CO: "+str(c.get("invalid_co_minutes","—")))
+    core=s.get("core_minute_coverage") or {}
+    missing=core.get("missing_minute_utc") or []
+    # UTC timestamps are explicit and a bounded tail prevents a large display.
+    last_missing=[stamp(v,at) for v in missing[-8:]]
+    details="Core · 24 h zamknięte · brakujące: "+str(core.get("missing_minutes","—"))
+    if last_missing:
+        details+=" · ostatnie UTC: "+", ".join(v.strftime("%d.%m %H:%M") for v in last_missing if v)
+    if core.get("duplicate_minutes"):
+        details+=" · duplikaty: "+str(core["duplicate_minutes"])
+    add("core_minute","Telemetria minutowa Core","1 min · zamknięte kwadranse",core.get("state"),
+        checked=core.get("checked_at_utc"),latest=core.get("latest_minute_utc"),
+        available=core.get("written_minutes"),expected=core.get("expected_minutes"),
+        threshold=180,error=core.get("error"),
+        warning=bool(core.get("duplicate_minutes") or core.get("invalid_rows")),detail=details)
     data=s.get("data") or {}; slot=data.get("latest_slot") or {}; catch=s.get("catchup") or {}
     add("rollup","Agregaty 15 min / godzina / doba","1 min",s.get("research"),
         checked=s.get("research_checked_utc"),latest=slot.get("slot_start_utc"),written=slot.get("updated_at_utc"),

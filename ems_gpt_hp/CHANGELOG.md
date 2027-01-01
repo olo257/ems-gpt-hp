@@ -1,3 +1,8 @@
+## 0.5.34
+
+- Monitor Kolektory: oddzielna kontrola rzeczywistych unikalnych minut telemetrii Core w ostatnich 24 h zamkniętych kwadransów, z listą ostatnich braków i duplikatów. Nie myli źródła Core z własnym kolektorem HP.
+- Istniejący widok SQL tylko do odczytu; bez zmian kryterium 15/15, danych historycznych, uprawnień i trybu shadow.
+
 ## 0.5.33
 
 - WebUI „Kolektory”: wspólna generacja danych ze wszystkimi kolektorami i zadaniami badawczymi. Oddzielne czasy kontroli, danych i potwierdzonego zapisu, opóźnienie, pokrycie, kolejka i przyczyny. Luki odszraniania sklasyfikowane na podstawie dowodu live; bez domyślnych zer.
