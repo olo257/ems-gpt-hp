@@ -766,3 +766,19 @@ lub parametry poza zakresem; nie jest akceptacją modelu. Shadow bez zmian.
 
 ### Pokrycie badawcze Core (0.5.38)
 Monitoring kolektorów: dwa osobne wiersze 24 h i 7 dni, pełne kwadranse minutowe live i uzupełnione udokumentowanym szacunkiem Recorder. Duplikat wyklucza kwadrans, szacunek uzupełnia tylko brakującą minutę, nigdy rzeczywisty zapis. To pokrycie, nie rozliczenie finansowe ani dowód kompletności prognozy. SELECT wyłącznie `minute_start_utc,source` z `ems_gpt_core_recorder_minute_shadow` dla każdego istniejącego konta HP; brak dostępu widoczny jako osobny błąd monitoringu. Odczyt co 5 min, w siedmiu ograniczonych dobowych partiach. Brak zmian istniejących danych, progów, sterowania lub trybu shadow.
+
+
+### Ponowienia częściowego odczytu minutowego (0.5.39)
+
+Po prawidłowej odpowiedzi HA z niepełną wartością liczbową collector ponawia
+tylko brakujące/unknown/unavailable kanały (odstępy 2, 5, 10 s), w ramach
+dotychczasowego budżetu minuty. Dla kanałów HP dodatkowo sprawdza flagi
+trybu; przy zmianie lub nieznanym stanie nie uzupełnia wartości w próbce.
+Każdy odzyskany kanał przechodzi ten sam dekoder (jednostki, zakres, ważność).
+Czas captured_at_utc pozostaje czasem pierwszego pomiaru, a quality_json
+zawiera czas rzeczywistego odczytu odzyskanego kanału i wynik incydentu.
+Brak potwierdzenia nie jest zerem. Niepełna próbka pozostaje niezmienna;
+automatyczny odzysk zamkniętego kwadransa z Recorder używa dotychczasowych
+progów, osobnego źródła i tabel odzysku. WebUI pokazuje ostatni incydent
+kanału od startu i liczbę ponowień w ostatniej minucie, odrębnie od
+błędów transportu HA. Brak zmian sterowania, schematu i uprawnień MariaDB.
