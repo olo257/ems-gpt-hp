@@ -1,3 +1,10 @@
+## 0.5.39
+
+- Ponowienia wyłącznie brakujących, chwilowo unknown/unavailable kanałów liczbowych po 2, 5 i 10 s w pozostałym budżecie minuty.
+- Zachowanie pierwszego pomiaru, rzeczywiste czasy odzyskanych kanałów, niezmienione progi walidacji i kontrola zgodności flag HP.
+- Diagnostyka kanału i wyniku ponowienia w WebUI; niepełne kwadranse nadal kwalifikowane do niezależnego odzysku Recorder (bez nadpisania próbek).
+- Tryb LEARNING/shadow, bez zmian schematu SQL, Core i sterowania.
+
 ## 0.5.38
 
 - Separate research-only minute coverage of Core for 24 h and 7 days, including Recorder-backed gaps, with duplicates excluded from complete quarters. Never changes strict 15/15 settlement evidence, eligibility, or acceptance gates.
