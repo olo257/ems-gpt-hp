@@ -27,36 +27,41 @@ def _vector(home,garage,force):
     return np.array([t-home,wind*(t-home),garage-home,sun,1.,heat,*force[4:]]), np.array([t-garage,wind*(t-garage),home-garage,sun,1.,heat])
 
 
-def _solve(x,y,*,zero_heat=False):
+def _solve(x,y,*,zero_heat=False,diagnostics=None):
     """OLS with rank/conditioning tests; garage zero-direct-heat is a candidate."""
+    def reject(reason):
+        if diagnostics is not None:diagnostics[reason]=diagnostics.get(reason,0)+1
+        return None
     if zero_heat:
         cols=[i for i in range(x.shape[1]) if i!=5]
     else:cols=list(range(x.shape[1]))
     a=x[:,cols];scale=np.linalg.norm(a,axis=0)
-    if np.any(scale<1e-8):return None
+    if np.any(scale<1e-8):return reject("NO_FEATURE_VARIATION")
     fit,_,rank,s=np.linalg.lstsq(a/scale,y,rcond=None)
-    if rank!=len(cols) or s[-1]<=0 or s[0]/s[-1]>1e4:return None
+    if rank!=len(cols) or s[-1]<=0 or s[0]/s[-1]>1e4:return reject("RANK_OR_CONDITION")
     coef=np.zeros(x.shape[1]);coef[cols]=fit/scale
     # Round-off around exact zero is not a negative heat loss.
     coef[abs(coef)<1e-10]=0
-    if np.any(coef<0) or coef[2]<=0:return None
+    if np.any(coef<0) or coef[2]<=0:return reject("NONPHYSICAL_COEFFICIENT")
     return coef,float(s[0]/s[-1])
 
 
-def _fit(pairs,tau):
+def _fit(pairs,tau,diagnostics=None):
+    def reject(reason):
+        if diagnostics is not None:diagnostics[reason]=diagnostics.get(reason,0)+1
     xh=np.stack([r[0] for r in pairs]);xg=np.stack([r[1] for r in pairs])
     yh=np.array([r[2] for r in pairs]);yg=np.array([r[3] for r in pairs])
-    h=_solve(xh,yh)
+    h=_solve(xh,yh,diagnostics=diagnostics)
     if h is None:return None
     hc,hn=h;best=None
     for zero in (False,True):
-        g=_solve(xg,yg,zero_heat=zero)
+        g=_solve(xg,yg,zero_heat=zero,diagnostics=diagnostics)
         if g is None:continue
         gc,gn=g
         # Both exchange rates describe the same physical K. Power fractions
         # must sum to one; that identity fixes the absolute capacity scale.
         denom=hc[5]/hc[2]+gc[5]/gc[2]
-        if denom<=0:continue
+        if denom<=0:reject("NONPOSITIVE_EXCHANGE_SCALE");continue
         k=1/denom;ch=k/hc[2];cg=k/gc[2];fraction=gc[5]*cg
         p={"home_capacity_kwh_k":ch,"garage_capacity_kwh_k":cg,
            "home_loss_kw_k":hc[0]*ch,"garage_loss_kw_k":gc[0]*cg,
@@ -72,7 +77,10 @@ def _fit(pairs,tau):
             bounds.update({z+"_wind_kw_k_per_kmh":(0,.1),z+"_solar_kw_per_kwm2":(0,20),
                            z+"_internal_gain_kw":(0,10)})
         if len(hc)==7:bounds["fireplace_gain_kw"]=(0,20)
-        if any(not _valid(p[key],*limit) for key,limit in bounds.items()):continue
+        if any(not _valid(p[key],*limit) for key,limit in bounds.items()):
+            for key,limit in bounds.items():
+                if not _valid(p[key],*limit):reject("OUT_OF_BOUNDS_"+key.upper())
+            continue
         err=float(np.mean((xh@hc-yh)**2+(xg@gc-yg)**2))
         if best is None or err<best[0]:best=(err,p,max(hn,gn))
     return best
@@ -155,6 +163,10 @@ def evaluate_two_zone(raw,climate,radiation,end,days,cutover,minute_heat=None,*,
       "thresholds":{"training_pairs":MIN_TRAIN,"blocks_per_horizon":MIN_BLOCKS,"rmse_c":ROOM_RMSE_LIMIT,
         "max_abs_c":ROOM_MAX_LIMIT,"minimum_improvement_pct":100*MIN_IMPROVEMENT},
       "validation_kind":"CONDITIONAL_TWO_ZONE_HINDCAST","fireplace":fp,
+      "usable_input_quarters":sum(r.room is not None and r.outdoor is not None and r.wind is not None
+          and g is not None and u is not None and type(v) in (int,float) and isfinite(v) and 0<=v<=1600
+          for r,g,u,v in zip(rows,garage,inputs,values)),
+      "fit_diagnostics":{},
       "heat_split_assumption":"FIXED_EFFECTIVE_HYDRONIC_SHARE_NOT_MEASURED"}
     last=max((i+1 for i,v in enumerate(values) if v is not None),default=0)
     if not last:return {**result,"status":"MISSING_RADIATION" if rows else "INSUFFICIENT_HISTORY"}
@@ -176,10 +188,12 @@ def evaluate_two_zone(raw,climate,radiation,end,days,cutover,minute_heat=None,*,
         result["training_pairs"]=max(result["training_pairs"],len(pairs))
         if len(pairs)>=MIN_TRAIN:candidates.append((tau,force,pairs))
     common=set.intersection(*(set(p) for _,_,p in candidates)) if candidates else set()
-    if len(common)<MIN_TRAIN:return {**result,"status":"INSUFFICIENT_VALID_HISTORY"}
+    if len(common)<MIN_TRAIN:
+        result["fit_diagnostics"]["COMMON_PAIRS_INSUFFICIENT"]=1
+        return {**result,"status":"INSUFFICIENT_VALID_HISTORY"}
     best=None
     for tau,force,pairs in candidates:
-        fit=_fit([pairs[i] for i in sorted(common)],tau)
+        fit=_fit([pairs[i] for i in sorted(common)],tau,result["fit_diagnostics"])
         if fit is not None and (best is None or fit[0]<best[0]):best=(*fit,force)
     if best is None:return {**result,"status":"UNIDENTIFIABLE_PARAMETERS"}
     _,p,cond,force=best

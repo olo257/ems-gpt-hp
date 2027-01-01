@@ -1,3 +1,11 @@
+## 0.5.37
+
+- Restore bounded settlement rejection diagnostics and recovery cursor from an atomic add-on data checkpoint; MariaDB remains authoritative.
+- Support independent selected economic replay of Core 0.41.19 after synthetic optimizer parity tests, retaining strict contracts and support for 0.41.8.
+- Reuse bounded validated projections/reports for identical verified archive bytes, with integrity checks retained.
+- Rejected thermal models may retry after 6 h and 24 newly usable quarters; unchanged training/holdout/physical acceptance gates. Show reason codes for model-fit failures.
+- No change to actuation, shadow mode, SQL schema or privileges.
+
 ## 0.5.36
 
 - Bounded process RSS event history, independent collector observations and private resident memory sampling.

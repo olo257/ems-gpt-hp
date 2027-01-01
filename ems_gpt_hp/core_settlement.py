@@ -309,7 +309,21 @@ class SettlementStore(Store):
             rows=list(c.fetchall())
         need(len(rows)==1,"TRACE_NOT_UNIQUE_OR_PENDING")
         attempt=rows[0]["attempt_id"]
-        return verified_trace(ReplayArchive(self.config).read_verified(attempt),attempt,run)
+        raw=ReplayArchive(self.config).read_verified(attempt)
+        need(raw is not None,"TRACE_NOT_ARCHIVED")
+        # Always verify the durable archive bytes, including SHA-256, before
+        # reusing only compact validated evidence. No unverified data is cached.
+        key=(run,attempt,sha256(raw).hexdigest())
+        if getattr(self,"_trace_cache_key",None)==key:
+            return self._trace_cache
+        trace=verified_trace(raw,attempt,run)
+        forecast_fields=("price_buy_pln_kwh","price_sell_pln_kwh","forecast_pv_total_kwh",
+                         "forecast_load_kwh","forecast_heat_pump_load_kwh")
+        flow_fields=("pv_export_kwh","pv_curtail_kwh","grid_charge_kwh","grid_load_kwh","battery_sell_kwh")
+        trace["slots"]={t:({k:r[k] for k in forecast_fields},{k:f[k] for k in flow_fields},
+                           {k:m[k] for k in FIELDS}) for t,(r,f,m) in trace["slots"].items()}
+        self._trace_cache_key,self._trace_cache=key,trace
+        return trace
 
     def archive(self,evidence,at):
         encoded=canonical(evidence)
@@ -416,7 +430,7 @@ def classify_daily_coverage(start, end, headers, archived, rejections, zone):
 
 class SettlementWorker:
     def __init__(self,enabled,store,status,stop,*,lookback=LOOKBACK,clock=now,monotonic=time.monotonic,
-                 zone=timezone.utc):
+                 zone=timezone.utc,checkpoint=None):
         self.enabled,self.store,self.status,self.stop=enabled,store,status,stop
         self.lookback=lookback
         self.zone=zone
@@ -424,6 +438,12 @@ class SettlementWorker:
         self.next=self.cursor=None
         self.reasons=Counter()
         self.reason_slots={}
+        self.checkpoint=checkpoint
+        self.checkpoint_state="DISABLED" if checkpoint is None else "OK"
+        if checkpoint is not None and enabled:
+            try:self.cursor,self.reason_slots=checkpoint.load()
+            except (OSError,ValueError,TypeError,KeyError,OverflowError):
+                self.checkpoint_state="UNAVAILABLE"
         self.publish(dict(state="WAITING" if enabled else "DISABLED"))
 
     def publish(self,report):
@@ -437,7 +457,7 @@ class SettlementWorker:
         end=(t-LAG).replace(minute=((t-LAG).minute//15)*15,second=0,microsecond=0)
         start=end-self.lookback
         self.reason_slots={k:v for k,v in self.reason_slots.items() if start<=k<end}
-        if self.cursor is None or self.cursor<start:
+        if self.cursor is None or not start<=self.cursor<=end:
             self.cursor=end
             self.reasons.clear()
         # Monitor is independent of evidence rejection and does not change validation.
@@ -484,11 +504,20 @@ class SettlementWorker:
                 if stamp in backlog:self.cursor=stamp
             summary=self.store.summary(end-timedelta(hours=24),end)
             headers,archived=self.store.coverage_stamps(start,end)
+            # A restored SQL database/late successful insert wins over local diagnostics.
+            self.reason_slots={k:v for k,v in self.reason_slots.items() if k not in archived}
             coverage=classify_coverage(start,end,headers,archived,self.reason_slots)
+            if self.checkpoint is not None:
+                try:
+                    self.checkpoint.save(self.cursor,self.reason_slots)
+                    self.checkpoint_state="OK"
+                except (OSError,ValueError,TypeError,KeyError,OverflowError):
+                    self.checkpoint_state="UNAVAILABLE"
             self.publish(dict(state="IDLE" if not candidates and not recent else "SCANNING",
                 coverage_168h=coverage,
                 coverage_days=classify_daily_coverage(start,end,headers,archived,self.reason_slots,self.zone),
-                checked_at_utc=t,reasons=dict(self.reasons),
+                checked_at_utc=t,reasons=dict(self.reasons),checkpoint_state=self.checkpoint_state,
+                scan_cursor_utc=self.cursor,
                 rejection_window_start_utc=start,rejection_window_end_utc=end,
                 rejection_unique_slots=coverage["rejected_slots"],
                 rejection_reasons=coverage["rejection_reasons"],

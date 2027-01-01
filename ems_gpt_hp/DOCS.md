@@ -738,3 +738,28 @@ Nie jest to wymuszony GC, limit pamięci ani dowód usunięcia wycieku.
 Źródło trace_json jest odczytywane jako bajty bez zmiany zawartości,
 limitów, walidacji i hasha; nadal jeden ślad jednocześnie.
 Stan LEARNING/shadow, dane i uprawnienia SQL bez zmian.
+
+
+### Odzysk rozliczeń, replay i kalibracja (0.5.37)
+
+Checkpoint diagnostyczny w trwałym katalogu dodatku /data (maks. 672
+kwadranse, zapis atomowy) zachowuje ostatnie przyczyny odrzuceń i kursor
+skanowania. Nie jest bazą pomiarów ani dowodem rozliczenia. MariaDB pozostaje
+autorytatywna: zaakceptowany rekord usuwa lokalną diagnozę, brak lub uszkodzenie
+checkpointu powoduje bezpieczne ponowne skanowanie. Nadal sprawdzamy najnowszy
+kwadrans niezależnie od historycznego kursora.
+
+Replay ekonomiczny obsługuje sprawdzone wersje 0.41.8 i 0.41.19; nie stosuje
+dolnej granicy wersji kolektora rozliczeń. Wszystkie sprawdzenia kontraktu,
+hashy, przepływów, publikacji, kosztu i terminalnego SOC pozostają obowiązkowe.
+Regresje używają wyłącznie syntetycznych wyników rzeczywistego solvera Core.
+Kolektor zachowuje tylko jeden kompaktowy zweryfikowany przebieg, audyt do
+czterech raportów; ponowne użycie wymaga ponownej weryfikacji bajtów archiwum
+i identycznego hasha. Nie buforujemy pełnego JSON ani nie omijamy kontroli SQL.
+
+Po nieudanej kalibracji domu/garażu można wcześniej ponowić próbę:
+po co najmniej 6 h i 24 nowych użytecznych kwadransach (lub wzroście
+pokrycia o 24), kontrola najwyżej raz na godzinę. Cykl konfiguracji i
+dotychczasowe progi 672 par, 2 bloków na horyzont i jakości walidacji pozostają.
+Wynik diagnostyczny wskazuje m.in. brak zmienności, źle uwarunkowaną macierz
+lub parametry poza zakresem; nie jest akceptacją modelu. Shadow bez zmian.

@@ -4,7 +4,7 @@ from hashlib import sha256
 import json
 from .learning_data import aware, quarter_at, sqltime
 from .thermal_radiation import Satellite, SOURCE, GRACE, site_key
-from .thermal_calibration import evaluate, CONTRACT, CONTRACTS, FIREPLACE_CONTRACT
+from .thermal_calibration import evaluate, CONTRACT, CONTRACTS, FIREPLACE_CONTRACT, retry_probe_due, retry_data_ready, usable_input_stamps
 from .weather_shadow import dump, now
 
 RADIATION="ems_gpt_hp_thermal_radiation_15"
@@ -104,7 +104,7 @@ class ThermalWorker:
     def __init__(self,opts,history,store,status,stop,*,provider=None,clock=now):
         self.opts=opts;self.history=history;self.store=store;self.status=status;self.stop=stop
         self.provider=provider or Satellite();self.clock=clock;self.last_fetch=None;self.last_attempt=None
-        self.last_imported=0;self.archive_error=None
+        self.last_imported=0;self.archive_error=None;self.last_probe=None
 
     def tick(self):
         if not self.opts.thermal_calibration_enabled:
@@ -149,17 +149,20 @@ class ThermalWorker:
             # A new backfill allows a retry after 6h without replaying on each quarter.
             due=(latest is None or at-aware(latest["finished_at_utc"])>=timedelta(hours=self.opts.learning_interval_hours))
             retry=(self.last_imported>0 and (self.last_attempt is None or at-self.last_attempt>=timedelta(hours=6)))
-            if (due or retry) and (self.last_attempt is None or at-self.last_attempt>=timedelta(minutes=15)):
-                self.last_attempt=at
+            probe=retry_probe_due(latest,at,self.last_probe)
+            if (due or retry or probe) and (self.last_attempt is None or at-self.last_attempt>=timedelta(minutes=15)):
+                self.last_probe=at
                 raw=self.history.quarters(end,self.opts.history_days)
                 # Cut to the explicit radiation window; a stale future row cannot be used.
                 raw=[r for r in raw if start<=aware(r["slot_start_utc"])<end]
                 inputs={t:(v,sha256(dump([seconds,digest]).encode()).hexdigest()) for t,(v,seconds,digest) in radiation.items()}
                 minute_heat=self.store.minute_circuit(start,end)
-                report=evaluate(raw,inputs,end,self.opts.history_days,minute_heat,fireplace=fireplace)
-                if self.stop.is_set():return
-                self.store.append_run(scope,report,self.clock());self.last_imported=0
-                latest=self.store.latest(scope,contract=contract);accepted=self.store.latest(scope,accepted=True,contract=contract)
+                if due or retry or retry_data_ready(latest,usable_input_stamps(raw,inputs,end,self.opts.history_days,minute_heat)):
+                    self.last_attempt=at
+                    report=evaluate(raw,inputs,end,self.opts.history_days,minute_heat,fireplace=fireplace)
+                    if self.stop.is_set():return
+                    self.store.append_run(scope,report,self.clock());self.last_imported=0
+                    latest=self.store.latest(scope,contract=contract);accepted=self.store.latest(scope,accepted=True,contract=contract)
             self.status.update(thermal_calibration={**state,"state":"IDLE","archive_error":self.archive_error,
                 "radiation_last_slot_utc":max(radiation,default=None),"radiation_last_write_utc":recorded.get(max(radiation,default=None)),"radiation_quarters":len(radiation),"expected_quarters":int((end-start)/timedelta(minutes=15)),
                 "window_start_utc":start.isoformat(),"window_end_utc":end.isoformat(),"latest":latest,"accepted":accepted,

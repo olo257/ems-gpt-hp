@@ -58,6 +58,20 @@ class ReplayTests(unittest.TestCase):
                         report["archived_objective_pln"],places=5)
                 self.assertFalse(report["actuation"])
                 self.assertEqual(report["settlement"],"NOT_VALIDATED")
+    def test_core_04119_real_solver_frozen_oracles(self):
+        suite=json.loads((Path(__file__).parent/"fixtures/core_economic_replay_04119.json").read_text())
+        self.assertEqual(suite["core_version"],"0.41.19")
+        self.assertGreaterEqual(len(suite["cases"]),12)
+        for case in suite["cases"]:
+            with self.subTest(case=case["name"]):
+                p=payload(case);p["runtime_provenance"]["app_version"]="0.41.19"
+                report=replay_trace(raw(p),ATTEMPT,RUN)
+                self.assertEqual(report["state"],"OBJECTIVE_MATCH",report)
+                self.assertLessEqual(abs(report["gap_equal_soc_pln"]),COST_TOL)
+                self.assertLessEqual(abs(report["gap_policy_pln"]),COST_TOL)
+        p=payload();p["runtime_provenance"]["app_version"]="0.41.20"
+        self.assertEqual(replay_trace(raw(p),ATTEMPT,RUN)["reason"],"UNSUPPORTED_RUNTIME")
+
     def test_legacy_and_unverified_publication(self):
         p=payload();p["runtime_provenance"]["app_version"]="0.41.7"
         self.assertEqual(replay_trace(raw(p),ATTEMPT,RUN)["reason"],"UNSUPPORTED_RUNTIME")
@@ -105,3 +119,4 @@ class ReplayTests(unittest.TestCase):
         worker.tick()
         self.assertEqual(store.mock_calls,[])
         self.assertEqual(status.get()["core_economic_replay"]["state"],"DISABLED")
+
