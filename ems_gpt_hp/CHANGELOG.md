@@ -1,3 +1,9 @@
+## 0.5.38
+
+- Separate research-only minute coverage of Core for 24 h and 7 days, including Recorder-backed gaps, with duplicates excluded from complete quarters. Never changes strict 15/15 settlement evidence, eligibility, or acceptance gates.
+- Core 0.41.20 replay supported after unchanged solver contract regression; future versions remain fail closed.
+- Optional narrowly scoped SELECT on timestamp/source only; no readings, changes, or actuation. Missing grant is reported independently.
+
 ## 0.5.37
 
 - Restore bounded settlement rejection diagnostics and recovery cursor from an atomic add-on data checkpoint; MariaDB remains authoritative.
