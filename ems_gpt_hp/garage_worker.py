@@ -10,7 +10,7 @@ from .recorder_recovery import STATS, stamp, request_json
 from .thermal_calibration import TWO_ZONE_CONTRACT
 from .thermal_radiation import GRACE as RADIATION_GRACE, site_key
 from .garage_thermal import evaluate_two_zone, AREAS
-from .thermal_reference import REFERENCE_FROM, reference_metadata, evaluate_reference
+from .thermal_reference import REFERENCE_FROM, reference_metadata, evaluate_reference, reference_preview, PREVIEW_LOOKBACK
 from .thermal_calibration import REFERENCE_V2_CONTRACT
 from .weather_shadow import dump, now
 
@@ -152,6 +152,7 @@ class GarageWorker:
         self.opts,self.archive,self.reader,self.history,self.thermal,self.status,self.stop=opts,archive,reader,history,thermal,status,stop
         self.clock=clock;self.cursor=None;self.last_attempt=None;self.last_probe=None
         self.reference_attempt=None;self.reference_latest=None;self.reference_scope=None
+        self.preview_end=None;self.preview_cache=None
 
     def reference_tick(self,at,end,settings,climate):
         # Independent from automatic calibration and its schedule/acceptance.
@@ -164,6 +165,7 @@ class GarageWorker:
             if scope!=self.reference_scope:
                 self.reference_latest=self.thermal.latest(scope,contract=REFERENCE_V2_CONTRACT)
                 self.reference_scope=scope;self.reference_attempt=None
+                self.preview_end=None;self.preview_cache=None
             start=max(REFERENCE_FROM,settings.from_utc,end-timedelta(days=self.opts.history_days))
             latest=self.reference_latest
             due=(self.reference_attempt is None or at-self.reference_attempt>=timedelta(hours=self.opts.learning_interval_hours))
@@ -179,9 +181,29 @@ class GarageWorker:
                 if self.stop.is_set():return
                 self.thermal.append_run(scope,report,self.clock())
                 self.reference_latest=self.thermal.latest(scope,contract=REFERENCE_V2_CONTRACT)
-            self.status.update(thermal_reference_v2={**base,"state":"IDLE" if self.reference_latest else "WAITING", "latest":self.reference_latest})
+            # Preview on the quarter cadence; independently bounded to 36h15m.
+            # No archive write and no modification to the 24h evaluation schedule.
+            if self.preview_end!=end or self.preview_cache is None:
+                self.preview_end=end
+                self.preview_cache=self._reference_preview(at,end,settings,climate,site,fireplace)
+            self.status.update(thermal_reference_v2={**base,"state":"IDLE" if self.reference_latest else "WAITING",
+                "latest":self.reference_latest,"preview":self.preview_cache})
         except Exception:
             self.status.update(thermal_reference_v2={**base,"state":"UNAVAILABLE","error_code":"REFERENCE_V2_INPUT_ERROR"})
+
+    def _reference_preview(self,at,end,settings,climate,site,fireplace):
+        try:
+            start=max(REFERENCE_FROM,settings.from_utc,end-PREVIEW_LOOKBACK)
+            if end<=start:return {"state":"INSUFFICIENT_PREVIEW_HISTORY","points":[],"checked_at_utc":at.isoformat()}
+            raw=self.history.quarters(end,max(1,ceil((end-start)/timedelta(days=1))))
+            rad=self.thermal.radiation(site,start,end)
+            radiation={t:(v,digest) for t,(v,_,digest) in rad.items()}
+            heat=self.thermal.minute_circuit(start,end)
+            result=reference_preview(raw,climate,radiation,end,settings.from_utc,heat,fireplace=fireplace)
+            return {**result,"checked_at_utc":at.isoformat()}
+        except Exception:
+            # A visualisation failure does not alter automatic or reference evaluation.
+            return {"state":"UNAVAILABLE","points":[],"checked_at_utc":at.isoformat(),"error_code":"REFERENCE_PREVIEW_INPUT_ERROR"}
 
     def tick(self):
         settings=self.opts.garage

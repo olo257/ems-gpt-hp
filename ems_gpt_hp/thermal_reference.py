@@ -2,7 +2,8 @@
 from datetime import datetime, timezone, timedelta
 from hashlib import sha256
 from types import MappingProxyType
-from .garage_thermal import _valid, _score
+from .garage_thermal import _valid, _score, step_two
+import numpy as np
 from .learning_data import as_quarters, aware
 from .shared_temperature import ESTIMATED_SOURCE
 from .thermal_calibration import (REFERENCE_V2_CONTRACT, MIN_TRAIN, HORIZONS, MIN_BLOCKS,
@@ -30,12 +31,7 @@ def reference_metadata():
                 "minimum_improvement_pct": 100 * MIN_IMPROVEMENT}}
 
 
-def evaluate_reference(raw, climate, radiation, end, days, cutover, minute_heat=None, *, fireplace=None):
-    """Only new measured two-zone data; no fitting, no gap fill, no acceptance.
-
-    Compare against persistence using full non-overlapping 6/12/24h blocks.
-    Fixed parameters are never presented as calibrated or offered to a planner.
-    """
+def _reference_inputs(raw, climate, radiation, end, days, cutover, minute_heat, fireplace):
     end = aware(end)
     start = max(REFERENCE_FROM, aware(cutover), end-timedelta(days=days))
     raw = [dict(r) for r in raw if start <= aware(r['slot_start_utc']) < end]
@@ -60,8 +56,15 @@ def evaluate_reference(raw, climate, radiation, end, days, cutover, minute_heat=
     track = _track(rows, PARAMETERS['floor_delay_h'], inputs)
     forcing = [_forcing(r,v,q,f) for r,v,q,f in zip(rows,sun,track,profile)]
     valid = [r.room is not None and g is not None and f is not None for r,g,f in zip(rows,garage,forcing)]
+    return start, rows, garage, inputs, profile, forcing, valid, fireplace.metadata() if enabled else None
+
+
+def evaluate_reference(raw, climate, radiation, end, days, cutover, minute_heat=None, *, fireplace=None):
+    """Only new measured two-zone data; unchanged immutable assessment."""
+    end = aware(end)
+    start, rows, garage, inputs, profile, forcing, valid, fp = _reference_inputs(
+        raw,climate,radiation,end,days,cutover,minute_heat,fireplace)
     pairs = sum(a and b for a,b in zip(valid,valid[1:]))
-    fp = fireplace.metadata() if enabled else None
     payload = [REFERENCE_V2_CONTRACT, dict(PARAMETERS), start.isoformat(), fp,
         [[r.start.isoformat(), r.room, r.outdoor, r.wind, r.mode, h, g, f,
           radiation.get(r.start)] for r,g,h,f in zip(rows,garage,inputs,profile)]]
@@ -90,3 +93,39 @@ def evaluate_reference(raw, climate, radiation, end, days, cutover, minute_heat=
         report.update(status='REFERENCE_THRESHOLDS_MET' if passed else 'REFERENCE_THRESHOLDS_NOT_MET',
                       thresholds_met=bool(passed))
     return report
+
+
+PREVIEW_HOURS = 24
+PREVIEW_LOOKBACK = timedelta(hours=36,minutes=15)  # 4τ burn-in + latest 24h
+
+
+def reference_preview(raw, climate, radiation, end, cutover, minute_heat=None, *, fireplace=None):
+    """Bounded latest contiguous trajectory, never an acceptance/forecast result.
+
+    Initialise once from the first observed pair. Subsequent observations are
+    comparison only. Missing input/temperature splits the trajectory. The most
+    recent comparable endpoint is explicit, never labelled as current sensor data.
+    """
+    end=aware(end)
+    start=max(REFERENCE_FROM,aware(cutover),end-PREVIEW_LOOKBACK)
+    _,rows,garage,_,_,forcing,valid,_=_reference_inputs(raw,climate,radiation,end,2,start,minute_heat,fireplace)
+    result={"state":"INSUFFICIENT_PREVIEW_HISTORY","research_only":True,"actuation":False,
+        "window_end_utc":end.isoformat(),"points":[],"max_hours":PREVIEW_HOURS}
+    # The latest complete adjacent pair, not a solitary point after a gap.
+    last=next((i for i in range(len(rows)-1,0,-1) if valid[i] and valid[i-1]),None)
+    if last is None:return result
+    first=last-1
+    while first>0 and valid[first-1] and last-first<PREVIEW_HOURS*4:first-=1
+    temp=np.array([rows[first].room,garage[first]],dtype=float);points=[]
+    for i in range(first,last+1):
+        if i>first:
+            temp=step_two(temp,forcing[i-1],forcing[i],PARAMETERS)
+            if not np.isfinite(temp).all() or np.any(temp<-30) or np.any(temp>55):
+                return {**result,"state":"UNSTABLE_PREVIEW"}
+        point={"slot_start_utc":rows[i].start.isoformat(),"home_actual_c":float(rows[i].room),"garage_actual_c":float(garage[i]),
+               "home_model_c":float(temp[0]),"garage_model_c":float(temp[1]),"outdoor_c":float(rows[i].outdoor),"initial":i==first}
+        for z in ("home","garage"):
+            point[z+"_delta_c"]=None if i==first else point[z+"_actual_c"]-point[z+"_model_c"]
+        points.append(point)
+    return {**result,"state":"AVAILABLE","points":points,"first_slot_utc":points[0]["slot_start_utc"],
+        "last_slot_utc":points[-1]["slot_start_utc"],"latest":points[-1],"duration_hours":(last-first)/4}

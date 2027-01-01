@@ -99,3 +99,12 @@
 
 .collector-chip.current,.collector-health.current{color:var(--amber)}
 .collector-chip.history,.collector-health.history,.collector-chip.research,.collector-health.research,.collector-chip.progress,.collector-health.progress{color:var(--muted)}
+
+/* Frozen reference V2: responsive two-zone overview and comparison charts. */
+#houseReference .card{margin-bottom:18px}#houseReference h3{margin:8px 0;font-size:14px}
+.ref-v2-zones{display:grid;grid-template-columns:minmax(0,1fr) minmax(64px,110px) minmax(0,1fr);align-items:stretch;gap:12px;margin:12px 0}
+.ref-v2-zone{border:1px solid var(--line);border-radius:11px;padding:14px;min-width:0;background:var(--bg)}.ref-v2-zone.home{border-top:3px solid var(--teal)}.ref-v2-zone.garage{border-top:3px solid var(--amber)}
+.ref-v2-readings{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.ref-v2-readings span,.ref-v2-delta span,.ref-v2-exchange span{display:block;color:var(--muted);font-size:12px}.ref-v2-readings strong,.ref-v2-delta strong{display:block;font-size:clamp(18px,2.4vw,27px);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}.ref-v2-readings div:last-child strong{color:var(--blue)}.ref-v2-delta{border-top:1px solid var(--line);margin-top:12px;padding-top:8px}.ref-v2-delta strong.positive{color:var(--amber)}.ref-v2-delta strong.negative{color:var(--blue)}
+.ref-v2-exchange{display:flex;align-items:center;justify-content:center;flex-direction:column;text-align:center;gap:4px;overflow-wrap:anywhere}.ref-v2-exchange span:last-child{font-size:22px;color:var(--muted)}
+.ref-v2-charts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.ref-v2-chart{min-width:0}.ref-v2-chart canvas,#refDeltaChart{height:200px}.ref-dashed{background:transparent!important;border-top:3px dashed var(--blue);border-radius:0!important}.ref-v2-overview details{margin-top:12px}.ref-v2-overview summary{cursor:pointer;color:var(--muted)}
+@media(max-width:700px){.ref-v2-zones{grid-template-columns:1fr}.ref-v2-exchange{flex-direction:row;gap:10px}.ref-v2-exchange span:last-child{transform:rotate(90deg)}.ref-v2-charts{grid-template-columns:1fr}}

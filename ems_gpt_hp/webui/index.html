@@ -25,6 +25,7 @@
       <button data-tab="temperatures" aria-selected="false">Temperatury</button>
       <button data-tab="operations" aria-selected="false">Wykonanie HP</button>
       <button data-tab="model" aria-selected="false">Uczenie i COP</button>
+      <button data-tab="houseReference" aria-selected="false">Dom V2</button>
       <button data-tab="forecast" aria-selected="false">Prognoza</button>
       <button data-tab="economics" aria-selected="false">Ekonomika</button>
       <button data-tab="performance" aria-selected="false">Wydajność</button>
@@ -224,6 +225,23 @@
           <tr><td>24 h</td><td id="garageBlocks24">—</td><td id="garageHomeRmse24">—</td><td id="garageRmse24">—</td></tr>
         </tbody></table></div>
         <p class="footnote">Warunkowa symulacja historyczna; obie strefy muszą przejść walidację, inaczej parametry nie są publikowane. Model nie wpływa na sterowanie.</p>
+      </article>
+    </section>
+
+    <section id="houseReference" class="page hidden">
+      <article class="card ref-v2-overview">
+        <div class="card-head"><div><h2>Model domu V2 · odchylenia temperatur</h2><p id="refV2PreviewStatus" role="status">Oczekiwanie na porównywalne pomiary.</p></div><span class="pill learning">Shadow · bez sterowania</span></div>
+        <div class="ref-v2-zones">
+          <div class="ref-v2-zone home"><h3>Dom · 90 m²</h3><div class="ref-v2-readings"><div><span>Pomiar</span><strong id="refHomeActual">—</strong></div><div><span>Model V2</span><strong id="refHomeModel">—</strong></div></div><div class="ref-v2-delta"><span>Pomiar − model</span><strong id="refHomeDelta">—</strong></div></div>
+          <div class="ref-v2-exchange"><span>Wymiana ciepła</span><strong id="refLink">—</strong><span>↔</span></div>
+          <div class="ref-v2-zone garage"><h3>Garaż · 30 m²</h3><div class="ref-v2-readings"><div><span>Pomiar</span><strong id="refGarageActual">—</strong></div><div><span>Model V2</span><strong id="refGarageModel">—</strong></div></div><div class="ref-v2-delta"><span>Pomiar − model</span><strong id="refGarageDelta">—</strong></div></div>
+        </div>
+        <p id="refV2LatestContext" class="footnote">Czas wspólnego kwadransa: —</p>
+        <div class="legend"><span><i class="teal"></i> Pomiar</span><span><i class="blue ref-dashed"></i> Model V2</span></div>
+        <div class="ref-v2-charts"><div class="ref-v2-chart"><h3>Dom · temperatura (°C)</h3><canvas id="refHomeChart" aria-label="Temperatura domu: pomiar i model V2"></canvas></div><div class="ref-v2-chart"><h3>Garaż · temperatura (°C)</h3><canvas id="refGarageChart" aria-label="Temperatura garażu: pomiar i model V2"></canvas></div></div>
+        <h3>Odchylenia (°C)</h3><div class="legend"><span><i class="teal"></i> Dom</span><span><i class="amber"></i> Garaż</span></div><canvas id="refDeltaChart" aria-label="Różnica temperatury zmierzonej i modelowej domu oraz garażu"></canvas>
+        <p class="footnote">Dodatnie odchylenie: cieplej niż w modelu. Ujemne: chłodniej. Symulacja warunkowa na najnowszym spójnym odcinku do 24 h; zaczyna się od jednego pomiaru, nie jest prognozą wyprzedzającą. Luki nie są uzupełniane.</p>
+        <details><summary>Ostatnie porównania kwadransów</summary><div class="analysis-table-wrap" tabindex="0"><table class="analysis-table"><thead><tr><th>Kwadrans</th><th>Dom pom. / V2 (°C)</th><th>Δ domu (°C)</th><th>Garaż pom. / V2 (°C)</th><th>Δ garażu (°C)</th></tr></thead><tbody id="refPreviewRows"></tbody></table></div></details>
       </article>
       <article class="card"><h2>Model referencyjny domu V2 · shadow</h2>
         <p>Stała hipoteza dwustrefowa, nie zaakceptowana kalibracja. Porównanie na nowych pomiarach po 01.01.2027, niezależnie od automatycznych modeli domu i garażu.</p>
