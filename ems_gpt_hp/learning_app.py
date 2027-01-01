@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo
 from . import __version__
 from .performance_monitor import PerformanceMonitor
 from .learning_data import (get_states, decode_snapshot, validate_entities, aware,
-                            minute_at, quarter_at, hour_at, UTC, MINUTE)
+                            minute_at, quarter_at, hour_at, UTC, MINUTE, NUMERIC, FLAGS, HP_CHANNELS)
 from .learning_store import DBConfig, Store
 from .shared_temperature import activation as temperature_activation, active as temperature_active, CHANNELS as TEMPERATURE_CHANNELS
 from .learning_spool import FileSpool, SpoolFull
@@ -100,6 +100,7 @@ class Status:
                    "database":"WAITING_SCHEMA","collector":"WAITING","learning":"WAITING","forecast":"WAITING",
                    "last_poll_utc":None,"last_success_utc":None,"last_error_code":None,"catchup":None,
                    "ha_read_detail":None,"ha_read_retries":0,"last_ha_read_fault":None,
+                   "channel_read_retries":0,"last_channel_read_incident":None,
                    "finalized_minute_utc":None,"last_written_utc":None,"last_written_minute_utc":None,"missed_minutes":0,
                    "research":"WAITING","research_error_code":None,
                    "writer":"WAITING","writer_error_code":None,
@@ -191,6 +192,75 @@ class Collector(MinuteLoop):
         self.status.update(collector=state,last_error_code=code,missed_minutes=self.missed)
         LOG.warning("HP collector gap reason=%s minute_utc=%s missing_attempts=%d",code,minute.isoformat(),count)
 
+    def _retry_channels(self,states,sample,minute):
+        """Bounded, scoped reads; preserve original values and the original minute.
+
+        Only missing/unknown/unavailable numeric states get a retry. Each
+        recovered value passes the same decoder at its actual capture time.
+        HP operating flags are re-read as guards, never replaced; evidence
+        of a mode change leaves the field for Recorder recovery.
+        """
+        mapping=self.options.entities
+        quality=json.loads(sample["quality_json"])
+        raw={s["entity_id"]:s for s in states if isinstance(s,dict) and s.get("entity_id") in mapping.values()}
+        incidents={}
+        pending=set()
+        for key,reason in quality["issues"].items():
+            entity=mapping[key]
+            item=raw.get(entity)
+            state=str(item.get("state","")).lower() if item is not None else ""
+            if item is None:reason="MISSING"
+            elif state in ("unknown","unavailable"):reason=state.upper()
+            incidents[key]={"entity_id":entity,"reason":reason,"result":"UNRESOLVED"}
+            if key in NUMERIC and reason in ("MISSING","UNKNOWN","UNAVAILABLE"):
+                pending.add(key)
+        if not incidents:return sample
+        attempts=0
+        for delay in HA_RETRY_DELAYS:
+            if not pending or self.stop.is_set():break
+            before=self.clock()
+            if (before-minute).total_seconds()+delay>HA_RETRY_TARGET_SECONDS:break
+            if (self.wait(delay) or self.stop.is_set() or self.clock()<=before
+                    or (self.clock()-minute).total_seconds()>HA_LAST_POLL_SECONDS):break
+            targets=set(pending)
+            guard=set(FLAGS) if targets & HP_CHANNELS else set()
+            attempts+=1
+            self.status.update(channel_read_retries=attempts)
+            try:
+                retry_states=self.state_reader(self.token,mapping,
+                    skip=frozenset((set(NUMERIC)|set(FLAGS))-(targets|guard)))
+                retry_at=self.clock()
+                if minute_at(retry_at)!=minute or (retry_at-minute).total_seconds()>HA_CAPTURE_DEADLINE_SECONDS:
+                    break
+                retry=decode_snapshot(retry_states,mapping,retry_at,skip=frozenset(set(NUMERIC)-targets))
+                retry_quality=json.loads(retry["quality_json"])
+            except Exception:
+                # The successful initial snapshot is never discarded for a
+                # failed optional read. HTTP retry diagnostics remain separate.
+                continue
+            flags_match=all(sample[k]!="UNKNOWN" and sample[k]==retry[k] for k in guard)
+            for key in sorted(targets):
+                if retry[key] is None:continue
+                if key in HP_CHANNELS and not flags_match:
+                    incidents[key]["result"]="MODE_UNCERTAIN"
+                    pending.discard(key)
+                    continue
+                sample[key]=retry[key]
+                quality["issues"].pop(key,None)
+                if key=="room":quality["room_report"]=retry_quality["room_report"]
+                incidents[key].update(result="RECOVERED",captured_at_utc=retry_at.isoformat())
+                pending.discard(key)
+        sample["numeric_present"]=sum(sample[k] is not None for k in NUMERIC)
+        quality["channel_read"]={"attempts":attempts,"channels":incidents}
+        sample["quality_json"]=json.dumps(quality,allow_nan=False)
+        self.status.update(last_channel_read_incident={"minute_utc":minute.isoformat(),
+                            "attempts":attempts,"channels":incidents})
+        for key,incident in incidents.items():
+            LOG.log(logging.INFO if incident["result"]=="RECOVERED" else logging.WARNING,
+                    "HP channel read entity=%s reason=%s result=%s minute_utc=%s attempts=%d",
+                    incident["entity_id"],incident["reason"],incident["result"],minute.isoformat(),attempts)
+        return sample
+
     def tick(self):
         at=self.clock();minute=minute_at(at)
         if self.last_minute is not None:
@@ -202,7 +272,7 @@ class Collector(MinuteLoop):
         try:
             if (at-minute).total_seconds()>HA_LAST_POLL_SECONDS:
                 self._miss(minute,"LATE_POLL","MISSED_DEADLINE");return
-            self.status.update(last_poll_utc=at.isoformat(),ha_read_retries=0,ha_read_detail=None)
+            self.status.update(last_poll_utc=at.isoformat(),ha_read_retries=0,ha_read_detail=None,channel_read_retries=0)
             shared=temperature_active(minute,getattr(self.options,"shared_temperature_from",None))
             skip=TEMPERATURE_CHANNELS if shared else frozenset()
             # Retry only transient faults, within this sample's original minute.
@@ -239,6 +309,7 @@ class Collector(MinuteLoop):
             try:sample=decode_snapshot(states,self.options.entities,captured,skip=skip)
             except Exception:
                 self._miss(minute,"SNAPSHOT_INVALID","READ_ERROR");return
+            sample=self._retry_channels(states,sample,minute)
         except Exception:
             self._miss(minute,"COLLECTOR_ERROR","ERROR")
         finally:

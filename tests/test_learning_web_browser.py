@@ -215,7 +215,9 @@ class BrowserSmoke(unittest.TestCase):
                     # The immutable raw count remains unchanged after native recovery.
                     s.update(gap_coverage=dict(status="COVERED",affected=1,missing=0,pending=0,recovered=1),
                              ha_read_retries=2,last_ha_read_fault=dict(code="HA_HTTP_503",minute_utc=START.isoformat(),attempt=2),
-                             recent_recovery="IDLE",recent_recovery_pending=0)
+                             recent_recovery="IDLE",recent_recovery_pending=0,
+                             channel_read_retries=2,last_channel_read_incident=dict(minute_utc=START.isoformat(),attempts=2,
+                                 channels={"electric":{"entity_id":"sensor.test_long_heat_power_consumption","reason":"UNKNOWN","result":"RECOVERED"}}))
                     page.reload()
                     page.wait_for_function("document.getElementById('gapRecovered').textContent==='1'")
                     page.locator("[data-tab='data']").click()
@@ -225,9 +227,12 @@ class BrowserSmoke(unittest.TestCase):
                     self.assertIn("Historyczna luka minutowa",page.locator("#notice").inner_text())
                     self.assertEqual(page.locator("#haReadRetries").inner_text(),"2")
                     self.assertIn("HA_HTTP_503",page.locator("#lastHaReadFault").inner_text())
+                    self.assertEqual(page.locator("#channelReadRetries").inner_text(),"2")
+                    self.assertIn("sensor.test_long_heat_power_consumption",page.locator("#lastChannelReadIncident").inner_text())
+                    self.assertIn("Odzyskano w minucie",page.locator("#lastChannelReadIncident").inner_text())
                     self.assertEqual(page.locator("#recentRecoveryPending").inner_text(),"0")
                     self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
-                    s.update(gap_coverage=None,ha_read_retries=0,last_ha_read_fault=None,recent_recovery="WAITING")
+                    s.update(gap_coverage=None,ha_read_retries=0,last_ha_read_fault=None,recent_recovery="WAITING",channel_read_retries=0,last_channel_read_incident=None)
                     page.locator("[data-tab]").first.click()
                     page.wait_for_function("document.querySelectorAll('#balanceRows tr').length === 9")
                     self.assertIn("Chłodzenie",page.locator("#balanceRows").inner_text())

@@ -310,6 +310,10 @@ function renderStatus(s){
   put("haReadRetries",fmt(s.ha_read_retries,0));put("haReadDetail",s.ha_read_detail?label(s.ha_read_detail):"Brak");
   const fault=s.last_ha_read_fault;
   put("lastHaReadFault",fault?label(fault.code)+" · "+date(fault.minute_utc)+" · próba "+fault.attempt:"Brak");
+  put("channelReadRetries",fmt(s.channel_read_retries,0));
+  const ch=s.last_channel_read_incident;
+  const channelResult={RECOVERED:"Odzyskano w minucie",UNRESOLVED:"Brak prawidłowej wartości",MODE_UNCERTAIN:"Niepewny tryb pracy"};
+  put("lastChannelReadIncident",ch?date(ch.minute_utc)+" · "+fmt(ch.attempts,0)+" prób · "+Object.values(ch.channels||{}).map(v=>v.entity_id+" · "+v.reason+" · "+(channelResult[v.result]||v.result)).join("; "):"Brak");
   put("recentRecoveryState",s.recent_recovery==="IDLE"?"Brak nowych luk":label(s.recent_recovery));
   put("recentRecoveryChecked",date(s.recent_recovery_checked_utc));
   put("recentRecoveryPending",fmt(s.recent_recovery_pending,0));
