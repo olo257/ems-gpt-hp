@@ -1,3 +1,9 @@
+## 0.5.42
+
+- Kalibracja domu bada 12 stałych czasowych podłogi/obiegu (0,5–6 h co 0,5 h). Dla każdej pokazuje liczbę par po rozgrzewaniu, wspólną próbę i przyczyny odrzucenia; wybór tylko na danych uczących.
+- Nowa rewizja badania jest wykonywana przy pierwszej kontroli po aktualizacji; wyniki mają odrębny hash, stare raporty pozostają niezmienione.
+- Bez skracania rozgrzewania, uzupełniania luk, zmiany granic fizycznych i progów walidacji 6/12/24 h; garaż, schemat SQL i uprawnienia bez zmian. LEARNING/shadow bez sterowania.
+
 ## 0.5.41
 
 - Wilgotność względna, jak temperatura, zachowuje ważność aktualnego numerycznego stanu HA niezależnie od wieku raportu; jednostka, zakres 0–100%, dostępność i poprawność czasu nadal są kontrolowane.
