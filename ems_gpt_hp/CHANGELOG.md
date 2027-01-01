@@ -1,3 +1,8 @@
+## 0.5.45
+
+- Zakładka Dom (bez oznaczenia V2) pokazuje schemat domu i garażu: aktualne stany HA, bieżącą moc obiegu HP i estymowane straty/wymianę w kW oraz temperatury i moce w ostatnim zgodnym kwadransie modelu.
+- Podział opóźnionej mocy podłogi 90/10, kominek według harmonogramu; jawne oznaczenia estymacji, nieznanych danych i czasu modelu. Bez zmian kalibracji, progów, SQL ani sterowania.
+
 ## 0.5.44
 
 - Osobna zakładka Dom V2: temperatura domu i garażu, model, podpisane odchylenia (pomiar minus model), wykresy i ostatnie porównania kwadransów.

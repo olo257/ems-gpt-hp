@@ -98,6 +98,37 @@ def instant_power(states,mapping,at):
                 research_only=True,actuation=False)
 
 
+def house_observation(states,mapping,garage_entity,instant,at):
+    """Read-only current HA states, independent of the lagged shadow preview.
+
+    An unchanged Zigbee temperature is valid while HA reports a numeric state;
+    unavailable/unknown values are not held, and the HA read time is explicit.
+    """
+    from .thermal_reference import reference_losses
+    by_id={s.get('entity_id'):s for s in states}
+    def reading(entity,unit,low,high):
+        state=by_id.get(entity,{})
+        if state.get('attributes',{}).get('unit_of_measurement')!=unit or isinstance(state.get('state'),bool):return None
+        try:value=float(state['state'])
+        except (ValueError,TypeError,KeyError,OverflowError):return None
+        return value if isfinite(value) and low<=value<=high else None
+    home=reading(mapping.get('room'),'°C',-5,55)
+    garage=reading(garage_entity,'°C',-30,55)
+    outdoor=reading(mapping.get('outdoor'),'°C',-50,55)
+    wind=reading(mapping.get('wind'),'km/h',0,150)
+    mode=instant['mode'];thermal=instant['thermal_kw'];source=instant['thermal_source']
+    # Only the room circuit. DHW and tank-sourced defrost are not CO.
+    if mode=='HEAT':circuit=thermal
+    elif mode=='COOL':circuit=-thermal if thermal is not None else None
+    elif mode=='DEFROST' and instant['defrost_heat_source']=='CO':circuit=thermal
+    elif mode in ('DHW','IDLE') or (mode=='DEFROST' and instant['defrost_heat_source']=='CWU'):
+        circuit=0.;source='CONFIRMED_NO_ROOM_CIRCUIT'
+    else:circuit=None
+    return {'checked_at_utc':at,'home_c':home,'garage_c':garage,'outdoor_c':outdoor,'wind_kmh':wind,
+            'circuit_kw':circuit,'circuit_source':source if circuit is not None else None,
+            'losses':reference_losses(home,garage,outdoor,wind)}
+
+
 def numeric(value):
     if isinstance(value,bool):return None
     try:v=float(value)
@@ -146,7 +177,7 @@ def daily_rows(rows,zone):
     return result
 
 class OperationPower:
-    def __init__(self,token,mapping,*,request=None,state_reader=None,archive=None):
+    def __init__(self,token,mapping,*,request=None,state_reader=None,archive=None,garage_temperature_entity=None):
         # Runtime imports preserve pure tests without HA dependencies.
         if request is None:
             from .recorder_recovery import request_json
@@ -155,7 +186,7 @@ class OperationPower:
             from .learning_data import get_states
             state_reader=get_states
         self.request,self.state_reader,self.token=request,state_reader,token
-        self.mapping=dict(mapping)
+        self.mapping=dict(mapping);self.garage_temperature_entity=garage_temperature_entity
         self.cache={};self.lock=Lock();self.live_lock=Lock();self.archive=archive
         self.current_at=None;self.current={};self.instant_value=None
 
@@ -165,7 +196,8 @@ class OperationPower:
             if self.current_at is None or not timedelta(0)<=at-self.current_at<timedelta(seconds=20):
                 current={}
                 try:
-                    states=self.state_reader(self.token,self.mapping,extra_entities=INSTANT_EXTRA)
+                    extras=INSTANT_EXTRA+((self.garage_temperature_entity,) if self.garage_temperature_entity else ())
+                    states=self.state_reader(self.token,self.mapping,extra_entities=extras)
                     by_id={s["entity_id"]:s for s in states}
                     for key,eid in CHANNELS.items():
                         s=by_id.get(eid,{})
@@ -175,6 +207,10 @@ class OperationPower:
                 except Exception:
                     current={}
                     instant=instant_power([],self.mapping,at)
+                else:
+                    if self.garage_temperature_entity:
+                        try:instant["house"]=house_observation(states,self.mapping,self.garage_temperature_entity,instant,at)
+                        except Exception:pass  # visualisation failure does not invalidate HP power
                 self.current=current;self.instant_value=instant;self.current_at=at
             return dict(self.current),dict(self.instant_value),self.current_at
 

@@ -25,7 +25,7 @@
       <button data-tab="temperatures" aria-selected="false">Temperatury</button>
       <button data-tab="operations" aria-selected="false">Wykonanie HP</button>
       <button data-tab="model" aria-selected="false">Uczenie i COP</button>
-      <button data-tab="houseReference" aria-selected="false">Dom V2</button>
+      <button data-tab="houseReference" aria-selected="false">Dom</button>
       <button data-tab="forecast" aria-selected="false">Prognoza</button>
       <button data-tab="economics" aria-selected="false">Ekonomika</button>
       <button data-tab="performance" aria-selected="false">Wydajność</button>
@@ -230,20 +230,75 @@
 
     <section id="houseReference" class="page hidden">
       <article class="card ref-v2-overview">
-        <div class="card-head"><div><h2>Model domu V2 · odchylenia temperatur</h2><p id="refV2PreviewStatus" role="status">Oczekiwanie na porównywalne pomiary.</p></div><span class="pill learning">Shadow · bez sterowania</span></div>
+        <div class="card-head"><div><h2>Bilans cieplny domu i garażu</h2><p id="refV2PreviewStatus" role="status">Oczekiwanie na porównywalne pomiary.</p></div><span class="pill learning">Shadow · bez sterowania</span></div>
+        <p id="houseLiveStamp" class="house-stamp">Odczyt HA: —</p>
+        <p id="houseModelStamp" class="house-stamp model">Model: brak wspólnego kwadransa</p>
+        <svg id="houseDiagram" class="house-diagram" viewBox="0 0 420 385" role="img" aria-labelledby="houseDiagramTitle houseDiagramDesc">
+          <title id="houseDiagramTitle">Dom i garaż — bilans mocy cieplnej</title>
+          <desc id="houseDiagramDesc">Stany HA i model z ostatniego wspólnego kwadransa. Wartości mocy w kW, dodatni znak strat oznacza odpływ na zewnątrz, a wymiany przepływ z domu do garażu.</desc>
+          <defs>
+            <marker id="houseLossArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" class="fill-loss"/></marker>
+            <marker id="houseExchangeArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" class="fill-exchange"/></marker>
+            <marker id="houseCoArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" class="fill-co"/></marker>
+          </defs>
+          <text x="210" y="17" class="diagram-label" text-anchor="middle">Ogród · <tspan id="houseOutdoorC">—</tspan> · wiatr <tspan id="houseWind">—</tspan></text>
+          <text x="102" y="38" class="diagram-label loss" text-anchor="middle">Strata domu</text>
+          <text x="102" y="52" class="diagram-power loss" text-anchor="middle" id="houseHomeLossNow">—</text>
+          <text x="102" y="65" class="diagram-small" text-anchor="middle">Model: <tspan id="houseHomeLossModel">—</tspan></text>
+          <text x="317" y="38" class="diagram-label loss" text-anchor="middle">Strata garażu</text>
+          <text x="317" y="52" class="diagram-power loss" text-anchor="middle" id="houseGarageLossNow">—</text>
+          <text x="317" y="65" class="diagram-small" text-anchor="middle">Model: <tspan id="houseGarageLossModel">—</tspan></text>
+          <path d="M15 120L111 72L207 120V236H15Z" class="building home-building"/>
+          <path d="M213 134L309 87L405 134V236H213Z" class="building garage-building"/>
+          <path id="houseHomeLossPath" d="M55 100L38 78" class="flow loss-flow"/>
+          <path id="houseGarageLossPath" d="M364 116L390 82" class="flow loss-flow"/>
+          <text x="111" y="125" class="diagram-title" text-anchor="middle">DOM · 90 m²</text>
+          <text x="309" y="139" class="diagram-title" text-anchor="middle">GARAŻ · 30 m²</text>
+          <text x="111" y="150" class="diagram-temp home-temp" text-anchor="middle" id="houseHomeNow">—</text>
+          <text x="309" y="164" class="diagram-temp garage-temp" text-anchor="middle" id="houseGarageNow">—</text>
+          <text x="111" y="169" class="diagram-label" text-anchor="middle">Model: <tspan id="houseHomeModel">—</tspan></text>
+          <text x="309" y="183" class="diagram-label" text-anchor="middle">Model: <tspan id="houseGarageModel">—</tspan></text>
+          <path d="M38 211C25 201 37 194 36 183C51 192 55 205 44 211Z" class="fill-exchange"/>
+          <path d="M38 211C33 205 38 201 40 197C47 205 43 210 41 211Z" fill="#ffd47a"/>
+          <text x="62" y="201" class="diagram-small">Kominek*</text>
+          <text x="62" y="215" class="diagram-power" id="houseFireplace">—</text>
+          <text x="210" y="195" class="diagram-small exchange" text-anchor="middle">Wymiana ciepła</text>
+          <path id="houseExchangePath" d="M164 208H256" class="flow exchange-flow"/>
+          <text x="210" y="222" class="diagram-power exchange" text-anchor="middle" id="houseExchangeNow">—</text>
+          <text x="210" y="233" class="diagram-small" text-anchor="middle">Model: <tspan id="houseExchangeModel">—</tspan></text>
+          <path id="houseHomeCoPath" d="M171 298V284H111V237" class="flow co-flow"/>
+          <path id="houseGarageCoPath" d="M249 298V284H309V237" class="flow co-flow"/>
+          <text x="63" y="260" class="diagram-small" text-anchor="middle">Podłoga · model</text>
+          <text x="63" y="275" class="diagram-power co" id="houseHomeCo" text-anchor="middle">—</text>
+          <text x="358" y="260" class="diagram-small" text-anchor="middle">Podłoga · model</text>
+          <text x="358" y="275" class="diagram-power co" id="houseGarageCo" text-anchor="middle">—</text>
+          <rect x="99" y="298" width="222" height="79" rx="8" class="hp-building"/>
+          <text x="210" y="315" class="diagram-title" text-anchor="middle">Panasonic Aquarea · 7 kW</text>
+          <text x="210" y="332" class="diagram-label" text-anchor="middle">Obieg HP teraz</text>
+          <text x="210" y="350" class="diagram-temp home-temp" text-anchor="middle" id="houseCircuitNow">—</text>
+          <text x="210" y="366" class="diagram-small" text-anchor="middle">Obieg w kw.: <tspan id="houseCircuitModel">—</tspan></text>
+        </svg>
+        <p id="houseLiveSource" class="footnote">Moc obiegu HP: —</p>
+        <p class="footnote">Straty i wymiana „teraz” to estymacje z aktualnych stanów HA i stałych parametrów modelu (nie ciepłomierze). Strzałki zmieniają kierunek ze znakiem; dla zera lub braku danych nie mają grotu. Moc podłogi jest opóźnioną mocą modelową, nie pomiarem osobnych obiegów (założenie 90/10%). *Kominek: założenie harmonogramu, nie czujnik.</p>
+        <details><summary>Bilans modelu w ostatnim wspólnym kwadransie</summary><dl class="stats">
+          <div><dt>Podłoga łącznie</dt><dd id="houseFloorModel">—</dd></div>
+          <div><dt>Zyski słoneczne dom / garaż</dt><dd id="houseSolarModel">—</dd></div>
+          <div><dt>Zyski wewnętrzne dom / garaż</dt><dd id="houseInternalModel">—</dd></div>
+        </dl></details>
+        <h3>Porównanie temperatur w tym samym kwadransie</h3>
         <div class="ref-v2-zones">
-          <div class="ref-v2-zone home"><h3>Dom · 90 m²</h3><div class="ref-v2-readings"><div><span>Pomiar</span><strong id="refHomeActual">—</strong></div><div><span>Model V2</span><strong id="refHomeModel">—</strong></div></div><div class="ref-v2-delta"><span>Pomiar − model</span><strong id="refHomeDelta">—</strong></div></div>
-          <div class="ref-v2-exchange"><span>Wymiana ciepła</span><strong id="refLink">—</strong><span>↔</span></div>
-          <div class="ref-v2-zone garage"><h3>Garaż · 30 m²</h3><div class="ref-v2-readings"><div><span>Pomiar</span><strong id="refGarageActual">—</strong></div><div><span>Model V2</span><strong id="refGarageModel">—</strong></div></div><div class="ref-v2-delta"><span>Pomiar − model</span><strong id="refGarageDelta">—</strong></div></div>
+          <div class="ref-v2-zone home"><h3>Dom · 90 m²</h3><div class="ref-v2-readings"><div><span>Pomiar</span><strong id="refHomeActual">—</strong></div><div><span>Model</span><strong id="refHomeModel">—</strong></div></div><div class="ref-v2-delta"><span>Pomiar − model</span><strong id="refHomeDelta">—</strong></div></div>
+          <div class="ref-v2-exchange"><span>Współczynnik wymiany</span><strong id="refLink">—</strong><span>↔</span></div>
+          <div class="ref-v2-zone garage"><h3>Garaż · 30 m²</h3><div class="ref-v2-readings"><div><span>Pomiar</span><strong id="refGarageActual">—</strong></div><div><span>Model</span><strong id="refGarageModel">—</strong></div></div><div class="ref-v2-delta"><span>Pomiar − model</span><strong id="refGarageDelta">—</strong></div></div>
         </div>
         <p id="refV2LatestContext" class="footnote">Czas wspólnego kwadransa: —</p>
-        <div class="legend"><span><i class="teal"></i> Pomiar</span><span><i class="blue ref-dashed"></i> Model V2</span></div>
-        <div class="ref-v2-charts"><div class="ref-v2-chart"><h3>Dom · temperatura (°C)</h3><canvas id="refHomeChart" aria-label="Temperatura domu: pomiar i model V2"></canvas></div><div class="ref-v2-chart"><h3>Garaż · temperatura (°C)</h3><canvas id="refGarageChart" aria-label="Temperatura garażu: pomiar i model V2"></canvas></div></div>
+        <div class="legend"><span><i class="teal"></i> Pomiar</span><span><i class="blue ref-dashed"></i> Model</span></div>
+        <div class="ref-v2-charts"><div class="ref-v2-chart"><h3>Dom · temperatura (°C)</h3><canvas id="refHomeChart" aria-label="Temperatura domu: pomiar i model"></canvas></div><div class="ref-v2-chart"><h3>Garaż · temperatura (°C)</h3><canvas id="refGarageChart" aria-label="Temperatura garażu: pomiar i model"></canvas></div></div>
         <h3>Odchylenia (°C)</h3><div class="legend"><span><i class="teal"></i> Dom</span><span><i class="amber"></i> Garaż</span></div><canvas id="refDeltaChart" aria-label="Różnica temperatury zmierzonej i modelowej domu oraz garażu"></canvas>
         <p class="footnote">Dodatnie odchylenie: cieplej niż w modelu. Ujemne: chłodniej. Symulacja warunkowa na najnowszym spójnym odcinku do 24 h; zaczyna się od jednego pomiaru, nie jest prognozą wyprzedzającą. Luki nie są uzupełniane.</p>
-        <details><summary>Ostatnie porównania kwadransów</summary><div class="analysis-table-wrap" tabindex="0"><table class="analysis-table"><thead><tr><th>Kwadrans</th><th>Dom pom. / V2 (°C)</th><th>Δ domu (°C)</th><th>Garaż pom. / V2 (°C)</th><th>Δ garażu (°C)</th></tr></thead><tbody id="refPreviewRows"></tbody></table></div></details>
+        <details><summary>Ostatnie porównania kwadransów</summary><div class="analysis-table-wrap" tabindex="0"><table class="analysis-table"><thead><tr><th>Kwadrans</th><th>Dom pom. / model (°C)</th><th>Δ domu (°C)</th><th>Garaż pom. / model (°C)</th><th>Δ garażu (°C)</th></tr></thead><tbody id="refPreviewRows"></tbody></table></div></details>
       </article>
-      <article class="card"><h2>Model referencyjny domu V2 · shadow</h2>
+      <article class="card"><h2>Model referencyjny domu · shadow</h2>
         <p>Stała hipoteza dwustrefowa, nie zaakceptowana kalibracja. Porównanie na nowych pomiarach po 01.01.2027, niezależnie od automatycznych modeli domu i garażu.</p>
         <dl class="stats">
           <div><dt>Wynik referencyjny</dt><dd id="refV2State">—</dd></div>
