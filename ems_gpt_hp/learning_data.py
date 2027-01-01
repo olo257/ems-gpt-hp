@@ -21,6 +21,7 @@ NUMERIC=tuple(UNITS)
 FLAGS=EVENT_KEYS
 ALLOWED_KEYS=NUMERIC+FLAGS
 HP_CHANNELS={"outdoor","inlet","outlet","flow","freq","heat","electric","dhw","cool"}
+TEMPERATURE_CHANNELS=frozenset(k for k,unit in UNITS.items() if unit=="°C")
 ENTITY_PATTERN=re.compile(r"^(sensor|binary_sensor|switch)\.[a-z0-9_]+$")
 
 def aware(value):
@@ -141,11 +142,11 @@ def decode_snapshot(states,mapping,captured,*,skip=frozenset()):
                     if ts.tzinfo is None:
                         raise ValueError("timestamp without timezone")
                     age=(captured-ts.astimezone(UTC)).total_seconds()
-                    # ZHA is event-driven. A valid current room state from HA
-                    # remains valid regardless of report age. Age is diagnostic,
-                    # not a freshness gate or a manufactured Zigbee report.
-                    # All other channels retain their existing age limits.
-                    max_age=None if key=="room" else 300 if key in HP_CHANNELS and not (key=="outdoor" and mapping["outdoor"]==mapping["garden"]) else 3600
+                    # Temperature may remain physically unchanged for days;
+                    # current numeric HA state is valid regardless of report age.
+                    # Still reject unavailable, invalid, wrong-unit, future or
+                    # absent states. Non-temperature limits stay unchanged.
+                    max_age=None if key in TEMPERATURE_CHANNELS else 300 if key in HP_CHANNELS else 3600
                     if key=="room" and age>=-30:
                         room_report={"entity_id":mapping[key],"value_c":v,
                                      "reported_at_utc":ts.astimezone(UTC).isoformat(),

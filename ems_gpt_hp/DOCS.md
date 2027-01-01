@@ -717,3 +717,7 @@ Odszranianie: brak kwadransa live, niepełne próbki, nieznana flaga lub odzysk 
 
 ### Pokrycie minutowe Core (0.5.34)
 W Kolektorach dodatkowa pozycja Telemetria minutowa Core odczytuje istniejący widok rozliczeń. Liczy unikalne minuty UTC w ostatnich 24 godzinach zamkniętych kwadransów, nie liczbę wierszy SQL. Ostatnie braki, duplikaty oraz nieprawidłowe wiersze są jawne. Brak uprawnień lub błąd źródła nie jest interpretowany jako zerowe pokrycie. Monitor nie zmienia decyzji rozliczenia: wymagane jest nadal 15/15 rzeczywistych minut. Szacunki z Recorder nie są oryginalnymi pomiarami. Shadow pozostaje bez sterowania.
+
+
+### Niezmienna temperatura (0.5.35)
+Wszystkie kanały z jednostką °C w minutowym odczycie HASS (salon, ogród, temperatura zewnętrzna oraz woda na zasilaniu i powrocie) zachowują aktualny poprawny stan niezależnie od wieku jego raportowania. Nie oznacza to nowego raportu Zigbee ani interpolacji. Brak odpowiedzi HASS, nieznana/niedostępna wartość, błędna jednostka, wartość poza zakresem i czas z przyszłości pozostają błędem. Pozostałe kanały zachowują limity wieku. Wspólne temperatury Recorder i garaż nadal wymagają istniejącego pokrycia kwadransa; brak świeżego odczytu kwadransowego pozostaje luką, a nie dowodem zmiany temperatury. Shadow.
