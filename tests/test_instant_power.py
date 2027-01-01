@@ -1,6 +1,6 @@
 from datetime import datetime,timedelta,timezone
 from unittest import TestCase
-from ems_gpt_hp.operation_power import instant_power, OperationPower, CHANNELS, TOTAL_ELECTRIC, CO_ELECTRIC, LIQUID
+from ems_gpt_hp.operation_power import instant_power, house_observation, OperationPower, CHANNELS, TOTAL_ELECTRIC, CO_ELECTRIC, LIQUID
 from ems_gpt_hp.telemetry import UNITS
 
 T=datetime(2026,12,30,14,tzinfo=timezone.utc)
@@ -80,3 +80,35 @@ class InstantPowerTests(TestCase):
         self.assertEqual(len(calls),1)
         self.assertEqual(power.instant(T+timedelta(seconds=20))["mode"],"UNKNOWN")
         self.assertIsNone(power.instant(T+timedelta(seconds=21))["electric_kw"])
+
+    def test_house_valid_constant_temperature_and_missing_wind(self):
+        mapping={**MAPPING,'room':'sensor.room','outdoor':'sensor.outdoor','wind':'sensor.wind'}
+        garage='sensor.garage';rows=fixture()
+        rows += [row(mapping['room'],24,'°C',T-timedelta(days=5)),row(garage,18,'°C',T-timedelta(days=5)),
+                 row(mapping['outdoor'],2,'°C'),row(mapping['wind'],10,'km/h')]
+        r=house_observation(rows,mapping,garage,instant_power(rows,mapping,T),T)
+        self.assertEqual((r['home_c'],r['garage_c'],r['circuit_kw']),(24,18,3))
+        self.assertAlmostEqual(r['losses']['home_loss_kw'],3.63)
+        rows[-1]['state']='unavailable';rows[-3]['state']='unknown'
+        r=house_observation(rows,mapping,garage,instant_power(rows,mapping,T),T)
+        self.assertIsNone(r['garage_c']);self.assertIsNone(r['losses']['home_loss_kw']);self.assertIsNone(r['losses']['exchange_kw'])
+
+    def test_house_room_circuit_separation(self):
+        for mode,expected in [('HEAT',3),('DHW',0),('COOL',-1.8),('DEFROST',0)]:
+            rows=fixture(mode);r=house_observation(rows,MAPPING,'sensor.garage',instant_power(rows,MAPPING,T),T)
+            self.assertEqual(r['circuit_kw'],expected)
+        rows=fixture('DEFROST');next(x for x in rows if x['entity_id']==MAPPING['threeway_valve_state'])['state']='Room'
+        self.assertLess(house_observation(rows,MAPPING,'sensor.garage',instant_power(rows,MAPPING,T),T)['circuit_kw'],0)
+        self.assertIsNone(house_observation([],MAPPING,'sensor.garage',instant_power([],MAPPING,T),T)['circuit_kw'])
+
+    def test_house_native_snapshot_reuses_read_and_clears_on_failure(self):
+        mapping={**MAPPING,'room':'sensor.room'};calls=[]
+        def reader(token,mapping,**kwargs):
+            calls.append(kwargs)
+            if len(calls)>1:raise RuntimeError('offline')
+            return fixture()+[row('sensor.room',24,'°C'),row('sensor.garage',18,'°C')]
+        power=OperationPower('test',mapping,request=lambda *a:None,state_reader=reader,garage_temperature_entity='sensor.garage')
+        self.assertEqual(power.instant(T)['house']['garage_c'],18.)
+        self.assertEqual(power.instant(T+timedelta(seconds=10))['house']['home_c'],24.)
+        self.assertEqual(len(calls),1);self.assertIn('sensor.garage',calls[0]['extra_entities'])
+        self.assertNotIn('house',power.instant(T+timedelta(seconds=20)))

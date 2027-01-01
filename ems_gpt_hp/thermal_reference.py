@@ -99,6 +99,35 @@ PREVIEW_HOURS = 24
 PREVIEW_LOOKBACK = timedelta(hours=36,minutes=15)  # 4τ burn-in + latest 24h
 
 
+def reference_losses(home, garage, outdoor, wind):
+    """Signed kW (outwards and home → garage); missing inputs stay unknown.
+
+    This is an estimate from the frozen coefficients, not a heat meter.
+    """
+    p=PARAMETERS
+    def loss(zone, temp):
+        if not (_valid(temp,-30,55) and _valid(outdoor,-50,55) and _valid(wind,0,150)):
+            return None
+        return float((p[zone+'_loss_kw_k']+wind*p[zone+'_wind_kw_k_per_kmh'])*(temp-outdoor))
+    return {'home_loss_kw':loss('home',home),'garage_loss_kw':loss('garage',garage),
+            'exchange_kw':float(p['exchange_kw_k']*(home-garage)) if _valid(home,-30,55) and _valid(garage,-30,55) else None}
+
+
+def reference_flows(temperature, forcing, circuit_kw):
+    """Same forcing and modeled temperatures as the two-zone energy balance.
+
+    CO split is delayed floor delivery, not measured per-circuit flow. Signs
+    are positive into the zone for gains; positive outwards for losses.
+    """
+    outdoor,wind,sun,q=forcing[:4];p=PARAMETERS;a=p['garage_heat_fraction']
+    return {**reference_losses(*temperature,outdoor,wind),
+            'circuit_kw':float(circuit_kw), 'floor_kw':float(q),
+            'home_co_kw':float(q*(1-a)), 'garage_co_kw':float(q*a),
+            'fireplace_kw':float(p['fireplace_gain_kw']*forcing[4]) if len(forcing)==5 else 0.,
+            **{z+'_solar_kw':float(sun*p[z+'_solar_kw_per_kwm2']) for z in ('home','garage')},
+            **{z+'_internal_kw':p[z+'_internal_gain_kw'] for z in ('home','garage')}}
+
+
 def reference_preview(raw, climate, radiation, end, cutover, minute_heat=None, *, fireplace=None):
     """Bounded latest contiguous trajectory, never an acceptance/forecast result.
 
@@ -108,7 +137,7 @@ def reference_preview(raw, climate, radiation, end, cutover, minute_heat=None, *
     """
     end=aware(end)
     start=max(REFERENCE_FROM,aware(cutover),end-PREVIEW_LOOKBACK)
-    _,rows,garage,_,_,forcing,valid,_=_reference_inputs(raw,climate,radiation,end,2,start,minute_heat,fireplace)
+    _,rows,garage,inputs,_,forcing,valid,_=_reference_inputs(raw,climate,radiation,end,2,start,minute_heat,fireplace)
     result={"state":"INSUFFICIENT_PREVIEW_HISTORY","research_only":True,"actuation":False,
         "window_end_utc":end.isoformat(),"points":[],"max_hours":PREVIEW_HOURS}
     # The latest complete adjacent pair, not a solitary point after a gap.
@@ -128,4 +157,5 @@ def reference_preview(raw, climate, radiation, end, cutover, minute_heat=None, *
             point[z+"_delta_c"]=None if i==first else point[z+"_actual_c"]-point[z+"_model_c"]
         points.append(point)
     return {**result,"state":"AVAILABLE","points":points,"first_slot_utc":points[0]["slot_start_utc"],
-        "last_slot_utc":points[-1]["slot_start_utc"],"latest":points[-1],"duration_hours":(last-first)/4}
+        "last_slot_utc":points[-1]["slot_start_utc"],"latest":{**points[-1],
+            "flows":reference_flows(temp,forcing[last],inputs[last])},"duration_hours":(last-first)/4}

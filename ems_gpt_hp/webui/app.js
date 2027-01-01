@@ -244,9 +244,36 @@ function drawReference(){
   for(const [id,z] of [["refHomeChart","home"],["refGarageChart","garage"]])plot(id,referenceChartRows,[{key:z+"_actual_c",color:"--teal"},{key:z+"_model_c",color:"--blue",dash:[5,4]}],"slot_start_utc","°C","temperature");
   plot("refDeltaChart",referenceChartRows,[{key:"home_delta_c",color:"--teal"},{key:"garage_delta_c",color:"--amber"}],"slot_start_utc","°C","symmetric");
 }
+function housePower(v){return Number.isFinite(v)?(v>0?"+":"")+fmt(v,2,"kW"):"—"}
+function houseArrow(id,value,marker){
+  const el=$(id);if(!el)return;
+  el.removeAttribute("marker-start");el.removeAttribute("marker-end");
+  el.dataset.flow=!Number.isFinite(value)?"unknown":value===0?"zero":"active";
+  if(Number.isFinite(value)&&value!==0)el.setAttribute(value>0?"marker-end":"marker-start","url(#"+marker+")");
+}
+function renderHouseLive(data){
+  const v=data?.house||{},loss=v.losses||{};
+  put("houseLiveStamp",v.checked_at_utc?"HA · odczyt "+date(v.checked_at_utc):"HA · odczyt niedostępny");
+  for(const [id,key] of [["HomeNow","home_c"],["GarageNow","garage_c"],["OutdoorC","outdoor_c"]])put("house"+id,fmt(v[key],2,"°C"));
+  put("houseWind",fmt(v.wind_kmh,1,"km/h"));put("houseCircuitNow",housePower(v.circuit_kw));
+  for(const [id,key,marker] of [["HomeLoss","home_loss_kw","houseLossArrow"],["GarageLoss","garage_loss_kw","houseLossArrow"],["Exchange","exchange_kw","houseExchangeArrow"]]){
+    put("house"+id+"Now",housePower(loss[key]));houseArrow("house"+id+"Path",loss[key],marker);
+  }
+  const sources={MODE_SENSOR:"moc zgłaszana przez HP",WATER_PROXY:"szacunek z przepływu i ΔT (odszranianie)",CONFIRMED_NO_ROOM_CIRCUIT:"potwierdzony brak mocy obiegu pomieszczeń"};
+  put("houseLiveSource","Obieg pomieszczeń HP · "+(HP_LIVE_MODES[data?.mode]||"Tryb nieznany")+" · "+(sources[v.circuit_source]||"brak potwierdzonej mocy"));
+}
+function renderHouseModel(p,latest){
+  const f=latest?.flows||{};
+  put("houseModelStamp",latest?"Model · kwadrans "+date(p.last_slot_utc)+" (dane historyczne)":"Model · brak wspólnego kwadransa");
+  put("houseHomeModel",fmt(latest?.home_model_c,2,"°C"));put("houseGarageModel",fmt(latest?.garage_model_c,2,"°C"));
+  for(const [id,key] of [["HomeLossModel","home_loss_kw"],["GarageLossModel","garage_loss_kw"],["ExchangeModel","exchange_kw"],["HomeCo","home_co_kw"],["GarageCo","garage_co_kw"],["CircuitModel","circuit_kw"],["FloorModel","floor_kw"],["Fireplace","fireplace_kw"]])put("house"+id,housePower(f[key]));
+  houseArrow("houseHomeCoPath",f.home_co_kw,"houseCoArrow");houseArrow("houseGarageCoPath",f.garage_co_kw,"houseCoArrow");
+  for(const [id,key] of [["SolarModel","solar_kw"],["InternalModel","internal_kw"]])put("house"+id,housePower(f["home_"+key])+" / "+housePower(f["garage_"+key]));
+}
 function renderReferencePreview(ref){
   const p=ref?.preview||{},latest=p.state==="AVAILABLE"?p.latest:null;
   referenceChartRows=p.state==="AVAILABLE"&&Array.isArray(p.points)?p.points:[];
+  renderHouseModel(p,latest);
   const labels={AVAILABLE:"Porównanie ostatnich zgodnych kwadransów",INSUFFICIENT_PREVIEW_HISTORY:"Oczekiwanie na ciągłe wejścia i rozgrzanie modelu (12 h)",UNAVAILABLE:"Podgląd niedostępny",UNSTABLE_PREVIEW:"Symulacja niestabilna"};
   const text=ref?.state==="DISABLED"?"Model wyłączony":ref?.state==="STALE"?"Kontrola nieświeża":ref?.state==="UNAVAILABLE"?"Odczyt niedostępny":labels[p.state]||"Oczekiwanie na nowe dane";
   put("refV2PreviewStatus",text+(p.checked_at_utc?" · kontrola "+date(p.checked_at_utc):""));
@@ -262,7 +289,7 @@ function renderReferencePreview(ref){
 function draw(){drawOperationChart(operationChartRows(history,operationHistory));
   plot("temperatureChart",temperatureHistory(history),[{key:"room_c",color:"--teal"},{key:"supply_c",color:"--blue"},{key:"outdoor_c",color:"--amber"}],"hour_start_utc");
   if(!$("forecast")?.classList.contains("hidden"))drawComparison();drawReference()}
-function clearData(){renderCollectors(null);history=[];operationHistory=[];shadowForecast=[];previewRows=[];renderForecastBatch(null,true);renderShadowForecast(null);renderCoreForecast(null);renderDailyBalance(null);renderExecution(null);renderInstantPower(null,true);window.hpShowTemperatures?.(null);put("operationPowerStatus","Historia niedostępna");draw();put("historyEmpty","Brak dostępnej historii.")}
+function clearData(){renderCollectors(null);history=[];operationHistory=[];shadowForecast=[];previewRows=[];renderForecastBatch(null,true);renderShadowForecast(null);renderCoreForecast(null);renderDailyBalance(null);renderExecution(null);renderInstantPower(null,true);renderHouseLive(null);window.hpShowTemperatures?.(null);put("operationPowerStatus","Historia niedostępna");draw();put("historyEmpty","Brak dostępnej historii.")}
 // Installation-specific entity mappings remain in local HA options, not in this UI.
 function renderAnalysis(a){
   const n=$("settlementAnalysisState"),states={DISABLED:"Wyłączony — włącz kolektor rozliczeń shadow",WAITING:"Oczekiwanie na pierwszy raport",PARTIAL:"Raport częściowy — wyłącznie dostępne kwadranse",COMPLETE:"Pełne pokrycie okna",NO_DATA:"Brak rozliczonych kwadransów",UNAVAILABLE:"Raport niedostępny",RETRYING:"Ponawianie odczytu",STALE:"Raport nieaktualny"};
@@ -666,6 +693,7 @@ function renderDashboard(d){
   renderCollectors(d.collectors);
   window.hpShowTemperatures?.(d.temperatures);
   renderInstantPower(d.instant,!d.instant);
+  renderHouseLive(d.instant);
   history=d.history||[];
   const op=d.operation_history;
   operationHistory=op?.rows||[];

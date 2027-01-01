@@ -5,7 +5,7 @@ from threading import Event
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 import numpy as np
-from ems_gpt_hp.thermal_reference import REFERENCE_FROM, PARAMETERS, evaluate_reference, reference_metadata, reference_preview
+from ems_gpt_hp.thermal_reference import REFERENCE_FROM, PARAMETERS, evaluate_reference, reference_metadata, reference_preview, reference_losses, reference_flows
 from ems_gpt_hp.thermal_calibration import FireplaceSettings, REFERENCE_V2_CONTRACT, TWO_ZONE_CONTRACT
 from ems_gpt_hp.thermal_worker import ThermalStore
 from ems_gpt_hp.garage_worker import GarageWorker, GarageSettings, Q
@@ -116,3 +116,38 @@ class ReferenceTests(unittest.TestCase):
     def test_preview_does_not_change_frozen_report(self):
         before=self.evaluate();reference_preview(self.raw,self.climate,self.rad,self.end,REFERENCE_FROM,fireplace=FP)
         self.assertEqual(before,self.evaluate())
+
+    def test_signed_flow_matches_two_zone_matrix(self):
+        from ems_gpt_hp.garage_thermal import _matrix
+        t=np.array([24.,18.]);forcing=(2.,10.,.15,4.,.5)
+        f=reference_flows(t,forcing,5.)
+        self.assertAlmostEqual(f['home_loss_kw'],3.63)
+        self.assertAlmostEqual(f['garage_loss_kw'],.8)
+        self.assertAlmostEqual(f['exchange_kw'],.3)
+        self.assertAlmostEqual(f['home_co_kw']+f['garage_co_kw'],4.)
+        self.assertAlmostEqual(f['fireplace_kw'],1.5)
+        a,b=_matrix(forcing,PARAMETERS);balance=(a@t+b)*[5.8,3.5]
+        self.assertAlmostEqual(balance[0],f['home_co_kw']+f['home_solar_kw']+f['home_internal_kw']+f['fireplace_kw']-f['home_loss_kw']-f['exchange_kw'])
+        self.assertAlmostEqual(balance[1],f['garage_co_kw']+f['garage_solar_kw']+f['garage_internal_kw']-f['garage_loss_kw']+f['exchange_kw'])
+        reverse=reference_flows(np.array([18.,24.]),(30.,0.,0.,-1.),-2.)
+        self.assertLess(reverse['exchange_kw'],0);self.assertLess(reverse['home_loss_kw'],0)
+        self.assertLess(reverse['home_co_kw'],0);self.assertEqual(reverse['fireplace_kw'],0.)
+        self.assertIsNone(reference_losses(24.,18.,2.,None)['home_loss_kw'])
+        self.assertIsNone(reference_losses(None,18.,2.,10.)['exchange_kw'])
+        self.assertIsNotNone(reference_losses(None,18.,2.,10.)['garage_loss_kw'])
+
+    def test_preview_flow_at_same_model_endpoint(self):
+        p=reference_preview(self.raw,self.climate,self.rad,self.end,REFERENCE_FROM,fireplace=FP)
+        last=p['latest'];flows=last['flows'];row=self.raw[-1]
+        self.assertEqual(p['last_slot_utc'],last['slot_start_utc'])
+        self.assertAlmostEqual(flows['circuit_kw'],row['signed_water_proxy_kw'])
+        loss=reference_losses(last['home_model_c'],last['garage_model_c'],row['outdoor'],row['wind'])
+        for k,v in loss.items():self.assertAlmostEqual(flows[k],v)
+        self.assertAlmostEqual(flows['home_co_kw']+flows['garage_co_kw'],flows['floor_kw'])
+
+    def test_house_ui_signed_arrows_and_missing(self):
+        import shutil,subprocess
+        from pathlib import Path
+        node=shutil.which('node')
+        if node is None:self.skipTest('node unavailable')
+        subprocess.run([node,str(Path(__file__).with_name('test_house_ui.cjs'))],check=True,timeout=20)

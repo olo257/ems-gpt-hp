@@ -862,3 +862,22 @@ punkt nie ma odchylenia; znak to pomiar minus model. Łączenie przez luki jest
 niedozwolone. Czas wspólnego kwadransa może być starszy od kontroli z uwagi na
 archiwum promieniowania (+3 h lub więcej). Podgląd nie kwalifikuje modeli,
 nie zmienia raportów ani parametrów i nie steruje HP.
+
+
+### Dom — schemat przepływów (0.5.45)
+
+W zakładce Dom wykorzystano istniejący odczyt bieżącej telemetrii HA (cache 20 s),
+rozszerzony o skonfigurowany czujnik garażu. Stan liczbowy Zigbee jest ważny także
+bez zmiany temperatury; nieprawidłowy stan lub jednostka pozostaje nieznana.
+Obieg pomieszczeń pokazuje moc zgłoszoną przez HP lub podpisany szacunek ΔT
+przy odszranianiu CO; CWU nie jest zaliczane do CO. Straty na zewnątrz są
+szacowane jako (H + H_w × wiatr) × (T_strefy − T_zewn.), wymiana jako
+K × (T_domu − T_garażu), dodatnia w stronę garażu. Brak wiatru nie oznacza
+zerowego wiatru. Strzałki strat i wymiany dotyczą stanów HA, a strzałki podłogi
+ostatniego zgodnego kwadransa modelu. Wszystkie moce w kW; znaki ujemne
+odwracają kierunek. Podział podłogi 90/10 to nie pomiar osobnych obiegów.
+Kominek i zyski wewnętrzne są założeniami; słońce pochodzi z archiwum.
+Temperatura i bilans modelu odnoszą się do jawnego, opóźnionego kwadransa,
+nie do chwili odczytu HA. Nie uzupełniamy luk ani nie cofamy początku kohorty;
+brak danych zostaje oznaczony. Kontrakt, raport, automatyczna kalibracja,
+parametry, SQL i sterowanie pozostają bez zmian.
