@@ -1,3 +1,9 @@
+## 0.5.43
+
+- Niezależny, stały model referencyjny V2 domu i garażu (150/45 W/K, 5,8/3,5 kWh/K, podłoga 3 h), z jawnymi założeniami podziału ciepła, wiatru, słońca i kominka.
+- Warunkowa ocena na nowych kwadransach, po 16:00 CET 1.01.2027, z niezmienionymi progami 672 par, 6/12/24 h, 2 bloki, RMSE 0,5°C, maks. 1,5°C, poprawa 10%; raporty odrębne, INSERT-only, nigdy zaakceptowane jako kalibracja.
+- WebUI pokazuje parametry referencyjne i wynik obu stref niezależnie od automatycznej kalibracji. Bez zmian schematu SQL, uprawnień, Core, progów, sterowania i trybu shadow.
+
 ## 0.5.42
 
 - Kalibracja domu bada 12 stałych czasowych podłogi/obiegu (0,5–6 h co 0,5 h). Dla każdej pokazuje liczbę par po rozgrzewaniu, wspólną próbę i przyczyny odrzucenia; wybór tylko na danych uczących.

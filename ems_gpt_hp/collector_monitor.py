@@ -182,6 +182,12 @@ def snapshot(at, s, temp=None, actuals=None, energy_end=None, forecast=None):
         detail=" · ".join(filter(None,[tr.get("status"),
             ("Pary: "+str(tr["training_pairs"])+" / "+str((tr.get("thresholds") or {}).get("training_pairs","—"))) if type(tr.get("training_pairs")) is int else None,
             ", ".join(str(k)+": "+str(v) for k,v in sorted((tr.get("fit_diagnostics") or {}).items()))])))
+    ref=s.get("thermal_reference_v2") or {}; rr=ref.get("latest") or {}
+    if ref:
+        add("thermal_reference_v2","Model referencyjny domu V2","cykl uczenia · shadow",ref.get("state"),
+            checked=ref.get("checked_at_utc"),written=rr.get("finished_at_utc"),threshold=1800,
+            error=ref.get("error_code"),category="RESEARCH",warning=not rr.get("thresholds_met",False),
+            detail=" · ".join(filter(None,[rr.get("status"),"Pary oceny: "+str(rr.get("evaluation_pairs","—"))+" / "+str((ref.get("thresholds") or {}).get("evaluation_pairs","—"))])))
     run=data.get("latest_run") or {}; fb=(forecast or {}).get("batch") or {}
     add("learning","Uczenie i COP","cykl uczenia",s.get("learning"),checked=s.get("research_checked_utc"),
         written=run.get("finished_at_utc"),error=s.get("research_error_code"),detail=run.get("status"))

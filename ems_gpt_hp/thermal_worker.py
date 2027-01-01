@@ -4,7 +4,7 @@ from hashlib import sha256
 import json
 from .learning_data import aware, quarter_at, sqltime
 from .thermal_radiation import Satellite, SOURCE, GRACE, site_key
-from .thermal_calibration import evaluate, CONTRACT, CONTRACTS, FIREPLACE_CONTRACT, HOUSE_ALGORITHM_REVISION, retry_probe_due, retry_data_ready, usable_input_stamps
+from .thermal_calibration import evaluate, CONTRACT, CONTRACTS, FIREPLACE_CONTRACT, REFERENCE_V2_CONTRACT, HOUSE_ALGORITHM_REVISION, retry_probe_due, retry_data_ready, usable_input_stamps
 from .weather_shadow import dump, now
 
 RADIATION="ems_gpt_hp_thermal_radiation_15"
@@ -74,6 +74,7 @@ class ThermalStore:
 
     def latest(self,site,accepted=False,*,contract=CONTRACT):
         if contract not in CONTRACTS:raise ValueError("thermal report contract")
+        if contract==REFERENCE_V2_CONTRACT and accepted:return None
         with self.connection() as conn,conn.cursor() as cur:
             cur.execute(f"SELECT run_id,finished_at_utc,report_json,report_sha256 FROM {RUNS} WHERE site_key=%s AND contract=%s"+ (" AND accepted=1" if accepted else "")+" ORDER BY finished_at_utc DESC,run_id DESC LIMIT 1",(site,contract))
             row=cur.fetchone()
@@ -82,13 +83,17 @@ class ThermalStore:
         if sha256(raw.encode()).hexdigest()!=row["report_sha256"]:raise ValueError("thermal report integrity")
         report=json.loads(raw)
         if report.get("contract")!=contract or (accepted and report.get("accepted") is not True):raise ValueError("thermal report contract")
+        if contract==REFERENCE_V2_CONTRACT and (report.get("accepted") is not False or report.get("parameters") is not None):
+            raise ValueError("reference is never an accepted calibration")
         return {**report,"run_id":row["run_id"],"finished_at_utc":aware(row["finished_at_utc"]).isoformat()}
 
     def append_run(self,site,report,finished):
-        import pymysql
         # Same immutable input, site and algorithm produces same result.
         contract=report["contract"]
         if contract not in CONTRACTS:raise ValueError("thermal report contract")
+        if contract==REFERENCE_V2_CONTRACT and (report.get("accepted") is not False or report.get("parameters") is not None):
+            raise ValueError("reference is never an accepted calibration")
+        import pymysql
         ident=sha256(dump([site,contract,report["input_sha256"],report["window_end_utc"]]).encode()).hexdigest()
         raw=dump(report);digest=sha256(raw.encode()).hexdigest()
         with self.connection() as conn,conn.cursor() as cur:
