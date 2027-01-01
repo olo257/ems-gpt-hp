@@ -137,7 +137,7 @@ class Status:
             s["garage_thermal"]={"state":"STALE","research_only":True,"actuation":False,"checked_at_utc":garage["checked_at_utc"]}
         reference=s.get("thermal_reference_v2")
         if reference and reference.get("checked_at_utc") is not None and (aware(at)-aware(reference["checked_at_utc"])).total_seconds()>1800:
-            s["thermal_reference_v2"]={k:v for k,v in reference.items() if k!="latest"}
+            s["thermal_reference_v2"]={k:v for k,v in reference.items() if k not in ("latest","preview")}
             s["thermal_reference_v2"]["state"]="STALE"
         analysis=s.get("core_settlement_analysis")
         if analysis and analysis.get("checked_at_utc") is not None:

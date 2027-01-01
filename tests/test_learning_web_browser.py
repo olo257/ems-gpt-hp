@@ -30,7 +30,7 @@ class BrowserSmoke(unittest.TestCase):
                 checked_at_utc=START,fireplace=dict(source="ASSUMED_LOCAL_DAILY_SCHEDULE",measured=False,start_local="18:00",end_local="22:00",timezone="Europe/Warsaw",tail_time_constant_h=2,tail_cutoff_h=6),latest=dict(status="HOLDOUT_REJECTED",finished_at_utc=START,training_pairs=794,heat_input_quarters=1000,
                     minute_circuit_quarters=12,thresholds=dict(training_pairs=672),floor_delay_diagnostics=[dict(floor_delay_h=.5,warmup_quarters=8,training_pairs=794,common_training_pairs=794,state="SELECTED_TRAINING_ONLY",fit_diagnostics={}),dict(floor_delay_h=6.,warmup_quarters=96,training_pairs=620,common_training_pairs=0,state="INSUFFICIENT_VALID_HISTORY",fit_diagnostics={})],outside_fireplace_schedule_balance=dict(blocks=3,window_h=3,apparent_w_per_k_median=150),fireplace_comparison=dict(status="UNIDENTIFIABLE_BASELINE"),validation={"24":dict(blocks=2,rmse_c=.7,persistence_rmse_c=.73,max_abs_c=2.1,terminal_mae_c=.5)}),
                 accepted=dict(finished_at_utc=START-timedelta(days=1),parameters=dict(loss_kw_k=.14,room_capacity_kwh_k=8.,floor_delay_h=2.,fireplace_gain_kw=2.5))),
-            thermal_reference_v2={**reference_metadata(),"state":"IDLE","checked_at_utc":START,"latest":dict(status="INSUFFICIENT_REFERENCE_HISTORY",evaluation_pairs=180,finished_at_utc=START,window_start_utc=START-timedelta(days=2),window_end_utc=START,validation={"6":dict(blocks=3,home=dict(rmse_c=.2,persistence_rmse_c=.6,max_abs_c=.4),garage=dict(rmse_c=.3,persistence_rmse_c=.7,max_abs_c=.6))})},
+            thermal_reference_v2={**reference_metadata(),"state":"IDLE","checked_at_utc":START,"preview":dict(state="AVAILABLE",checked_at_utc=START,first_slot_utc=START-timedelta(minutes=30),last_slot_utc=START-timedelta(minutes=15),duration_hours=.25,latest=dict(home_actual_c=22.3,home_model_c=22.1,home_delta_c=.2,garage_actual_c=16.5,garage_model_c=16.8,garage_delta_c=-.3,outdoor_c=1.5),points=[dict(slot_start_utc=START-timedelta(minutes=30),home_actual_c=22.2,home_model_c=22.2,garage_actual_c=16.6,garage_model_c=16.6),dict(slot_start_utc=START-timedelta(minutes=15),home_actual_c=22.3,home_model_c=22.1,home_delta_c=.2,garage_actual_c=16.5,garage_model_c=16.8,garage_delta_c=-.3)]),"latest":dict(status="INSUFFICIENT_REFERENCE_HISTORY",evaluation_pairs=180,finished_at_utc=START,window_start_utc=START-timedelta(days=2),window_end_utc=START,validation={"6":dict(blocks=3,home=dict(rmse_c=.2,persistence_rmse_c=.6,max_abs_c=.4),garage=dict(rmse_c=.3,persistence_rmse_c=.7,max_abs_c=.6))})},
             research="LEARNING", weather_shadow=dict(state="IDLE",provider="open-meteo",model="icon_eu",
               interval_hours=3,snapshots=7,latest=dict(received_at_utc=START,valid_to_utc=START+timedelta(hours=60)),
               next_attempt_utc=START+timedelta(hours=3)),
@@ -149,12 +149,21 @@ class BrowserSmoke(unittest.TestCase):
                     self.assertTrue(page.locator("#perfRamChart").is_visible())
                     self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
                     page.locator("[data-tab='model']").click()
+                    self.assertFalse(page.locator("#houseReference").is_visible())
+                    page.locator("[data-tab='houseReference']").click()
+                    self.assertTrue(page.locator("#refHomeChart").is_visible())
+                    self.assertTrue(page.locator("#refGarageChart").is_visible())
+                    self.assertTrue(page.locator("#refDeltaChart").is_visible())
+                    self.assertIn("+0,20",page.locator("#refHomeDelta").inner_text())
+                    self.assertIn("-0,30",page.locator("#refGarageDelta").inner_text())
+                    self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
                     self.assertIn("ocena wstępna",page.locator("#refV2State").inner_text().lower())
                     self.assertIn("150 / 45",page.locator("#refV2Loss").inner_text())
                     self.assertIn("5,80 / 3,50",page.locator("#refV2Capacity").inner_text())
                     self.assertIn("180 / 672",page.locator("#refV2Pairs").inner_text())
                     self.assertEqual(page.locator("#refV2Blocks6").inner_text(),"3")
                     self.assertIn("0,200 / 0,300",page.locator("#refV2Rmse6").inner_text())
+                    page.locator("[data-tab='model']").click()
                     self.assertIn("Walidacja odrzucona",page.locator("#thermalResult").inner_text())
                     self.assertEqual(page.locator("#thermalDelayRows tr").count(),2)
                     self.assertIn("Za mało par",page.locator("#thermalDelayRows").inner_text())

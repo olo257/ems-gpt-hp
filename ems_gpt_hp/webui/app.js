@@ -10,7 +10,7 @@ Object.assign(labels,{RECOVERY_SCHEMA_REQUIRED:"Wymagany schemat odzysku SQL",RE
 Object.assign(labels,{HA_RETRYING:"Ponawianie odczytu HA",HA_TIMEOUT:"Przekroczony czas odpowiedzi HA",HA_CONNECTION:"Niedostępne połączenie HA",HA_INVALID_RESPONSE:"Nieprawidłowa odpowiedź HA",HA_READ_ERROR:"Inny błąd odczytu HA"});
 const label=v=>labels[v]||v||"—";
 async function get(path){const r=await fetch("./api/"+path,{cache:"no-store",credentials:"same-origin"});if(!r.ok)throw Error("HTTP "+r.status);return r.json()}
-function plot(id,rows,series,timeKey,unit=""){
+function plot(id,rows,series,timeKey,unit="",scale="zero"){
   const c=$(id);if(!c||!c.clientWidth)return;const ctx=c.getContext("2d"),style=getComputedStyle(document.documentElement);
   const w=c.clientWidth,h=c.clientHeight,dpr=Math.min(window.devicePixelRatio||1,2);
   c.width=w*dpr;c.height=h*dpr;ctx.scale(dpr,dpr);ctx.clearRect(0,0,w,h);
@@ -18,7 +18,10 @@ function plot(id,rows,series,timeKey,unit=""){
   const color=style.getPropertyValue("--muted").trim(),line=style.getPropertyValue("--line").trim();
   ctx.font="11px system-ui";ctx.fillStyle=color;
   if(!nums.length){ctx.textAlign="center";ctx.fillText("Brak wystarczających danych",w/2,h/2);return}
-  let lo=Math.min(0,...nums),hi=Math.max(...nums);if(hi===lo)hi=lo+1;
+  let lo=Math.min(0,...nums),hi=Math.max(...nums);
+  if(scale==="temperature"){lo=Math.floor((Math.min(...nums)-.2)*2)/2;hi=Math.ceil((Math.max(...nums)+.2)*2)/2;}
+  if(scale==="symmetric"){hi=Math.max(.5,Math.ceil(Math.max(...nums.map(Math.abs))*2)/2);lo=-hi;}
+  if(hi===lo)hi=lo+1;
   const left=unit.includes("kWh")?55:42,right=14,top=unit?28:12,bottom=28,ww=w-left-right,hh=h-top-bottom;
   if(unit){ctx.textAlign="left";ctx.fillText(unit,left,12)}
   const x=i=>left+ww*i/Math.max(1,rows.length-1),y=v=>top+hh*(hi-v)/(hi-lo);
@@ -235,9 +238,30 @@ function renderDailyBalance(data){
   }
   tableRows("balanceRows",rows);
 }
+let referenceChartRows=[];
+function drawReference(){
+  if($("houseReference")?.classList.contains("hidden"))return;
+  for(const [id,z] of [["refHomeChart","home"],["refGarageChart","garage"]])plot(id,referenceChartRows,[{key:z+"_actual_c",color:"--teal"},{key:z+"_model_c",color:"--blue",dash:[5,4]}],"slot_start_utc","°C","temperature");
+  plot("refDeltaChart",referenceChartRows,[{key:"home_delta_c",color:"--teal"},{key:"garage_delta_c",color:"--amber"}],"slot_start_utc","°C","symmetric");
+}
+function renderReferencePreview(ref){
+  const p=ref?.preview||{},latest=p.state==="AVAILABLE"?p.latest:null;
+  referenceChartRows=p.state==="AVAILABLE"&&Array.isArray(p.points)?p.points:[];
+  const labels={AVAILABLE:"Porównanie ostatnich zgodnych kwadransów",INSUFFICIENT_PREVIEW_HISTORY:"Oczekiwanie na ciągłe wejścia i rozgrzanie modelu (12 h)",UNAVAILABLE:"Podgląd niedostępny",UNSTABLE_PREVIEW:"Symulacja niestabilna"};
+  const text=ref?.state==="DISABLED"?"Model wyłączony":ref?.state==="STALE"?"Kontrola nieświeża":ref?.state==="UNAVAILABLE"?"Odczyt niedostępny":labels[p.state]||"Oczekiwanie na nowe dane";
+  put("refV2PreviewStatus",text+(p.checked_at_utc?" · kontrola "+date(p.checked_at_utc):""));
+  for(const [id,z] of [["Home","home"],["Garage","garage"]]){
+    put("ref"+id+"Actual",fmt(latest?.[z+"_actual_c"],2,"°C"));put("ref"+id+"Model",fmt(latest?.[z+"_model_c"],2,"°C"));
+    const d=latest?.[z+"_delta_c"],el=$("ref"+id+"Delta");put("ref"+id+"Delta",Number.isFinite(d)?(d>0?"+":"")+fmt(d,2,"°C"):"—");
+    if(el){el.classList.toggle("positive",Number.isFinite(d)&&d>0);el.classList.toggle("negative",Number.isFinite(d)&&d<0);}
+  }
+  put("refLink",fmt(ref?.reference_parameters?.exchange_kw_k==null?null:ref.reference_parameters.exchange_kw_k*1000,0,"W/K"));
+  put("refV2LatestContext",latest?"Kwadrans porównania: "+date(p.last_slot_utc)+" · początek: "+date(p.first_slot_utc)+" · "+fmt(p.duration_hours,2,"h")+" · ogród "+fmt(latest.outdoor_c,1,"°C")+". Dane satelitarne mają opóźnienie co najmniej 3 h.":"Brak wspólnego kwadransa porównania. Dane satelitarne mają opóźnienie co najmniej 3 h.");
+  tableRows("refPreviewRows",referenceChartRows.slice(-12).reverse().map(r=>[date(r.slot_start_utc),fmt(r.home_actual_c,2)+" / "+fmt(r.home_model_c,2),fmt(r.home_delta_c,2),fmt(r.garage_actual_c,2)+" / "+fmt(r.garage_model_c,2),fmt(r.garage_delta_c,2)]));
+}
 function draw(){drawOperationChart(operationChartRows(history,operationHistory));
   plot("temperatureChart",temperatureHistory(history),[{key:"room_c",color:"--teal"},{key:"supply_c",color:"--blue"},{key:"outdoor_c",color:"--amber"}],"hour_start_utc");
-  if(!$("forecast")?.classList.contains("hidden"))drawComparison()}
+  if(!$("forecast")?.classList.contains("hidden"))drawComparison();drawReference()}
 function clearData(){renderCollectors(null);history=[];operationHistory=[];shadowForecast=[];previewRows=[];renderForecastBatch(null,true);renderShadowForecast(null);renderCoreForecast(null);renderDailyBalance(null);renderExecution(null);renderInstantPower(null,true);window.hpShowTemperatures?.(null);put("operationPowerStatus","Historia niedostępna");draw();put("historyEmpty","Brak dostępnej historii.")}
 // Installation-specific entity mappings remain in local HA options, not in this UI.
 function renderAnalysis(a){
@@ -412,6 +436,7 @@ function renderStatus(s){
   for(const h of [6,12,24]){const v=gr.validation?.[h]||{};put("garageBlocks"+h,fmt(v.blocks,0));put("garageHomeRmse"+h,fmt(v.home?.rmse_c,3)+" / "+fmt(v.home?.persistence_rmse_c,3));put("garageRmse"+h,fmt(v.garage?.rmse_c,3)+" / "+fmt(v.garage?.persistence_rmse_c,3));}
 
   const ref=s.thermal_reference_v2||{},rr=ref.latest||{},rp=ref.reference_parameters||{};
+  renderReferencePreview(ref);
   const refLabels={WAITING:"Oczekiwanie na nowe dane",DISABLED:"Wyłączony",STALE:"Kontrola nieświeża",UNAVAILABLE:"Dane niedostępne",IDLE:"Ocena badawcza",INSUFFICIENT_REFERENCE_HISTORY:"Ocena wstępna — za mało danych",REFERENCE_UNSTABLE:"Niestabilna symulacja",REFERENCE_THRESHOLDS_MET:"Spełnia progi badawcze (bez akceptacji)",REFERENCE_THRESHOLDS_NOT_MET:"Nie spełnia progów badawczych"};
   put("refV2State",refLabels[rr.status||ref.state]||"—");put("refV2Last",date(rr.finished_at_utc));
   put("refV2Window",date(rr.window_start_utc||ref.reference_from_utc)+" / "+date(rr.window_end_utc));

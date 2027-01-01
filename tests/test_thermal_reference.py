@@ -5,7 +5,7 @@ from threading import Event
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 import numpy as np
-from ems_gpt_hp.thermal_reference import REFERENCE_FROM, PARAMETERS, evaluate_reference, reference_metadata
+from ems_gpt_hp.thermal_reference import REFERENCE_FROM, PARAMETERS, evaluate_reference, reference_metadata, reference_preview
 from ems_gpt_hp.thermal_calibration import FireplaceSettings, REFERENCE_V2_CONTRACT, TWO_ZONE_CONTRACT
 from ems_gpt_hp.thermal_worker import ThermalStore
 from ems_gpt_hp.garage_worker import GarageWorker, GarageSettings, Q
@@ -87,8 +87,32 @@ class ReferenceTests(unittest.TestCase):
         report=store.append_run.call_args.args[1];self.assertEqual(report['contract'],REFERENCE_V2_CONTRACT)
         self.assertFalse(report['accepted']);self.assertNotEqual(report['contract'],TWO_ZONE_CONTRACT)
         w.reference_tick(self.end+Q,self.end+Q,settings,{})
-        history.quarters.assert_called_once()
+        # One daily report and one bounded preview per new quarter.
+        self.assertEqual(store.append_run.call_count,1)
+        self.assertEqual(history.quarters.call_count,3)
+        self.assertEqual(history.quarters.call_args.args[1],2)
         status.update(garage_thermal={'state':'IDLE','latest':{'accepted':True}})
         store.radiation.side_effect=RuntimeError
         w.reference_tick(self.end+timedelta(hours=6),self.end+timedelta(hours=6),settings,{})
         self.assertEqual(status.get()['thermal_reference_v2']['state'],'UNAVAILABLE');self.assertTrue(status.get()['garage_thermal']['latest']['accepted'])
+
+    def test_preview_bounded_no_reset_and_signed_delta(self):
+        p=reference_preview(self.raw,self.climate,self.rad,self.end,REFERENCE_FROM,fireplace=FP)
+        self.assertEqual(p['state'],'AVAILABLE');self.assertEqual(len(p['points']),97);self.assertEqual(p['duration_hours'],24)
+        self.assertIsNone(p['points'][0]['home_delta_c']);self.assertTrue(p['points'][0]['initial'])
+        self.assertAlmostEqual(p['latest']['home_delta_c'],p['latest']['home_actual_c']-p['latest']['home_model_c'])
+        changed=[dict(r,room=r['room']+1.) if i==len(self.raw)-1 else r for i,r in enumerate(self.raw)]
+        b=reference_preview(changed,self.climate,self.rad,self.end,REFERENCE_FROM,fireplace=FP)
+        self.assertEqual(p['latest']['home_model_c'],b['latest']['home_model_c'])
+        self.assertAlmostEqual(b['latest']['home_delta_c']-p['latest']['home_delta_c'],1.)
+    def test_preview_stops_at_latest_complete_segment_and_warmup(self):
+        changed=[dict(r,signed_water_proxy_kw=None) if i==len(self.raw)-3 else r for i,r in enumerate(self.raw)]
+        p=reference_preview(changed,self.climate,self.rad,self.end,REFERENCE_FROM,fireplace=FP)
+        self.assertEqual(p['last_slot_utc'],self.raw[-4]['slot_start_utc'].isoformat())
+        p=reference_preview(self.raw,self.climate,self.rad,REFERENCE_FROM+48*Q,REFERENCE_FROM,fireplace=FP)
+        self.assertEqual(p['state'],'INSUFFICIENT_PREVIEW_HISTORY');self.assertEqual(p['points'],[])
+        p=reference_preview(self.raw,self.climate,{},self.end,REFERENCE_FROM,fireplace=FP)
+        self.assertEqual(p['state'],'INSUFFICIENT_PREVIEW_HISTORY')
+    def test_preview_does_not_change_frozen_report(self):
+        before=self.evaluate();reference_preview(self.raw,self.climate,self.rad,self.end,REFERENCE_FROM,fireplace=FP)
+        self.assertEqual(before,self.evaluate())

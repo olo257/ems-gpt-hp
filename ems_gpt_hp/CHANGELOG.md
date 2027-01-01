@@ -1,3 +1,9 @@
+## 0.5.44
+
+- Osobna zakładka Dom V2: temperatura domu i garażu, model, podpisane odchylenia (pomiar minus model), wykresy i ostatnie porównania kwadransów.
+- Podgląd odświeżany w cyklu garażu, maksymalnie 24 h spójnych danych po rozgrzaniu 4τ; ograniczony odczyt 36 h 15 min i brak zapisu podglądu. Czas wspólnego kwadransa wyraźnie oddzielony od czasu kontroli; brak interpolacji, nie prognoza live.
+- Bez zmian parametrów V2, kontraktu raportów, harmonogramu automatycznej kalibracji, progów, SQL i sterowania. Tryb shadow.
+
 ## 0.5.43
 
 - Niezależny, stały model referencyjny V2 domu i garażu (150/45 W/K, 5,8/3,5 kWh/K, podłoga 3 h), z jawnymi założeniami podziału ciepła, wiatru, słońca i kominka.

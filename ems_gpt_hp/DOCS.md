@@ -849,3 +849,16 @@ nie jest prognozą z wyprzedzeniem. Raport nigdy nie jest `accepted`, parametry
 kalibracji pozostają `None`; nie zasila planera, nie zmienia automatycznych
 modeli. Dane i ustawienia nie są zmieniane, raporty tylko dopisywane, bez nowej
 tabeli czy uprawnień. Zakładka Model pokazuje parametry i wyniki referencyjne.
+
+
+### Dom V2 — bieżący podgląd (0.5.44)
+
+Zakładka Dom V2 oddziela stałe parametry i raporty oceny od podglądu na
+ostatnim porównywalnym spójnym odcinku do 24 h. Kontrola co kwadrans w cyklu
+kolektora garażu, bez zapisu podglądu do SQL; odczyt ograniczony do 36 h 15 min
+(dodatkowe 12 h na rozgrzanie) i 97 punktów. Symulacja startuje z jednej
+zmierzonej pary temperatur, nie resetuje się do kolejnych pomiarów. Pierwszy
+punkt nie ma odchylenia; znak to pomiar minus model. Łączenie przez luki jest
+niedozwolone. Czas wspólnego kwadransa może być starszy od kontroli z uwagi na
+archiwum promieniowania (+3 h lub więcej). Podgląd nie kwalifikuje modeli,
+nie zmienia raportów ani parametrów i nie steruje HP.
