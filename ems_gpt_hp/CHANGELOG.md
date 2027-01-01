@@ -1,3 +1,8 @@
+## 0.5.35
+
+- Wszystkie kanały temperatur (salon, ogród, zewnętrzna, zasilanie i powrót): poprawna bieżąca wartość HA nie wygasa z powodu wieku raportu. Nadal odrzucamy niedostępność, brak stanu, wartości poza zakresem, złą jednostkę oraz przyszły czas.
+- Dotychczasowe progi wieku kanałów nietemperaturowych, pokrycia kwadransów, SQL i sterowanie pozostają bez zmian. Shadow.
+
 ## 0.5.34
 
 - Monitor Kolektory: oddzielna kontrola rzeczywistych unikalnych minut telemetrii Core w ostatnich 24 h zamkniętych kwadransów, z listą ostatnich braków i duplikatów. Nie myli źródła Core z własnym kolektorem HP.

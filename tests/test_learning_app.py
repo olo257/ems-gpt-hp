@@ -94,10 +94,33 @@ class TestSnapshot(unittest.TestCase):
         for k,age in (("freq",301),("garden",3601),("rh",3601)):
             next(s for s in data if s["entity_id"]==MAPPING[k])["last_reported"]=(START-timedelta(seconds=age)).isoformat()
         row=decode_snapshot(data,MAPPING,START)
-        for k in ("freq","garden","rh"):
+        for k in ("freq","rh"):
             self.assertIsNone(row[k])
             self.assertEqual(json.loads(row["quality_json"])["issues"][k],"STALE_OR_FUTURE")
+        self.assertEqual(row["garden"],VALUES["garden"])
+        self.assertNotIn("garden",json.loads(row["quality_json"])["issues"])
         self.assertEqual(row["room"],21)
+
+    def test_all_temperature_channels_are_not_expired_by_unchanged_state(self):
+        for age in (301,3601,3*86400,40*86400):
+            data=states(START)
+            for k in ("outdoor","inlet","outlet","room","garden"):
+                next(s for s in data if s["entity_id"]==MAPPING[k])["last_reported"]=(START-timedelta(seconds=age)).isoformat()
+            row=decode_snapshot(data,MAPPING,START)
+            for k in ("outdoor","inlet","outlet","room","garden"):
+                self.assertEqual(row[k],VALUES[k])
+                self.assertNotIn(k,json.loads(row["quality_json"])["issues"])
+            self.assertEqual(row["numeric_present"],14)
+
+    def test_temperature_does_not_accept_unavailable_missing_unit_or_future(self):
+        for k in ("outdoor","inlet","outlet","room","garden"):
+            for change in ({"state":"unavailable"},{"attributes":{"unit_of_measurement":"°F"}},
+                           {"last_reported":(START+timedelta(minutes=1)).isoformat()}):
+                data=states(START)
+                next(s for s in data if s["entity_id"]==MAPPING[k]).update(change)
+                row=decode_snapshot(data,MAPPING,START)
+                self.assertIsNone(row[k])
+                self.assertIn(k,json.loads(row["quality_json"])["issues"])
     def test_room_new_report_resets_age_and_unavailable_never_held(self):
         self.assertEqual(self._room_at_age(7*86400)["room"],21)
         self.assertEqual(self._room_at_age(0,values={"room":21.5})["room"],21.5)
