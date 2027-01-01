@@ -225,6 +225,11 @@ class SQL(unittest.TestCase):
         ]
         targets=self.store.recovery_targets(START,START+H)
         self.assertEqual(targets,{START:{"quarters":{START+Q,START+3*Q},"hour":False}})
+    def test_full_minute_count_but_invalid_co_remains_recovery_target(self):
+        live=aggregate_slot(minutes(),START)
+        live["electric"]=None
+        self.cur.fetchall.side_effect=[[],[],[live]]
+        self.assertEqual(self.store.recovery_quarter_targets(START,START+Q),{START})
     def test_missing_recovery_table_is_classified(self):
         def missing_sidecar(sql,*args):
             if "history_15_recovery" in sql:
