@@ -6,7 +6,7 @@ from threading import Event
 from unittest.mock import Mock
 import numpy as np
 from ems_gpt_hp.garage_thermal import evaluate_two_zone, step_two
-from ems_gpt_hp.garage_worker import GarageSettings, GarageReader, GarageWorker, means, Q
+from ems_gpt_hp.garage_worker import GarageSettings, GarageReader, GarageWorker, means, Q, next_garage_check
 from ems_gpt_hp.thermal_calibration import FireplaceSettings, TWO_ZONE_CONTRACT
 from ems_gpt_hp.learning_app import Status
 from ems_gpt_hp.weather_shadow import WeatherSettings
@@ -126,3 +126,32 @@ class GarageArchive(unittest.TestCase):
     def test_disabled_no_io(self):
         opts=SimpleNamespace(garage=GarageSettings());m=Mock();status=Status()
         GarageWorker(opts,m,m,m,m,status,Event()).tick();self.assertFalse(m.mock_calls)
+
+
+class GarageCadence(unittest.TestCase):
+    def test_phase_not_restart_time_or_day_boundary(self):
+        for offset,expected in ((0,310),(300,310),(309,310),(310,1210),(899,1210),(900,1210)):
+            self.assertEqual(next_garage_check(START+timedelta(seconds=offset)),START+timedelta(seconds=expected))
+        self.assertEqual(next_garage_check(START-timedelta(seconds=1)),START+timedelta(seconds=310))
+
+    def test_loop_uses_deadline_and_accounts_for_runtime(self):
+        stop=Mock();stop.is_set.side_effect=[False,True]
+        w=GarageWorker(None,None,None,None,None,None,stop,
+                       clock=Mock(side_effect=[START+timedelta(minutes=4),START+timedelta(minutes=4,seconds=20)]))
+        w.tick=Mock();w.loop()
+        w.tick.assert_called_once();stop.wait.assert_called_once_with(50)
+
+    def test_check_crossing_deadline_catches_up_not_full_quarter_later(self):
+        stop=Mock();stop.is_set.side_effect=[False,True]
+        w=GarageWorker(None,None,None,None,None,None,stop,
+                       clock=Mock(side_effect=[START+timedelta(minutes=4),START+timedelta(minutes=5,seconds=20)]))
+        w.tick=Mock();w.loop();stop.wait.assert_called_once_with(0)
+
+    def test_stable_rh_native_bins_are_valid_no_interpolation(self):
+        settings=GarageSettings(True,"sensor.garage_temp","sensor.garage_rh",START)
+        payload={"service_response":{"statistics":{settings.humidity_entity:[
+            {"start":(START+i*timedelta(minutes=5)).isoformat(),"end":(START+(i+1)*timedelta(minutes=5)).isoformat(),"mean":45}
+            for i in range(3)]}}}
+        self.assertEqual(means(payload,settings,START,START+Q,{"humidity"}),[(START,"humidity",45.)])
+        payload["service_response"]["statistics"][settings.humidity_entity][1]["mean"]=None
+        self.assertEqual(means(payload,settings,START,START+Q,{"humidity"}),[])

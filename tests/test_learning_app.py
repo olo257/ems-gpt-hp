@@ -91,13 +91,14 @@ class TestSnapshot(unittest.TestCase):
                 self.assertAlmostEqual(quarter["co_electric_kwh"],.3)
     def test_other_channels_freshness_unchanged(self):
         data=states(START)
-        for k,age in (("freq",301),("garden",3601),("rh",3601)):
+        for k,age in (("freq",301),("garden",3601),("rh",3601),("pv",3601),("wind",3601)):
             next(s for s in data if s["entity_id"]==MAPPING[k])["last_reported"]=(START-timedelta(seconds=age)).isoformat()
         row=decode_snapshot(data,MAPPING,START)
-        for k in ("freq","rh"):
+        for k in ("freq","pv","wind"):
             self.assertIsNone(row[k])
             self.assertEqual(json.loads(row["quality_json"])["issues"][k],"STALE_OR_FUTURE")
         self.assertEqual(row["garden"],VALUES["garden"])
+        self.assertEqual(row["rh"],VALUES["rh"])
         self.assertNotIn("garden",json.loads(row["quality_json"])["issues"])
         self.assertEqual(row["room"],21)
 
@@ -111,6 +112,33 @@ class TestSnapshot(unittest.TestCase):
                 self.assertEqual(row[k],VALUES[k])
                 self.assertNotIn(k,json.loads(row["quality_json"])["issues"])
             self.assertEqual(row["numeric_present"],14)
+
+    def test_held_humidity_remains_valid_and_full_quarter(self):
+        for age in (0,3601,3*86400,40*86400):
+            rows=[]
+            for minute in range(15):
+                at=START+timedelta(minutes=minute)
+                data=states(at)
+                next(s for s in data if s["entity_id"]==MAPPING["rh"])["last_reported"]=(START-timedelta(seconds=age)).isoformat()
+                row=decode_snapshot(data,MAPPING,at)
+                self.assertEqual(row["rh"],VALUES["rh"])
+                self.assertNotIn("rh",json.loads(row["quality_json"])["issues"])
+                rows.append(row)
+            self.assertEqual(aggregate_slot(rows,START)["rh"],VALUES["rh"])
+
+    def test_humidity_invalid_unavailable_missing_unit_and_future_rejected(self):
+        for change in ({"state":"unknown"},{"state":"unavailable"},{"state":"nan"},{"state":"-1"},
+                       {"state":"101"},{"attributes":{"unit_of_measurement":"g/m³"}},
+                       {"last_reported":(START+timedelta(minutes=1)).isoformat()},
+                       {"last_reported":"bad"}):
+            with self.subTest(change=change):
+                data=states(START)
+                next(s for s in data if s["entity_id"]==MAPPING["rh"]).update(change)
+                row=decode_snapshot(data,MAPPING,START)
+                self.assertIsNone(row["rh"])
+                self.assertIn("rh",json.loads(row["quality_json"])["issues"])
+        data=[s for s in states(START) if s["entity_id"]!=MAPPING["rh"]]
+        self.assertIsNone(decode_snapshot(data,MAPPING,START)["rh"])
 
     def test_temperature_does_not_accept_unavailable_missing_unit_or_future(self):
         for k in ("outdoor","inlet","outlet","room","garden"):

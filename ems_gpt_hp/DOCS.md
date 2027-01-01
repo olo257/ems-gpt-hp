@@ -798,3 +798,17 @@ Archiwum satelitarne: dla 1–96 historycznych luk starszych niż sześć godzin
 względem zamkniętego okna jedna dodatkowa próba godzinę po regularnym pobraniu,
 co najwyżej raz na cykl sześciogodzinny. Ten sam provider i walidator,
 INSERT-only, bez interpolacji i bez zmiany kryteriów uczenia.
+
+
+### Wilgotność i faza kolektora garażu (0.5.41)
+
+Długotrwały niezmienny aktualny stan wilgotności HA nie jest błędem.
+Tak jak temperatury, RH nie ma limitu wieku ostatniego raportu; nieznany,
+niedostępny, brakujący, nieliczbowy, poza zakresem, z niewłaściwą jednostką
+lub niepoprawnym czasem nadal jest odrzucany. Inne kanały zachowują limity.
+Garaż korzysta nadal z trzech pełnych średnich 5-minutowych Recorder,
+nie wymaga zmiany wartości i nie uzupełnia brakującej średniej stanem
+chwilowym. Po rozruchu kontrole są zakotwiczone w UTC co 15 minut,
+5 min 10 s po zamknięciu kwadransa, niezależnie od czasu ostatniej kontroli.
+Dziesięć sekund służy wyłącznie fazie uruchomienia; istniejące progi
+kwalifikacji, aktualności i kalibracji oraz INSERT-only są zachowane.

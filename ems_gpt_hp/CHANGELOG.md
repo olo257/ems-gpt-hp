@@ -1,3 +1,9 @@
+## 0.5.41
+
+- Wilgotność względna, jak temperatura, zachowuje ważność aktualnego numerycznego stanu HA niezależnie od wieku raportu; jednostka, zakres 0–100%, dostępność i poprawność czasu nadal są kontrolowane.
+- Kolektor garażu po pierwszym odczycie rozruchowym synchronizuje kolejne kontrole z granicą kwadransa + 5 min + 10 s; nie zmienia czasów kwalifikacji ani wymogu trzech natywnych średnich Recorder.
+- Pozostałe limity, modele, schemat SQL i uprawnienia bez zmian; tryb LEARNING/shadow bez sterowania.
+
 ## 0.5.40
 
 - Monitoring rozróżnia bieżące problemy, braki historyczne, gotowość badawczą i trwający audyt; nie ukrywa błędów ani nie zmienia progów.
