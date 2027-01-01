@@ -721,3 +721,20 @@ W Kolektorach dodatkowa pozycja Telemetria minutowa Core odczytuje istniejący w
 
 ### Niezmienna temperatura (0.5.35)
 Wszystkie kanały z jednostką °C w minutowym odczycie HASS (salon, ogród, temperatura zewnętrzna oraz woda na zasilaniu i powrocie) zachowują aktualny poprawny stan niezależnie od wieku jego raportowania. Nie oznacza to nowego raportu Zigbee ani interpolacji. Brak odpowiedzi HASS, nieznana/niedostępna wartość, błędna jednostka, wartość poza zakresem i czas z przyszłości pozostają błędem. Pozostałe kanały zachowują limity wieku. Wspólne temperatury Recorder i garaż nadal wymagają istniejącego pokrycia kwadransa; brak świeżego odczytu kwadransowego pozostaje luką, a nie dowodem zmiany temperatury. Shadow.
+
+
+### Zużycie pamięci (0.5.36)
+
+Wydajność: RSS całego procesu co 5 s; pamięć prywatna (Private_Clean + Private_Dirty)
+z `/proc/self/smaps_rollup` co 30 s (brak odczytu = null). Historia ostatnich
+512 istotnych zdarzeń, filtrowana zakresem czasu, nie jest trwałym archiwum.
+Obserwacje kolektorów nie wchodzą do kolejki zadań badawczych; nakładające
+się pomiary RSS nie dowodzą alokacji konkretnego wątku. Po wzroście RSS
+o co najmniej 8 MiB względem bazowej próbki lub poprzedniej próby, przy RSS
+>=96 MiB po zadaniu badawczym, sampler może wykonać `malloc_trim(0)` tylko
+przy pustej kolejce i braku aktywnych zadań oraz kolektorów, maksymalnie raz na 300 s.
+Brak obsługi libc lub brak zwolnienia nie oznacza błędu kolektora.
+Nie jest to wymuszony GC, limit pamięci ani dowód usunięcia wycieku.
+Źródło trace_json jest odczytywane jako bajty bez zmiany zawartości,
+limitów, walidacji i hasha; nadal jeden ślad jednocześnie.
+Stan LEARNING/shadow, dane i uprawnienia SQL bez zmian.

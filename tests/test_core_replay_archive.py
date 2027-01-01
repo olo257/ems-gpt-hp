@@ -140,6 +140,13 @@ class TraceQuality(unittest.TestCase):
 
 
 class ArchiveIntegrity(unittest.TestCase):
+    def test_binary_source_matches_text_exactly(self):
+        p=fixture();p["note"]="żółć"
+        r=row(p);binary=dict(r,trace_json=r["trace_json"].encode())
+        a,b=ArchiveEntry.from_row(r,START),ArchiveEntry.from_row(binary,START)
+        self.assertEqual(a,b)
+        self.assertEqual(b.verified_raw(),binary["trace_json"])
+
     def test_exact_original_bytes_and_clock(self):
         p=fixture();p["note"]="żółć";r=row(p)
         e=ArchiveEntry.from_row(r,START)
@@ -257,3 +264,4 @@ class WorkerTests(unittest.TestCase):
 
 
 if __name__=="__main__":unittest.main()
+

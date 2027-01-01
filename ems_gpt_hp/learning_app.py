@@ -676,6 +676,11 @@ def main():
             (economic_replay,"ECONOMIC_REPLAY"),(settlement,"SETTLEMENT"),(settlement_analysis,"SETTLEMENT_ANALYSIS"),
             (thermal,"THERMAL_CALIBRATION"),(garage,"GARAGE_THERMAL")):
         worker.tick=performance.serial_task(kind,worker.tick,stop)
+    # Observation only: collector/recovery/writer ticks remain independent.
+    for worker,kind in ((collector,"TELEMETRY"),(writer,"SQL_WRITER"),(research,"RESEARCH_WORKER"),
+            (monitor,"CONTINUITY"),(recovery,"RECORDER_RECOVERY"),(room_recovery,"ROOM_RECOVERY"),
+            (weather,"WEATHER_COLLECTOR"),(operation_recovery,"OPERATION_RECOVERY")):
+        worker.tick=performance.observe_task(kind,worker.tick)
     threads=[threading.Thread(target=w.loop,daemon=True,name=name) for w,name in
              ((collector,"hp-collector"),(writer,"hp-sql-writer"),(research,"hp-research"),(monitor,"hp-continuity"),(recovery,"hp-recorder-recovery"),(room_recovery,"hp-room-recovery"),(weather,"hp-weather-shadow"),(shadow,"hp-model-shadow"),(replay,"hp-core-replay-archive"),(audit,"hp-core-trace-audit"),(economic_replay,"hp-core-economic-replay"),(settlement,"hp-core-settlement"),(settlement_analysis,"hp-settlement-analysis"),(operation_recovery,"hp-operation-recovery"),(thermal,"hp-thermal-calibration"),(garage,"hp-garage-thermal"))]
     server=ThreadingHTTPServer(("0.0.0.0",8099),make_handler(store,status,opts.timezone,weather_store=weather_store,shadow_store=shadow_store,weather_settings=opts.weather,operation_power=OperationPower(os.environ.get("SUPERVISOR_TOKEN",""),opts.entities,archive=operation_archive),performance=performance))

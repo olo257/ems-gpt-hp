@@ -451,7 +451,7 @@
         <div class="card-head"><div><h2>Wydajność EMS-GPT HP</h2><strong id="perfRuntime" class="perf-runtime">—</strong><p id="perfMode">Tryb uczenia · bez sterowania</p></div><p id="perfStamp" role="status">Oczekiwanie na pomiar</p></div>
         <div class="perf-metrics">
           <div class="perf-metric"><span>CPU procesu HP</span><strong id="perfCpu">—</strong><small>100% = jeden rdzeń</small></div>
-          <div class="perf-metric"><span>RAM procesu HP</span><strong id="perfRam">—</strong><small>Pamięć rezydentna (RSS)</small></div>
+          <div class="perf-metric"><span>RAM procesu HP</span><strong id="perfRam">—</strong><small>Pamięć rezydentna (RSS) · prywatna: <span id="perfPrivate">—</span></small></div>
           <div class="perf-metric"><span>System widoczny w kontenerze</span><strong id="perfSystem">—</strong><small>CPU wszystkich rdzeni · RAM</small></div>
           <div class="perf-metric"><span>Ostatnie obliczenia HP</span><strong id="perfCalc">—</strong><small id="perfCalcDetail">Brak obliczeń od uruchomienia</small></div>
         </div>
@@ -470,6 +470,20 @@
           <thead><tr><th>Zadanie</th><th>Przebiegi</th><th>Czas (s)</th><th>RSS przed / po (MiB)</th><th>Zmiana (MiB)</th><th>Szczyt próbki / maks. (MiB)</th></tr></thead>
           <tbody id="perfTaskRows"></tbody>
         </table></div>
+        <h3>Pamięć kolektorów</h3>
+        <div class="analysis-table-wrap" tabindex="0"><table class="analysis-table" aria-label="Pamięć kolektorów">
+          <thead><tr><th>Kolektor</th><th>Przebiegi</th><th>Czas (s)</th><th>RSS przed / po (MiB)</th><th>Zmiana (MiB)</th></tr></thead>
+          <tbody id="perfCollectorRows"></tbody>
+        </table></div>
+        <h3>Historia zadań i pamięci</h3>
+        <p id="perfTrim">—</p>
+        <details id="perfEvents"><summary id="perfEventCount">Ostatnie zdarzenia</summary>
+          <div class="analysis-table-wrap" tabindex="0"><table class="analysis-table" aria-label="Historia zadań i pamięci">
+            <thead><tr><th>Zakończenie</th><th>Zadanie</th><th>Czas (s)</th><th>RSS przed / po (MiB)</th><th>Zmiana (MiB)</th><th>Szczyt próbki (MiB)</th><th>Wynik</th></tr></thead>
+            <tbody id="perfEventRows"></tbody>
+          </table></div>
+        </details>
+        <p class="footnote">Historia maks. 512 zdarzeń od startu dla wybranego zakresu (do 48 h); pomiar pamięci prywatnej co 30 s. Kolektory mogą działać równocześnie, więc zmian RSS nie należy sumować ani traktować jako pomiaru alokacji danego wątku. Uwalnianie wolnych stron alokatora bez wymuszonego GC, przy pustej kolejce badawczej, nie częściej niż co 5 min.</p>
         <p class="footnote">Jedno ciężkie zadanie naraz. RSS dotyczy całego procesu, nie samego wątku; szczyt jest próbkowany co 5 s i może pominąć krótkie skoki. Kolektor minutowy i zapis SQL nie czekają na tę kolejkę.</p>
 
       </article>

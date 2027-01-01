@@ -711,7 +711,9 @@ $("previewRun").addEventListener("click",async()=>{const b=$("previewRun");b.dis
     put("perfSystem",fmt(stale?null:latest?.system_cpu_pct,1,"%")+" / "+fmt(stale?null:latest?.system_ram_pct,1,"%"));
     put("perfCalc",fmt(run?.duration_s,3,"s"));
     put("perfCalcDetail",run?(run.kind==="FORECAST_CO"?"Prognoza CO":"Uczenie")+" · "+stamp(run.finished_at)+" · "+(labels[run.status]||run.status):"Brak obliczeń od uruchomienia");
-    const research=d?.research_memory,taskNames={LEARNING:"Uczenie",FORECAST_CO:"Prognoza CO",WEATHER_SHADOW:"Modele pogodowe",TRACE_ARCHIVE:"Archiwizacja śladów",TRACE_AUDIT:"Audyt śladów",ECONOMIC_REPLAY:"Replay ekonomiczny",SETTLEMENT:"Rozliczenia Core",SETTLEMENT_ANALYSIS:"Analiza ekonomiczna",THERMAL_CALIBRATION:"Kalibracja domu",GARAGE_THERMAL:"Garaż"};
+    const research=d?.research_memory,taskNames={LEARNING:"Uczenie",FORECAST_CO:"Prognoza CO",WEATHER_SHADOW:"Modele pogodowe",TRACE_ARCHIVE:"Archiwizacja śladów",TRACE_AUDIT:"Audyt śladów",ECONOMIC_REPLAY:"Replay ekonomiczny",SETTLEMENT:"Rozliczenia Core",SETTLEMENT_ANALYSIS:"Analiza ekonomiczna",THERMAL_CALIBRATION:"Kalibracja domu",GARAGE_THERMAL:"Garaż",TELEMETRY:"Telemetria",SQL_WRITER:"Zapis MariaDB",RESEARCH_WORKER:"Agregacja i badania",CONTINUITY:"Ciągłość",RECORDER_RECOVERY:"Odzysk Recorder",ROOM_RECOVERY:"Odzysk temperatur",WEATHER_COLLECTOR:"Prognozy pogody",OPERATION_RECOVERY:"Odzysk trybów pracy",ALLOCATOR_TRIM:"Zwalnianie pamięci"};
+    const privateFresh=research?.private_sample_at!=null&&d?.to-research.private_sample_at<=45;
+    put("perfPrivate",fmt(!stale&&privateFresh?research.private_mib:null,1,"MiB"));
     const active=research?.active?.kind,waiting=research?.waiting||[];
     put("perfTaskActive",!research?"Brak pomiarów zadań":(active?"W toku: "+(taskNames[active]||active):"Brak ciężkiego zadania w toku")+" · kolejka: "+waiting.length);
     const taskRows=$("perfTaskRows");
@@ -722,6 +724,15 @@ $("previewRun").addEventListener("click",async()=>{const b=$("previewRun");b.dis
       }
       taskRows.appendChild(tr)
     }}
+    const makeRows=(id, rows)=>{const body=$(id);if(!body)return;body.replaceChildren();for(const values of rows){
+      const tr=document.createElement("tr");for(const value of values){const td=document.createElement("td");td.textContent=value;tr.appendChild(td)}body.appendChild(tr)
+    }};
+    const rssPair=r=>fmt(r.rss_before_mib,1)+" / "+fmt(r.rss_after_mib,1);
+    makeRows("perfCollectorRows",Object.entries(research?.collectors||{}).map(([kind,r])=>[taskNames[kind]||kind,fmt(r.runs,0),fmt(r.duration_s,3),rssPair(r),fmt(r.rss_delta_mib,1)]));
+    const events=research?.events||[],trim=research?.allocator_trim,states={COMPLETE:"OK",ERROR:"Błąd",RELEASED:"Zwolniono strony",NO_RELEASE:"Bez zwolnienia",UNAVAILABLE:"Niedostępne"};
+    put("perfTrim",trim?"Ostatnie zwalnianie pamięci: "+stamp(trim.finished_at)+" · "+(states[trim.status]||trim.status)+" · "+rssPair(trim)+" MiB":"Brak prób zwalniania pamięci od uruchomienia");
+    put("perfEventCount","Ostatnie zdarzenia ("+events.length+" / "+(research?.event_capacity||512)+")");
+    makeRows("perfEventRows",($("perfEvents")?.open?[...events].reverse():[]).map(r=>[stamp(r.finished_at),taskNames[r.kind]||r.kind,fmt(r.duration_s,3),rssPair(r),fmt(r.rss_delta_mib,1),fmt(r.rss_sampled_peak_mib,1),states[r.status]||r.status]));
     put("perfCoverage",d?d.sample_count+" próbek · od "+stamp(d.first_sample_at)+" · przedział "+d.bucket_seconds+" s":"Brak próbek");
     drawPerf();
   }
@@ -741,6 +752,7 @@ $("previewRun").addEventListener("click",async()=>{const b=$("previewRun");b.dis
   document.querySelector('[data-tab="performance"]').addEventListener("click",load);
   range.addEventListener("change",()=>{show(null);load()});
   details.addEventListener("toggle",drawPerf);
+  $("perfEvents")?.addEventListener("toggle",()=>show(data));
   window.addEventListener("resize",drawPerf);
   document.addEventListener("visibilitychange",()=>{if(visible())load()});
   setInterval(()=>{if(visible()&&!busy)load()},5000);

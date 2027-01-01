@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import gzip
+from itertools import chain
 import json
 import math
 import re
@@ -131,7 +132,7 @@ def _inspect_payload(p, attempt_id, run_id):
     if a != b:
         return dict(report, reason="GRID_MISMATCH")
     report.update(slot_count=len(b), first_slot_utc=b[0],last_slot_utc=b[-1])
-    for r in original + corrected:
+    for r in chain(original, corrected):
         if r.get("price_source") != "PSE_API" or not all(_finite(r.get(k),-1000,1000) for k in ("price_buy_pln_kwh","price_sell_pln_kwh")):
             return dict(report, reason="MISSING_PRICE_EVIDENCE")
         if not all(_finite(r.get(k),0,1000) for k in ("forecast_pv_total_kwh","forecast_load_kwh")):
@@ -212,7 +213,7 @@ class ReplayArchive(Store):
         with self.connection() as conn,conn.cursor() as cur:
             cur.execute(f"SELECT attempt_id FROM {TABLE} WHERE attempt_id=%s",(attempt_id,))
             if cur.fetchone():return "ALREADY_ARCHIVED"
-            cur.execute(f"""SELECT attempt_id,run_id,created_at,status,trace_json,OCTET_LENGTH(trace_json) AS payload_bytes
+            cur.execute(f"""SELECT attempt_id,run_id,created_at,status,CAST(trace_json AS BINARY) AS trace_json,OCTET_LENGTH(trace_json) AS payload_bytes
                 FROM {SOURCE} WHERE attempt_id=%s AND status='PUBLISHED' AND OCTET_LENGTH(trace_json) BETWEEN 1 AND %s""",
                 (attempt_id,MAX_RAW_BYTES))
             row=cur.fetchone()
