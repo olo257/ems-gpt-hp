@@ -763,3 +763,6 @@ pokrycia o 24), kontrola najwyżej raz na godzinę. Cykl konfiguracji i
 dotychczasowe progi 672 par, 2 bloków na horyzont i jakości walidacji pozostają.
 Wynik diagnostyczny wskazuje m.in. brak zmienności, źle uwarunkowaną macierz
 lub parametry poza zakresem; nie jest akceptacją modelu. Shadow bez zmian.
+
+### Pokrycie badawcze Core (0.5.38)
+Monitoring kolektorów: dwa osobne wiersze 24 h i 7 dni, pełne kwadranse minutowe live i uzupełnione udokumentowanym szacunkiem Recorder. Duplikat wyklucza kwadrans, szacunek uzupełnia tylko brakującą minutę, nigdy rzeczywisty zapis. To pokrycie, nie rozliczenie finansowe ani dowód kompletności prognozy. SELECT wyłącznie `minute_start_utc,source` z `ems_gpt_core_recorder_minute_shadow` dla każdego istniejącego konta HP; brak dostępu widoczny jako osobny błąd monitoringu. Odczyt co 5 min, w siedmiu ograniczonych dobowych partiach. Brak zmian istniejących danych, progów, sterowania lub trybu shadow.

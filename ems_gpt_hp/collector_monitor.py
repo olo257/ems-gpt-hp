@@ -85,6 +85,18 @@ def snapshot(at, s, temp=None, actuals=None, energy_end=None, forecast=None):
         available=core.get("written_minutes"),expected=core.get("expected_minutes"),
         threshold=180,error=core.get("error"),
         warning=bool(core.get("duplicate_minutes") or core.get("invalid_rows")),detail=details)
+    rec=s.get("core_recorder_research_coverage") or {}
+    for period,title in (("coverage_24h","Core · pokrycie badawcze 24 h"),("coverage_7d","Core · pokrycie badawcze 7 dni")):
+        v=rec.get(period) or {}
+        detail=("Kwadranse z pełnym pokryciem minut: live "+str(v.get("original_complete_quarters","—"))+
+                " · uzupełnione Recorder "+str(v.get("shadow_completed_quarters","—"))+
+                " · odzyskane minuty "+str(v.get("recovered_minutes","—"))+
+                " · niejednoznaczne minuty "+str(v.get("duplicate_minutes","—"))+
+                " · nie są zatwierdzonymi rozliczeniami")
+        add("core_recorder_"+period,title,"5 min · shadow",rec.get("state"),
+            checked=rec.get("checked_at_utc"),available=v.get("research_complete_quarters"),
+            expected=v.get("expected_quarters"),pending=v.get("unresolved_quarters"),
+            threshold=600,error=rec.get("error"),warning=bool(rec.get("invalid_rows")),detail=detail)
     data=s.get("data") or {}; slot=data.get("latest_slot") or {}; catch=s.get("catchup") or {}
     add("rollup","Agregaty 15 min / godzina / doba","1 min",s.get("research"),
         checked=s.get("research_checked_utc"),latest=slot.get("slot_start_utc"),written=slot.get("updated_at_utc"),

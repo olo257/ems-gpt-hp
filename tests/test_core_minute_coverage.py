@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 import unittest
 from zoneinfo import ZoneInfo
-from ems_gpt_hp.core_settlement import minute_source_coverage
+from ems_gpt_hp.core_settlement import minute_source_coverage, research_minute_coverage
 from ems_gpt_hp.collector_monitor import snapshot
 
 UTC=timezone.utc
@@ -46,3 +46,39 @@ class CoreMinuteCoverageTests(unittest.TestCase):
         core=next(r for r in rows if r["id"]=="core_minute")
         self.assertEqual(core["health"],"ERROR")
         self.assertIsNone(core["available"])
+
+    def test_recovered_quarter_is_not_live_and_duplicates_are_not_resolved(self):
+        counts={START+timedelta(minutes=i):1 for i in range(45)}
+        missing=START+timedelta(minutes=17);del counts[missing]
+        duplicate=START+timedelta(minutes=30);counts[duplicate]=2
+        shadow={missing,duplicate,START}
+        end=START+timedelta(minutes=45)
+        r=research_minute_coverage(counts,shadow,START,end)
+        self.assertEqual(r["original_complete_quarters"],1)
+        self.assertEqual(r["shadow_completed_quarters"],1)
+        self.assertEqual(r["research_complete_quarters"],2)
+        self.assertEqual(r["recovered_minutes"],1)
+        self.assertEqual(r["unresolved_quarters"],1)
+        self.assertEqual(r["duplicate_minutes"],1)
+        self.assertFalse(r["eligible_for_live_settlement"])
+        rows=snapshot(end,{"core_recorder_research_coverage":{"state":"OK","checked_at_utc":end,"coverage_24h":r}})["rows"]
+        v=next(x for x in rows if x["id"]=="core_recorder_coverage_24h")
+        self.assertEqual(v["available"],2)
+        self.assertEqual(v["expected"],3)
+        self.assertEqual(v["health"],"WARNING")
+
+    def test_week_boundary_counts_exactly_672_utc_quarters(self):
+        end=START+timedelta(days=7)
+        counts={START+timedelta(minutes=i):1 for i in range(10080)}
+        r=research_minute_coverage(counts,{end},START,end)
+        self.assertEqual(r["expected_quarters"],672)
+        self.assertEqual(r["research_complete_quarters"],672)
+        self.assertEqual(r["recovered_minutes"],0)
+
+    def test_unavailable_shadow_does_not_change_live_coverage(self):
+        result=snapshot(START,{"core_recorder_research_coverage":{"state":"UNAVAILABLE","checked_at_utc":START,"error":"SQL"},
+                              "core_minute_coverage":{"state":"OK","checked_at_utc":START,"written_minutes":1440,"expected_minutes":1440}})
+        rows={r["id"]:r for r in result["rows"]}
+        self.assertEqual(rows["core_minute"]["available"],1440)
+        self.assertEqual(rows["core_recorder_coverage_7d"]["health"],"ERROR")
+        self.assertIsNone(rows["core_recorder_coverage_7d"]["available"])

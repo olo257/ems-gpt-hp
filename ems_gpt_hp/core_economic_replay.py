@@ -20,7 +20,7 @@ from .core_trace_audit import audit_call, number, boolean
 from .weather_shadow import now, utc, read_utc
 
 CONTRACT = "CORE_SELECTED_ECONOMIC_REPLAY_V1"
-SUPPORTED = {"0.41.8", "0.41.19"}  # separately tested optimizer contracts; future releases fail closed
+SUPPORTED = {"0.41.8", "0.41.19", "0.41.20"}  # separately tested optimizer contracts; future releases fail closed
 EPS = 1e-9
 COST_TOL = 1e-5
 MAX_TRANSITIONS = 110_000_000

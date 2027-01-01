@@ -63,13 +63,14 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(suite["core_version"],"0.41.19")
         self.assertGreaterEqual(len(suite["cases"]),12)
         for case in suite["cases"]:
-            with self.subTest(case=case["name"]):
-                p=payload(case);p["runtime_provenance"]["app_version"]="0.41.19"
-                report=replay_trace(raw(p),ATTEMPT,RUN)
-                self.assertEqual(report["state"],"OBJECTIVE_MATCH",report)
-                self.assertLessEqual(abs(report["gap_equal_soc_pln"]),COST_TOL)
-                self.assertLessEqual(abs(report["gap_policy_pln"]),COST_TOL)
-        p=payload();p["runtime_provenance"]["app_version"]="0.41.20"
+            for version in ("0.41.19","0.41.20"):
+                with self.subTest(case=case["name"],version=version):
+                    p=payload(case);p["runtime_provenance"]["app_version"]=version
+                    report=replay_trace(raw(p),ATTEMPT,RUN)
+                    self.assertEqual(report["state"],"OBJECTIVE_MATCH",report)
+                    self.assertLessEqual(abs(report["gap_equal_soc_pln"]),COST_TOL)
+                    self.assertLessEqual(abs(report["gap_policy_pln"]),COST_TOL)
+        p=payload();p["runtime_provenance"]["app_version"]="0.41.21"
         self.assertEqual(replay_trace(raw(p),ATTEMPT,RUN)["reason"],"UNSUPPORTED_RUNTIME")
 
     def test_legacy_and_unverified_publication(self):

@@ -4,3 +4,7 @@ GRANT SELECT ON ems_gpt.ems_gpt_hp_settlement_slots_v1 TO 'ems_gpt_hp_app'@'REPL
 GRANT SELECT ON ems_gpt.ems_gpt_hp_settlement_samples_v1 TO 'ems_gpt_hp_app'@'REPLACE_APP_HOST';
 GRANT SELECT ON ems_gpt.ems_gpt_hp_settlement_ppd_v1 TO 'ems_gpt_hp_app'@'REPLACE_APP_HOST';
 GRANT SELECT, INSERT ON ems_gpt.ems_gpt_hp_core_settlement_v1 TO 'ems_gpt_hp_app'@'REPLACE_APP_HOST';
+
+
+-- Optional Core Recorder shadow coverage, timestamp and provenance only (0.5.38).
+GRANT SELECT (minute_start_utc, source) ON ems_gpt.ems_gpt_core_recorder_minute_shadow TO 'ems_gpt_hp_app'@'REPLACE_APP_HOST';

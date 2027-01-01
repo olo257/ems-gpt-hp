@@ -232,7 +232,7 @@ def reconcile(header, samples, processes, trace):
         soc_basis="FIRST_LAST_MINUTE_SAMPLES",actuation=False)
 
 
-def minute_source_coverage(rows,start,end,zone):
+def minute_source_counts(rows,start,end,zone):
     """Count unique original minutes on the UTC grid, not simply SQL rows."""
     counts=Counter()
     invalid=0
@@ -246,6 +246,11 @@ def minute_source_coverage(rows,start,end,zone):
             counts[q+timedelta(minutes=int(elapsed//60))]+=1
         except (Missing,ValueError,TypeError,KeyError,AttributeError):
             invalid+=1
+    return counts,invalid
+
+
+def minute_source_coverage(rows,start,end,zone):
+    counts,invalid=minute_source_counts(rows,start,end,zone)
     expected=int((end-start).total_seconds()//60)
     missing=[start+timedelta(minutes=i) for i in range(expected) if start+timedelta(minutes=i) not in counts]
     return dict(window_start_utc=start,window_end_utc=end,expected_minutes=expected,
@@ -253,6 +258,33 @@ def minute_source_coverage(rows,start,end,zone):
                 duplicate_minutes=sum(n>1 for n in counts.values()),invalid_rows=invalid,
                 latest_minute_utc=max(counts,default=None),
                 missing_minute_utc=missing)
+
+
+def research_minute_coverage(counts,shadow,start,end):
+    """Coverage only, not a financial result or a settlement acceptance gate."""
+    expected=int((end-start)/timedelta(minutes=1))
+    need(0<=expected<=10080 and start.minute%15==end.minute%15==0
+         and start.second==end.second==start.microsecond==end.microsecond==0 and expected%15==0,
+         "INVALID_WINDOW")
+    originals=estimates=duplicates=full_original=full_shadow=0
+    for i in range(0,expected,15):
+        good=filled=0
+        for j in range(15):
+            m=start+timedelta(minutes=i+j)
+            count=counts.get(m,0)
+            if count==1:originals+=1;good+=1
+            elif count>1:duplicates+=1
+            elif m in shadow:estimates+=1;filled+=1
+        if good==15:full_original+=1
+        elif good+filled==15:full_shadow+=1
+    return dict(window_start_utc=start,window_end_utc=end,expected_minutes=expected,
+                original_unique_minutes=originals,recovered_minutes=estimates,
+                duplicate_minutes=duplicates,unresolved_minutes=expected-originals-estimates,
+                expected_quarters=expected//15,original_complete_quarters=full_original,
+                shadow_completed_quarters=full_shadow,
+                research_complete_quarters=full_original+full_shadow,
+                unresolved_quarters=expected//15-full_original-full_shadow,
+                eligible_for_live_settlement=False)
 
 
 class SettlementStore(Store):
@@ -273,6 +305,35 @@ class SettlementStore(Store):
             rows=list(c.fetchall())
         if len(rows)>3000:raise ValueError("minute rows exceed bound")
         return minute_source_coverage(rows,start,end,zone)
+
+    def research_coverage(self,end,zone):
+        # Only timestamp/source access to the Core shadow archive; never read values.
+        start=end-timedelta(days=7)
+        counts=Counter()
+        invalid=0
+        with self.connection() as conn,conn.cursor() as c:
+            c.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            for day in range(7):
+                left=start+timedelta(days=day);right=left+timedelta(days=1)
+                c.execute(f"""SELECT slot_start_utc,captured_at FROM {SAMPLES}
+                    WHERE slot_start_utc>=%s AND slot_start_utc<%s
+                    ORDER BY slot_start_utc,captured_at LIMIT 3001""",(sql(left),sql(right)))
+                rows=list(c.fetchall())
+                need(len(rows)<=3000,"MINUTE_ROWS_BOUND")
+                day_counts,bad=minute_source_counts(rows,left,right,zone)
+                counts.update(day_counts);invalid+=bad
+            c.execute("""SELECT minute_start_utc,source FROM ems_gpt_core_recorder_minute_shadow
+                WHERE minute_start_utc>=%s AND minute_start_utc<%s
+                ORDER BY minute_start_utc LIMIT 10081""",(sql(start),sql(end)))
+            rows=list(c.fetchall())
+            need(len(rows)<=10080,"SHADOW_ROWS_BOUND")
+        shadow=set()
+        for row in rows:
+            m=read_utc(row["minute_start_utc"])
+            if row["source"]=="RECORDER_STATE_AT_MINUTE" and start<=m<end and m.second==m.microsecond==0:
+                shadow.add(m)
+        return dict(coverage_24h=research_minute_coverage(counts,shadow,end-timedelta(days=1),end),
+                    coverage_7d=research_minute_coverage(counts,shadow,start,end),invalid_rows=invalid)
 
     def coverage_stamps(self,start,end):
         """One bounded read of available source headers and archived identities."""
@@ -436,6 +497,7 @@ class SettlementWorker:
         self.zone=zone
         self.clock,self.monotonic=clock,monotonic
         self.next=self.cursor=None
+        self.next_research_coverage=None
         self.reasons=Counter()
         self.reason_slots={}
         self.checkpoint=checkpoint
@@ -536,6 +598,18 @@ class SettlementWorker:
         except Exception:
             self.status.update(core_minute_coverage=dict(state="UNAVAILABLE",checked_at_utc=t,
                 error="CORE_MINUTE_VIEW_UNAVAILABLE",research_only=True,actuation=False))
+
+        # Separate, read-only research monitor; failure cannot affect settlement.
+        if self.next_research_coverage is None or t>=self.next_research_coverage:
+            self.next_research_coverage=t+timedelta(minutes=5)
+            try:
+                v=self.store.research_coverage(end,self.zone)
+                self.status.update(core_recorder_research_coverage=dict(v,state="OK",
+                    checked_at_utc=t,research_only=True,actuation=False))
+            except Exception:
+                self.status.update(core_recorder_research_coverage=dict(state="UNAVAILABLE",
+                    checked_at_utc=t,error="CORE_RECORDER_SHADOW_READ_UNAVAILABLE",
+                    research_only=True,actuation=False))
 
     def loop(self):
         while not self.stop.is_set():
