@@ -103,8 +103,8 @@ class BrowserSmoke(unittest.TestCase):
                     errors=[]
                     page.on("pageerror",lambda e: errors.append(str(e)))
                     page.goto(f"http://127.0.0.1:{server.server_port}/")
-                    page.wait_for_function("document.getElementById('db').textContent==='Połączona'")
-                    page.wait_for_function("document.getElementById('room').textContent.includes('21')")
+                    page.wait_for_function("() => document.getElementById('db').textContent==='Połączona'")
+                    page.wait_for_function("() => document.getElementById('room').textContent.includes('21')")
                     self.assertTrue(page.locator(".brand img").evaluate("img=>img.complete&&img.naturalWidth>0"))
                     self.assertIn("Odczyt:",page.locator("#dashboardRefreshStamp").inner_text())
                     self.assertGreater(page.locator("#executionCoDays tr").count(),0)
@@ -114,7 +114,7 @@ class BrowserSmoke(unittest.TestCase):
                     page.locator("[data-tab='operations']").click()
                     with page.expect_response(lambda r:"/api/dashboard?hours=" in r.url):
                         page.locator("#operationsRefresh").click()
-                    page.wait_for_function("document.getElementById('executionCoDays').textContent.includes('0,250')")
+                    page.wait_for_function("() => document.getElementById('executionCoDays').textContent.includes('0,250')")
                     self.assertIn("0,25",page.locator("#balanceRows").text_content())
                     store.operation_rows.return_value=([],[],[])
 
@@ -127,9 +127,11 @@ class BrowserSmoke(unittest.TestCase):
                     self.assertIn("Zapis minutowy SQL",page.locator("#collectorRows").inner_text())
                     self.assertIn("Rozliczenia Core",page.locator("#collectorRows").inner_text())
                     self.assertIn("Wspólny odczyt:",page.locator("#collectorsStamp").inner_text())
+                    self.assertIn("Rozliczenia ścisłe:",page.locator("#collectorCoverageComparison").inner_text())
+                    self.assertIn("po odzysku badawczym:",page.locator("#collectorCoverageComparison").inner_text())
                     self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
                     page.locator("[data-tab='performance']").click()
-                    page.wait_for_function("document.getElementById('perfRam').textContent.includes('42,5')")
+                    page.wait_for_function("() => document.getElementById('perfRam').textContent.includes('42,5')")
                     self.assertIn("32,5",page.locator("#perfPrivate").inner_text())
                     self.assertEqual(page.locator("#perfCollectorRows").count(),1)
                     page.locator("#perfEventCount").click()
@@ -141,7 +143,7 @@ class BrowserSmoke(unittest.TestCase):
                     self.assertEqual(page.locator("#perfCpu").inner_text(),"—")
                     with page.expect_response(lambda r:"/api/performance?hours=48" in r.url):
                         page.locator("#perfRange").select_option("48")
-                    page.wait_for_function("document.getElementById('perfCoverage').textContent.includes('720 s')")
+                    page.wait_for_function("() => document.getElementById('perfCoverage').textContent.includes('720 s')")
                     self.assertTrue(page.locator("#perfRamChart").is_visible())
                     self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
                     page.locator("[data-tab='model']").click()
@@ -154,7 +156,7 @@ class BrowserSmoke(unittest.TestCase):
                     self.assertIn("150",page.locator("#thermalFireplaceBalance").inner_text())
                     self.assertIn("nieidentyfikowalny",page.locator("#thermalFireplaceComparison").inner_text())
                     page.locator("[data-tab='forecast']").click()
-                    page.wait_for_function("document.querySelectorAll('#forecastStats tr').length >= 7")
+                    page.wait_for_function("() => document.querySelectorAll('#forecastStats tr').length >= 7")
                     self.assertTrue(page.locator("#forecastChart").is_visible())
                     self.assertEqual(page.locator("#forecast canvas").count(),1)
                     self.assertIn("Core",page.locator("#forecastStats").inner_text())
@@ -219,7 +221,7 @@ class BrowserSmoke(unittest.TestCase):
                              channel_read_retries=2,last_channel_read_incident=dict(minute_utc=START.isoformat(),attempts=2,
                                  channels={"electric":{"entity_id":"sensor.test_long_heat_power_consumption","reason":"UNKNOWN","result":"RECOVERED"}}))
                     page.reload()
-                    page.wait_for_function("document.getElementById('gapRecovered').textContent==='1'")
+                    page.wait_for_function("() => document.getElementById('gapRecovered').textContent==='1'")
                     page.locator("[data-tab='data']").click()
                     self.assertIn("agregaty HP",page.locator("#continuityAlarm").inner_text())
                     self.assertEqual(page.locator("#continuityMissing").inner_text(),"2")
@@ -234,7 +236,7 @@ class BrowserSmoke(unittest.TestCase):
                     self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
                     s.update(gap_coverage=None,ha_read_retries=0,last_ha_read_fault=None,recent_recovery="WAITING",channel_read_retries=0,last_channel_read_incident=None)
                     page.locator("[data-tab]").first.click()
-                    page.wait_for_function("document.querySelectorAll('#balanceRows tr').length === 9")
+                    page.wait_for_function("() => document.querySelectorAll('#balanceRows tr').length === 9")
                     self.assertIn("Chłodzenie",page.locator("#balanceRows").inner_text())
                     self.assertIn("Wczoraj",page.locator("#balanceYesterday").inner_text())
                     page.screenshot(path=f"webui-{viewport['width']}.png",full_page=True)
@@ -247,7 +249,7 @@ class BrowserSmoke(unittest.TestCase):
                            "reported_at_utc":(START-timedelta(hours=7)).isoformat(),
                            "age_seconds":25200,"fresh_for_learning":True}}}
                     page.reload()
-                    page.wait_for_function("document.getElementById('room').textContent.includes('21,5')")
+                    page.wait_for_function("() => document.getElementById('room').textContent.includes('21,5')")
                     self.assertIn("Stan utrzymany",page.locator("#roomStatus").inner_text())
                     self.assertIn("420 min temu",page.locator("#roomStatus").inner_text())
                     self.assertNotIn("nie do uczenia",page.locator("#roomStatus").inner_text())
@@ -259,7 +261,7 @@ class BrowserSmoke(unittest.TestCase):
                            "reported_at_utc":(START-timedelta(days=7)).isoformat(),
                            "age_seconds":604800,"fresh_for_learning":True,"max_age_seconds":None}}}
                     page.reload()
-                    page.wait_for_function("document.getElementById('room').textContent.includes('21,5')")
+                    page.wait_for_function("() => document.getElementById('room').textContent.includes('21,5')")
                     self.assertIn("Stan utrzymany",page.locator("#roomStatus").inner_text())
                     self.assertIn("10080 min temu",page.locator("#roomStatus").inner_text())
                     self.assertFalse(page.locator("#roomStatus").evaluate("el=>el.classList.contains('stale')"))
@@ -278,7 +280,7 @@ class BrowserSmoke(unittest.TestCase):
                           "outdoor":dict(latest=reading(2.5,old),available=1,expected=4,missing=3,late=0)},
                         quarters=[dict(slot_start_utc=slot,room=reading(21.3,slot),outdoor=None)])
                     page.reload()
-                    page.wait_for_function("document.getElementById('stRoomValue').textContent.includes('21,30')")
+                    page.wait_for_function("() => document.getElementById('stRoomValue').textContent.includes('21,30')")
                     self.assertFalse(page.locator("#sharedTemperaturePanel").is_visible())
                     page.locator("[data-tab=\'temperatures\']").click()
                     self.assertTrue(page.locator("#sharedTemperaturePanel").is_visible())
@@ -290,7 +292,7 @@ class BrowserSmoke(unittest.TestCase):
                     store.temperature_view.return_value=dict(contract="CORE_TEMPERATURE_VIEW_V1",status="UNAVAILABLE",
                         recovery_status="UNKNOWN",expected_quarters=4,channels={},quarters=[])
                     page.reload()
-                    page.wait_for_function("document.getElementById('stStatus').textContent.includes('Brak dostępu')")
+                    page.wait_for_function("() => document.getElementById('stStatus').textContent.includes('Brak dostępu')")
                     self.assertEqual(page.locator("#stRoomValue").inner_text(),"—")
                     self.assertEqual(page.locator("#stOutdoorValue").inner_text(),"—")
                     store.temperature_view.return_value=dict(contract="CORE_TEMPERATURE_VIEW_V1",status="LEGACY",
@@ -300,7 +302,7 @@ class BrowserSmoke(unittest.TestCase):
                              writer_fault_kind="SQL_LOCK_WAIT",writer_fault_status="TRANSIENT",
                              writer_failure_since_utc=START.isoformat(),writer_failure_seconds=82)
                     page.reload()
-                    page.wait_for_function("document.getElementById('db').textContent==='Błąd zapisu SQL'")
+                    page.wait_for_function("() => document.getElementById('db').textContent==='Błąd zapisu SQL'")
                     self.assertIn("kolejce do MariaDB: 1",page.locator("#notice").inner_text())
                     self.assertIn("SQL_WRITE_FAILED",page.locator("#notice").inner_text())
                     page.locator("[data-tab='data']").click()

@@ -227,7 +227,10 @@ def _fit(pairs, tau, diagnostics=None):
         bounds["fireplace_gain_kw"]=(0.,20.)
     if any(not isfinite(p[k]) or not lo <= p[k] <= hi for k,(lo,hi) in bounds.items()):
         for k,(lo,hi) in bounds.items():
-            if not isfinite(p[k]) or not lo <= p[k] <= hi:reject("OUT_OF_BOUNDS_"+k.upper())
+            if not isfinite(p[k]) or not lo <= p[k] <= hi:
+                reject("OUT_OF_BOUNDS_"+k.upper())
+                # Direction only: never publish rejected coefficients as parameters.
+                reject(("NONFINITE_" if not isfinite(p[k]) else "BELOW_MIN_" if p[k]<lo else "ABOVE_MAX_")+k.upper())
         return None
     return float(np.mean((x@coef-y)**2)), p, float(singular[0]/singular[-1])
 

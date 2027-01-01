@@ -242,3 +242,25 @@ class TestWorker(unittest.TestCase):
         status=Status();status.update(thermal_calibration={"state":"IDLE","checked_at_utc":START.isoformat(),"latest":{"status":"RESEARCH_ACCEPTED"}})
         self.assertEqual(status.view(START+timedelta(minutes=31))["thermal_calibration"]["state"],"STALE")
         self.assertNotIn("latest",status.view(START+timedelta(minutes=31))["thermal_calibration"])
+
+
+class TestRadiationGapRetry(unittest.TestCase):
+    def test_bounded_retry_only_missing_older_slot(self):
+        opts=SimpleNamespace(thermal_calibration_enabled=True,weather=WeatherSettings(),history_days=40,learning_interval_hours=24,entities={"room":"sensor.room","outdoor":"sensor.outdoor"},shared_temperature_from=None)
+        at=START
+        start=START-timedelta(days=40); end=START-timedelta(hours=3)
+        missing=end-timedelta(hours=12)
+        values={start+i*Q:(10,900,"a"*64) for i in range(int((end-start)/Q)) if start+i*Q!=missing}
+        history=Mock();history.quarters.return_value=[]
+        store=Mock();store.radiation.side_effect=lambda site,lo,hi,**kw:{t:v for t,v in values.items() if lo<=t<hi}
+        store.latest.return_value={"finished_at_utc":START.isoformat(),"status":"RESEARCH_ACCEPTED"}
+        store.append_radiation.side_effect=lambda site,rows,received:values.update(rows)
+        provider=Mock();provider.fetch.side_effect=[{}, {missing:(20,900,"b"*64),end:(40,900,"c"*64)}]
+        status=Status();status.update(database="CONNECTED")
+        w=ThermalWorker(opts,history,store,status,threading.Event(),provider=provider,clock=lambda:at)
+        w.tick()
+        at+=timedelta(hours=1);w.tick()
+        self.assertEqual(provider.fetch.call_count,2)
+        self.assertEqual(store.append_radiation.call_args.args[1],{missing:(20,900,"b"*64)})
+        self.assertEqual(status.get()["thermal_calibration"]["radiation_retry_result"],"RECOVERED 1 / 1")
+        at+=timedelta(hours=1);w.tick();self.assertEqual(provider.fetch.call_count,2)

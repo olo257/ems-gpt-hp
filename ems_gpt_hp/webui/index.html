@@ -37,6 +37,7 @@
         <div class="card-head"><div><h2>Monitoring kolektorów</h2><p id="collectorsStamp" role="status">Oczekiwanie na wspólny odczyt…</p></div><button id="collectorsRefresh">Odśwież</button></div>
         <div class="collector-counts" id="collectorCounts" aria-label="Podsumowanie stanu"></div>
         <p class="footnote">Ostatnia kontrola nie jest zapisem. Czas danych oznacza początek przedziału, opóźnienie liczymy od jego zamknięcia (dla minut – od początku). — oznacza brak potwierdzenia, nie zero. Pokrycie i kolejka dotyczą okna opisanego w wierszu.</p>
+        <p id="collectorCoverageComparison" class="footnote">—</p>
         <div class="analysis-table-wrap collector-table-wrap" tabindex="0">
           <table class="collector-table"><thead><tr><th>Kolektor / cykl</th><th>Stan</th><th>Kontrola</th><th>Czas danych</th><th>Ostatni zapis</th><th>Opóźnienie</th><th>Pokrycie</th><th>Kolejka</th><th>Diagnostyka</th></tr></thead><tbody id="collectorRows"><tr><td colspan="9">Oczekiwanie na dane</td></tr></tbody></table>
         </div>
@@ -269,6 +270,7 @@
           <div><dt>Model pogodowo-odszraniania (C) — kwadranse z wilgotnością i odszranianiem</dt><dd id="inputCDuty">—</dd></div>
           <div><dt>Kontrakt walidacji</dt><dd id="modelShadowContract">—</dd></div>
           <div><dt>Dni UTC z zakończonymi horyzontami 48 h</dt><dd id="modelShadowDays">—</dd></div>
+          <div><dt>Dni kwalifikujące się do uczenia</dt><dd id="modelShadowReadiness">—</dd></div>
           <div><dt>Pary prognoza–pomiar: A i B</dt><dd id="modelShadowPairs">—</dd></div>
           <div><dt>MAE A / B (kWh/15 min)</dt><dd id="modelShadowMae">—</dd></div>
           <div><dt>Pary prognoza–pomiar: B i C</dt><dd id="modelShadowCPairs">—</dd></div>

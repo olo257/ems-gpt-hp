@@ -1,3 +1,11 @@
+## 0.5.40
+
+- Monitoring rozróżnia bieżące problemy, braki historyczne, gotowość badawczą i trwający audyt; nie ukrywa błędów ani nie zmienia progów.
+- Osobne liczniki zatwierdzonych rozliczeń, pełnych minut live i pokrycia po odzysku shadow.
+- Diagnostyka kierunku przekroczenia granic parametrów termicznych oraz brakujących kwalifikujących się dni emisji B/C/C+.
+- Dodatkowe ograniczone ponowienie archiwum promieniowania dla starszych luk, bez nadpisywania i bez interpolacji.
+- Bez zmian schematu SQL, uprawnień, Core, sterowania ani trybu shadow.
+
 ## 0.5.39
 
 - Ponowienia wyłącznie brakujących, chwilowo unknown/unavailable kanałów liczbowych po 2, 5 i 10 s w pozostałym budżecie minuty.

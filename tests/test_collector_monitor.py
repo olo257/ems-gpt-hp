@@ -70,3 +70,26 @@ class MonitorTests(TestCase):
         self.assertEqual(r["settlement"]["delay_seconds"],300)
         self.assertEqual(r["settlement"]["pending"],367)
         self.assertEqual(r["settlement"]["health"],"WARNING")
+
+    def test_history_does_not_mask_stale_check(self):
+        state=dict(core_minute_coverage=dict(state="OK",checked_at_utc=AT,written_minutes=1414,expected_minutes=1440))
+        self.assertEqual(self.rows(state)["core_minute"]["category"],"HISTORY")
+        state["core_minute_coverage"]["checked_at_utc"]=AT-timedelta(minutes=4)
+        self.assertEqual(self.rows(state)["core_minute"]["category"],"CURRENT")
+
+    def test_audit_progress_distinct_from_violation_and_integrity(self):
+        a=dict(state="SCANNING",checked_at_utc=AT,checked=144,expected=410,latest={"outcome":"CHECKS_PASSED"})
+        self.assertEqual(self.rows({"core_trace_audit":a})["audit"]["category"],"PROGRESS")
+        a["outcomes"]={"VIOLATION":1}
+        self.assertEqual(self.rows({"core_trace_audit":a})["audit"]["category"],"CURRENT")
+        a["outcomes"]={"INTEGRITY_ERROR":1}
+        self.assertEqual(self.rows({"core_trace_audit":a})["audit"]["health"],"ERROR")
+
+    def test_research_and_strict_coverage_never_combined(self):
+        s=dict(core_settlement={"state":"IDLE","checked_at_utc":AT,"coverage_168h":{"archived_slots":288,"expected_slots":672}},
+               core_recorder_research_coverage={"state":"OK","checked_at_utc":AT,"coverage_7d":{"original_complete_quarters":525,"shadow_completed_quarters":74,"research_complete_quarters":599,"expected_quarters":672}},
+               model_shadow={"state":"IDLE","checked_at_utc":AT,"latest":{"status":"UNAVAILABLE","reason":"INSUFFICIENT_ARCHIVED_ISSUES"}})
+        r=snapshot(AT,s)
+        self.assertEqual(r["settlement_coverage"]["strict"]["available"],288)
+        self.assertEqual(r["settlement_coverage"]["research"]["research_complete_quarters"],599)
+        self.assertEqual(self.rows(s)["shadow"]["category"],"RESEARCH")

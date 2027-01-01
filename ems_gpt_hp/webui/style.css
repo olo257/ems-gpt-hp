@@ -96,3 +96,6 @@
  .collector-table td:before{content:attr(data-label);font-size:.77rem;color:var(--muted);font-weight:400}
  .collector-table td:first-child{font-weight:650}
 }
+
+.collector-chip.current,.collector-health.current{color:var(--amber)}
+.collector-chip.history,.collector-health.history,.collector-chip.research,.collector-health.research,.collector-chip.progress,.collector-health.progress{color:var(--muted)}

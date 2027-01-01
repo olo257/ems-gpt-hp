@@ -236,6 +236,8 @@ def _predict(fitted, vector):
     return max(0.,float(a+(np.asarray(vector)-c)/s@b))*.25
 
 
+MIN_ARCHIVED_ISSUE_DAYS = 7
+
 def issue(observations, archive, origin, provider, *, decision_at=None, historic_decisions=None, include_modulation=False):
     """B weather, C weather + expected defrost duty. All fitting as of origin.
 
@@ -330,7 +332,7 @@ def issue(observations, archive, origin, provider, *, decision_at=None, historic
             result["training_vintages"].append(old_digest)
     result["training_examples_b"]=len(y)
     result["training_examples_c"]=len(yc)
-    if len(origins)<7:
+    if len(origins)<MIN_ARCHIVED_ISSUE_DAYS:
         return empty("INSUFFICIENT_ARCHIVED_ISSUES")
     fitted=_ridge(x,y)
     fitted_no_humidity=_ridge([_without_humidity(f) for f in x],y)
