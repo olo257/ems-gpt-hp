@@ -812,3 +812,18 @@ chwilowym. Po rozruchu kontrole są zakotwiczone w UTC co 15 minut,
 5 min 10 s po zamknięciu kwadransa, niezależnie od czasu ostatniej kontroli.
 Dziesięć sekund służy wyłącznie fazie uruchomienia; istniejące progi
 kwalifikacji, aktualności i kalibracji oraz INSERT-only są zachowane.
+
+
+### Kalibracja domu: pełna siatka stałych czasowych (0.5.42)
+
+Jednostrefowy model bada 0,5–6 h co 0,5 h. Dla każdej stałej raportuje
+liczbę kwalifikujących się par po rozgrzewaniu czterech stałych czasowych,
+liczbę wspólnych par i wynik dopasowania; nie publikuje odrzuconych parametrów.
+Przerwy mocy cieplnej nadal resetują magazyn podłogi, bez interpolacji.
+Dopasowania porównuje wyłącznie na identycznych parach przed chronologicznym
+podziałem 80/20; walidacja 6/12/24 h tylko dla zwycięzcy, bez tuningu holdout.
+672 par, 2 bloki/horyzont, RMSE ≤0,5°C, max ≤1,5°C i poprawa ≥10% względem
+persistencji pozostają obowiązkowe, jak dotychczasowe fizyczne granice parametrów.
+Nowa rewizja `HOUSE_DELAY_GRID_0_5H_V2` uruchamia jedną próbę po aktualizacji
+i wchodzi do hasha wejść; istniejące raporty są niezmienne. Garaż i profil
+kominka bez zmian. Tylko badanie shadow, nie sterowanie.

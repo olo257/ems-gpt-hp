@@ -368,6 +368,19 @@ function renderStatus(s){
   const fitReasons={NO_FEATURE_VARIATION:"Brak zmienności wejść",RANK_OR_CONDITION:"Zależne wejścia / złe uwarunkowanie",NONPOSITIVE_CAPACITY:"Niedodatnia pojemność",NONPHYSICAL_COEFFICIENT:"Niefizyczny współczynnik",NONPOSITIVE_EXCHANGE_SCALE:"Niedodatnia skala wymiany",COMMON_PAIRS_INSUFFICIENT:"Za mało wspólnych par"};
   const fitText=r=>Object.entries(r?.fit_diagnostics||{}).map(([k,n])=>(fitReasons[k]||(k.startsWith("OUT_OF_BOUNDS_")?"Poza zakresem: "+k.slice(14).toLowerCase():k))+" ("+n+")").join(" · ")||"—";
   put("thermalFitDiagnostics",fitText(tr));
+  const delayRows=$("thermalDelayRows");
+  if(delayRows){
+    delayRows.replaceChildren();
+    const states={INSUFFICIENT_VALID_HISTORY:"Za mało par",COMMON_PAIRS_INSUFFICIENT:"Za mało wspólnych par",UNIDENTIFIABLE_PARAMETERS:"Parametry odrzucone",FIT_VALID:"Dopasowanie fizyczne",SELECTED_TRAINING_ONLY:"Wybrany na próbie uczącej"};
+    const entries=Array.isArray(tr.floor_delay_diagnostics)?tr.floor_delay_diagnostics:[];
+    for(const d of entries){
+      const row=document.createElement("tr");
+      for(const value of [fmt(d.floor_delay_h,1),fmt(d.warmup_quarters,0),fmt(d.training_pairs,0)+" / "+fmt(tr.thresholds?.training_pairs,0),fmt(d.common_training_pairs,0),states[d.state]||"—",fitText(d)]){
+        const cell=document.createElement("td");cell.textContent=value;row.append(cell);
+      }delayRows.append(row);
+    }
+    if(!entries.length){const row=document.createElement("tr"),cell=document.createElement("td");cell.colSpan=6;cell.textContent="Oczekiwanie na próbę pełnej siatki opóźnień.";row.append(cell);delayRows.append(row);}
+  }
   put("thermalLast",date(tr.finished_at_utc));put("thermalResult",thermalLabels[tr.status||th.state]||"—");
   put("physicalStatus",thermalLabels[tr.status||th.state]||label(run.physical_status));
   put("thermalSource",th.source?"Open-Meteo · satelita (W/m²)":"—");

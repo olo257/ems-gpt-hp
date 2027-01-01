@@ -21,7 +21,9 @@ FIREPLACE_CONTRACT = "THERMAL_INTERVAL_RC_FIREPLACE_V1"
 TWO_ZONE_CONTRACT = "THERMAL_TWO_ZONE_RC_V1"
 CONTRACTS = (CONTRACT, FIREPLACE_CONTRACT, TWO_ZONE_CONTRACT)
 DT = .25
-TAUS = (.5, 1., 2., 3., 4., 6.)
+TAUS = (.5, 1., 2., 3., 4., 6.)  # unchanged two-zone model grid
+HOUSE_TAUS = tuple(i / 2 for i in range(1, 13))
+HOUSE_ALGORITHM_REVISION = "HOUSE_DELAY_GRID_0_5H_V2"
 BURN_IN = 96  # maximum 24 h; four storage time constants per candidate
 MIN_TRAIN = 7 * 96
 HORIZONS = (6, 12, 24)
@@ -296,7 +298,10 @@ def evaluate(raw, radiation, end, days, minute_heat=None, *, fireplace=None):
     if enabled:data=[FIREPLACE_CONTRACT,fireplace.metadata(),data,profiles]
     out = {"contract":FIREPLACE_CONTRACT if enabled else CONTRACT,"research_only":True,"actuation":False,
            "status":"INSUFFICIENT_HISTORY","accepted":False,
-           "input_sha256":sha256(dump(data).encode()).hexdigest(),
+           "input_sha256":sha256(dump([HOUSE_ALGORITHM_REVISION,data]).encode()).hexdigest(),
+           "algorithm_revision":HOUSE_ALGORITHM_REVISION,
+           "candidate_floor_delays_h":list(HOUSE_TAUS),
+           "tested_floor_delays_h":[],"floor_delay_diagnostics":[],
            "window_start_utc":rows[0].start.isoformat() if rows else None,
            "window_end_utc":aware(end).isoformat(),"history_quarters":len(rows),
            "radiation_quarters":sum(v is not None for v in values),
@@ -330,26 +335,40 @@ def evaluate(raw, radiation, end, days, minute_heat=None, *, fireplace=None):
     # Candidates can have different warm-up lengths. Compare training errors
     # on exactly the same eligible pairs, not on easier/different samples.
     candidates=[]
-    for tau in TAUS:
+    diagnostics={}
+    for tau in HOUSE_TAUS:
         tracked = _track(rows,tau,inputs)
         forcing = [_forcing(r,v,t,profiles[i] if enabled else None) for i,(r,v,t) in enumerate(zip(rows,values,tracked))]
         pairs = {i:p for i in range(cut-1)
                  if (p:=_pair(rows[i],rows[i+1],forcing[i],forcing[i+1])) is not None}
         out["training_pairs"] = max(out["training_pairs"],len(pairs))
+        diagnostic={"floor_delay_h":tau,"warmup_quarters":min(BURN_IN,int(4*tau/DT)),
+                    "training_pairs":len(pairs),"common_training_pairs":0,
+                    "state":"INSUFFICIENT_VALID_HISTORY","fit_diagnostics":{}}
+        diagnostics[tau]=diagnostic
         if len(pairs) >= MIN_TRAIN:candidates.append((tau,forcing,pairs))
+    out["floor_delay_diagnostics"]=list(diagnostics.values())
     common=set.intersection(*(set(pairs) for _,_,pairs in candidates)) if candidates else set()
+    common_order=sorted(common)
     best=None
-    out["tested_floor_delays_h"]=[tau for tau,_,_ in candidates]
     for tau,forcing,pairs in candidates:
+        diagnostic=diagnostics[tau]
+        diagnostic["common_training_pairs"]=len(common)
         if len(common)<MIN_TRAIN:
             out["fit_diagnostics"]["COMMON_PAIRS_INSUFFICIENT"]=1
-            break
-        fit=_fit([pairs[i] for i in sorted(common)],tau,out["fit_diagnostics"])
+            diagnostic["state"]="COMMON_PAIRS_INSUFFICIENT"
+            continue
+        out["tested_floor_delays_h"].append(tau)
+        fit=_fit([pairs[i] for i in common_order],tau,diagnostic["fit_diagnostics"])
+        for k,v in diagnostic["fit_diagnostics"].items():
+            out["fit_diagnostics"][k]=out["fit_diagnostics"].get(k,0)+v
+        diagnostic["state"]="FIT_VALID" if fit is not None else "UNIDENTIFIABLE_PARAMETERS"
         if fit is not None and (best is None or fit[0] < best[0]):
             best=(*fit,forcing,len(common))
     if best is None:
         return {**out,"status":"INSUFFICIENT_VALID_HISTORY" if out["training_pairs"]<MIN_TRAIN else "UNIDENTIFIABLE_PARAMETERS"}
     _,p,cond,forcing,n=best
+    diagnostics[p["floor_delay_h"]]["state"]="SELECTED_TRAINING_ONLY"
     validation={str(h):_score(rows,forcing,cut,p,h) for h in HORIZONS}
     out.update(validation=validation,training_pairs=n,condition_number=cond)
     if enabled:

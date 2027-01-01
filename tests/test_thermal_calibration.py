@@ -7,7 +7,7 @@ from hashlib import sha256
 from types import SimpleNamespace
 from unittest.mock import Mock
 from ems_gpt_hp.thermal_radiation import parse, Satellite, ENDPOINT, MODEL
-from ems_gpt_hp.thermal_calibration import evaluate, heat_input, step, FireplaceSettings, FIREPLACE_CONTRACT, CONTRACT
+from ems_gpt_hp.thermal_calibration import evaluate, heat_input, step, FireplaceSettings, FIREPLACE_CONTRACT, CONTRACT, HOUSE_TAUS, HOUSE_ALGORITHM_REVISION
 from ems_gpt_hp.thermal_worker import ThermalWorker
 from ems_gpt_hp.learning_app import Status
 from ems_gpt_hp.weather_shadow import WeatherSettings
@@ -22,10 +22,10 @@ def payload(times, values, units='W/m²', offset=0):
                        'hourly':{'time':times,'shortwave_radiation':values}}).encode()
 
 
-def series(days=20, *, fireplace_gain=0., variable=False):
+def series(days=20, *, fireplace_gain=0., variable=False, tau=2.):
     # Synthetic consistency exercise, not measurements from user installation.
     # Independently integrate effective storage and room midpoint equations.
-    raw=[];rad={};forces=[];q=2.;room=22.;dt=.25;tau=2.
+    raw=[];rad={};forces=[];q=2.;room=22.;dt=.25
     for i in range(days*96):
         t=START+i*Q
         outdoor=1+3*math.sin(i/61)+2*math.cos(i/17)
@@ -87,6 +87,46 @@ class TestThermalModel(unittest.TestCase):
         for h in ('6','12','24'):
             self.assertGreaterEqual(r['validation'][h]['blocks'],2);self.assertLess(r['validation'][h]['rmse_c'],.001)
         self.assertFalse(r['actuation'])
+    def test_full_half_hour_grid_and_same_training_cohort(self):
+        for tau in HOUSE_TAUS:
+            with self.subTest(tau=tau):
+                raw,rad,end=series(tau=tau)
+                r=evaluate(raw,rad,end,40)
+                self.assertEqual(r['status'],'RESEARCH_ACCEPTED',r)
+                self.assertEqual(r['parameters']['floor_delay_h'],tau)
+                self.assertEqual(r['candidate_floor_delays_h'],list(HOUSE_TAUS))
+                self.assertEqual(r['tested_floor_delays_h'],list(HOUSE_TAUS))
+                self.assertEqual(r['algorithm_revision'],HOUSE_ALGORITHM_REVISION)
+                ds=r['floor_delay_diagnostics']
+                self.assertEqual([x['warmup_quarters'] for x in ds],list(range(8,97,8)))
+                self.assertEqual({x['common_training_pairs'] for x in ds},{r['training_pairs']})
+                self.assertEqual([x['floor_delay_h'] for x in ds if x['state']=='SELECTED_TRAINING_ONLY'],[tau])
+                self.assertFalse(r['actuation'])
+                self.assertEqual(r['thresholds'],dict(training_pairs=672,blocks_per_horizon=2,rmse_c=.5,max_abs_c=1.5,minimum_improvement_pct=10.))
+
+    def test_missing_input_excludes_long_warmups_without_relaxing_threshold(self):
+        raw=[dict(r) for r in self.raw]
+        for i in range(0,int(len(raw)*.8),32):
+            raw[i].update(mode='UNKNOWN',signed_water_proxy_kw=None)
+        r=evaluate(raw,self.rad,self.end,40)
+        ds=r['floor_delay_diagnostics']
+        self.assertEqual(len(ds),12)
+        self.assertGreaterEqual(ds[0]['training_pairs'],672)
+        self.assertEqual(ds[-1]['training_pairs'],0)
+        self.assertEqual(ds[-1]['state'],'INSUFFICIENT_VALID_HISTORY')
+        self.assertNotIn(6.,r['tested_floor_delays_h'])
+        self.assertTrue(all(x['training_pairs']>=672 for x in ds if x['floor_delay_h'] in r['tested_floor_delays_h']))
+        self.assertTrue(all(a['training_pairs']>=b['training_pairs'] for a,b in zip(ds,ds[1:])))
+
+    def test_rejected_candidates_publish_diagnostics_not_coefficients(self):
+        r=evaluate(self.raw,{t:(0,'a'*64) for t in self.rad},self.end,40)
+        self.assertEqual(r['status'],'UNIDENTIFIABLE_PARAMETERS')
+        self.assertIsNone(r['parameters'])
+        self.assertEqual(r['fit_diagnostics']['NO_FEATURE_VARIATION'],12)
+        for d in r['floor_delay_diagnostics']:
+            self.assertEqual(d['fit_diagnostics'],{'NO_FEATURE_VARIATION':1})
+            self.assertNotIn('parameters',d)
+
     def test_missing_radiation_remains_missing(self):
         r=evaluate(self.raw,{},self.end,40);self.assertEqual(r['status'],'MISSING_RADIATION');self.assertIsNone(r['parameters'])
     def test_no_holdout_tuning_and_reject_bad_room(self):
@@ -234,6 +274,23 @@ class TestWorker(unittest.TestCase):
             self.assertEqual(status.get()["thermal_calibration"]["state"],"IDLE")
         self.assertEqual(len(set(scopes)),3)
 
+    def test_new_algorithm_revision_runs_once_even_if_recent_old_report(self):
+        opts=SimpleNamespace(thermal_calibration_enabled=True,weather=WeatherSettings(),history_days=40,learning_interval_hours=24,entities={"room":"sensor.room","outdoor":"sensor.outdoor"},shared_temperature_from=None)
+        at=START
+        history=Mock();history.quarters.return_value=[]
+        store=Mock();store.radiation.return_value={};store.minute_circuit.return_value={}
+        latest={"finished_at_utc":START.isoformat(),"status":"UNIDENTIFIABLE_PARAMETERS","accepted":False}
+        store.latest.side_effect=lambda *a,**kw: None if kw.get('accepted') else latest
+        def append(scope,report,at):
+            latest.update(report,finished_at_utc=at.isoformat())
+        store.append_run.side_effect=append
+        provider=Mock();provider.fetch.return_value={}
+        status=Status();status.update(database='CONNECTED')
+        w=ThermalWorker(opts,history,store,status,threading.Event(),provider=provider,clock=lambda:at)
+        w.tick();store.append_run.assert_called_once()
+        self.assertEqual(latest['algorithm_revision'],HOUSE_ALGORITHM_REVISION)
+        at+=timedelta(minutes=15);w.tick();store.append_run.assert_called_once()
+
     def test_option_and_stale_status(self):
         from test_learning_app import options
         self.assertFalse(options().thermal_calibration_enabled)
@@ -253,7 +310,7 @@ class TestRadiationGapRetry(unittest.TestCase):
         values={start+i*Q:(10,900,"a"*64) for i in range(int((end-start)/Q)) if start+i*Q!=missing}
         history=Mock();history.quarters.return_value=[]
         store=Mock();store.radiation.side_effect=lambda site,lo,hi,**kw:{t:v for t,v in values.items() if lo<=t<hi}
-        store.latest.return_value={"finished_at_utc":START.isoformat(),"status":"RESEARCH_ACCEPTED"}
+        store.latest.return_value={"finished_at_utc":START.isoformat(),"status":"RESEARCH_ACCEPTED","algorithm_revision":HOUSE_ALGORITHM_REVISION}
         store.append_radiation.side_effect=lambda site,rows,received:values.update(rows)
         provider=Mock();provider.fetch.side_effect=[{}, {missing:(20,900,"b"*64),end:(40,900,"c"*64)}]
         status=Status();status.update(database="CONNECTED")

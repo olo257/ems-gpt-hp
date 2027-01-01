@@ -4,7 +4,7 @@ from hashlib import sha256
 import json
 from .learning_data import aware, quarter_at, sqltime
 from .thermal_radiation import Satellite, SOURCE, GRACE, site_key
-from .thermal_calibration import evaluate, CONTRACT, CONTRACTS, FIREPLACE_CONTRACT, retry_probe_due, retry_data_ready, usable_input_stamps
+from .thermal_calibration import evaluate, CONTRACT, CONTRACTS, FIREPLACE_CONTRACT, HOUSE_ALGORITHM_REVISION, retry_probe_due, retry_data_ready, usable_input_stamps
 from .weather_shadow import dump, now
 
 RADIATION="ems_gpt_hp_thermal_radiation_15"
@@ -164,7 +164,8 @@ class ThermalWorker:
             accepted=self.store.latest(scope,accepted=True,contract=contract)
             # Run immediately on first enable, then at the configured learning cadence.
             # A new backfill allows a retry after 6h without replaying on each quarter.
-            due=(latest is None or at-aware(latest["finished_at_utc"])>=timedelta(hours=self.opts.learning_interval_hours))
+            due=(latest is None or latest.get("algorithm_revision")!=HOUSE_ALGORITHM_REVISION or
+                 at-aware(latest["finished_at_utc"])>=timedelta(hours=self.opts.learning_interval_hours))
             retry=(self.last_imported>0 and (self.last_attempt is None or at-self.last_attempt>=timedelta(hours=6)))
             probe=retry_probe_due(latest,at,self.last_probe)
             if (due or retry or probe) and (self.last_attempt is None or at-self.last_attempt>=timedelta(minutes=15)):
