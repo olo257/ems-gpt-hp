@@ -230,61 +230,92 @@
 
     <section id="houseReference" class="page hidden">
       <article class="card ref-v2-overview">
-        <div class="card-head"><div><h2>Bilans cieplny domu i garażu</h2><p id="refV2PreviewStatus" role="status">Oczekiwanie na porównywalne pomiary.</p></div><span class="pill learning">Shadow · bez sterowania</span></div>
-        <p id="houseLiveStamp" class="house-stamp">Odczyt HA: —</p>
-        <p id="houseModelStamp" class="house-stamp model">Model: brak wspólnego kwadransa</p>
-        <svg id="houseDiagram" class="house-diagram" viewBox="0 0 420 385" role="img" aria-labelledby="houseDiagramTitle houseDiagramDesc">
-          <title id="houseDiagramTitle">Dom i garaż — bilans mocy cieplnej</title>
-          <desc id="houseDiagramDesc">Stany HA i model z ostatniego wspólnego kwadransa. Wartości mocy w kW, dodatni znak strat oznacza odpływ na zewnątrz, a wymiany przepływ z domu do garażu.</desc>
-          <defs>
-            <marker id="houseLossArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" class="fill-loss"/></marker>
-            <marker id="houseExchangeArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" class="fill-exchange"/></marker>
-            <marker id="houseCoArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" class="fill-co"/></marker>
-          </defs>
-          <text x="210" y="17" class="diagram-label" text-anchor="middle">Ogród · <tspan id="houseOutdoorC">—</tspan> · wiatr <tspan id="houseWind">—</tspan></text>
-          <text x="102" y="38" class="diagram-label loss" text-anchor="middle">Strata domu</text>
-          <text x="102" y="52" class="diagram-power loss" text-anchor="middle" id="houseHomeLossNow">—</text>
-          <text x="102" y="65" class="diagram-small" text-anchor="middle">Model: <tspan id="houseHomeLossModel">—</tspan></text>
-          <text x="317" y="38" class="diagram-label loss" text-anchor="middle">Strata garażu</text>
-          <text x="317" y="52" class="diagram-power loss" text-anchor="middle" id="houseGarageLossNow">—</text>
-          <text x="317" y="65" class="diagram-small" text-anchor="middle">Model: <tspan id="houseGarageLossModel">—</tspan></text>
-          <path d="M15 120L111 72L207 120V236H15Z" class="building home-building"/>
-          <path d="M213 134L309 87L405 134V236H213Z" class="building garage-building"/>
-          <path id="houseHomeLossPath" d="M55 100L38 78" class="flow loss-flow"/>
-          <path id="houseGarageLossPath" d="M364 116L390 82" class="flow loss-flow"/>
-          <text x="111" y="125" class="diagram-title" text-anchor="middle">DOM · 90 m²</text>
-          <text x="309" y="139" class="diagram-title" text-anchor="middle">GARAŻ · 30 m²</text>
-          <text x="111" y="150" class="diagram-temp home-temp" text-anchor="middle" id="houseHomeNow">—</text>
-          <text x="309" y="164" class="diagram-temp garage-temp" text-anchor="middle" id="houseGarageNow">—</text>
-          <text x="111" y="169" class="diagram-label" text-anchor="middle">Model: <tspan id="houseHomeModel">—</tspan></text>
-          <text x="309" y="183" class="diagram-label" text-anchor="middle">Model: <tspan id="houseGarageModel">—</tspan></text>
-          <path d="M38 211C25 201 37 194 36 183C51 192 55 205 44 211Z" class="fill-exchange"/>
-          <path d="M38 211C33 205 38 201 40 197C47 205 43 210 41 211Z" fill="#ffd47a"/>
-          <text x="62" y="201" class="diagram-small">Kominek*</text>
-          <text x="62" y="215" class="diagram-power" id="houseFireplace">—</text>
-          <text x="210" y="195" class="diagram-small exchange" text-anchor="middle">Wymiana ciepła</text>
-          <path id="houseExchangePath" d="M164 208H256" class="flow exchange-flow"/>
-          <text x="210" y="222" class="diagram-power exchange" text-anchor="middle" id="houseExchangeNow">—</text>
-          <text x="210" y="233" class="diagram-small" text-anchor="middle">Model: <tspan id="houseExchangeModel">—</tspan></text>
-          <path id="houseHomeCoPath" d="M171 298V284H111V237" class="flow co-flow"/>
-          <path id="houseGarageCoPath" d="M249 298V284H309V237" class="flow co-flow"/>
-          <text x="63" y="260" class="diagram-small" text-anchor="middle">Podłoga · model</text>
-          <text x="63" y="275" class="diagram-power co" id="houseHomeCo" text-anchor="middle">—</text>
-          <text x="358" y="260" class="diagram-small" text-anchor="middle">Podłoga · model</text>
-          <text x="358" y="275" class="diagram-power co" id="houseGarageCo" text-anchor="middle">—</text>
-          <rect x="99" y="298" width="222" height="79" rx="8" class="hp-building"/>
-          <text x="210" y="315" class="diagram-title" text-anchor="middle">Panasonic Aquarea · 7 kW</text>
-          <text x="210" y="332" class="diagram-label" text-anchor="middle">Obieg HP teraz</text>
-          <text x="210" y="350" class="diagram-temp home-temp" text-anchor="middle" id="houseCircuitNow">—</text>
-          <text x="210" y="366" class="diagram-small" text-anchor="middle">Obieg w kw.: <tspan id="houseCircuitModel">—</tspan></text>
+        <div class="card-head"><div><h2>Bilans cieplny czterech stref</h2></div><span class="pill learning">Shadow · bez sterowania</span></div>
+        <p id="zoneLiveStamp" class="house-stamp">Odczyt HA: —</p>
+        <p id="zoneModelStamp" class="house-stamp model">Kalibracja: —</p>
+        <svg id="houseDiagram" class="house-diagram multizone-diagram" viewBox="0 0 420 340" role="img" aria-labelledby="zoneDiagramTitle">
+          <title id="zoneDiagramTitle">Czterostrefowy model fizyczny domu i garażu</title>
+          <defs><marker id="zoneArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" class="fill-loss"/></marker></defs>
+          <rect x="4" y="4" width="412" height="32" rx="8" class="hp-building"/>
+          <text x="210" y="24" class="diagram-label" text-anchor="middle">Otoczenie · <tspan id="zoneOutdoor">—</tspan></text>
+
+          <path d="M54 61V38" id="zoneLossPath0" class="flow loss-flow"/>
+          <text x="59" y="48" class="diagram-small loss" id="zoneLoss0">—</text>
+          <rect x="4" y="62" width="100" height="115" rx="7" class="zone-box zone-day"/>
+          <text x="54" y="80" text-anchor="middle" class="diagram-title">Dzienna</text>
+          <text x="54" y="96" text-anchor="middle" class="diagram-small" id="zoneGeometry0">—</text>
+          <text x="54" y="118" text-anchor="middle" class="diagram-temp" id="zoneActual0">—</text>
+          <text x="54" y="135" text-anchor="middle" class="diagram-small">Model: <tspan id="zonePred0">—</tspan></text>
+          <text x="54" y="152" text-anchor="middle" class="diagram-small">Reszta bilansu</text>
+          <text x="54" y="166" text-anchor="middle" class="diagram-small" id="zoneResidual0">—</text>
+          <path d="M54 195V178" class="flow co-flow" id="zoneCoPath0"/>
+          <rect x="4" y="195" width="100" height="34" rx="6" class="zone-floor"/>
+          <text x="54" y="208" text-anchor="middle" class="diagram-small">Posadzka</text>
+          <text x="54" y="222" text-anchor="middle" class="diagram-power co" id="zoneCo0">—</text>
+          <path d="M54 256V230" class="flow co-flow"/>
+
+          <path d="M158 61V38" id="zoneLossPath1" class="flow loss-flow"/>
+          <text x="163" y="48" class="diagram-small loss" id="zoneLoss1">—</text>
+          <rect x="108" y="62" width="100" height="115" rx="7" class="zone-box zone-rooms"/>
+          <text x="158" y="80" text-anchor="middle" class="diagram-title">Pokoje</text>
+          <text x="158" y="96" text-anchor="middle" class="diagram-small" id="zoneGeometry1">—</text>
+          <text x="158" y="118" text-anchor="middle" class="diagram-temp" id="zoneActual1">—</text>
+          <text x="158" y="135" text-anchor="middle" class="diagram-small">Model: <tspan id="zonePred1">—</tspan></text>
+          <text x="158" y="152" text-anchor="middle" class="diagram-small">Reszta bilansu</text>
+          <text x="158" y="166" text-anchor="middle" class="diagram-small" id="zoneResidual1">—</text>
+          <path d="M158 195V178" class="flow co-flow" id="zoneCoPath1"/>
+          <rect x="108" y="195" width="100" height="34" rx="6" class="zone-floor"/>
+          <text x="158" y="208" text-anchor="middle" class="diagram-small">Posadzka</text>
+          <text x="158" y="222" text-anchor="middle" class="diagram-power co" id="zoneCo1">—</text>
+          <path d="M158 256V230" class="flow co-flow"/>
+
+          <path d="M262 61V38" id="zoneLossPath2" class="flow loss-flow"/>
+          <text x="267" y="48" class="diagram-small loss" id="zoneLoss2">—</text>
+          <rect x="212" y="62" width="100" height="115" rx="7" class="zone-box zone-other"/>
+          <text x="262" y="80" text-anchor="middle" class="diagram-title">Pozostałe</text>
+          <text x="262" y="96" text-anchor="middle" class="diagram-small" id="zoneGeometry2">—</text>
+          <text x="262" y="118" text-anchor="middle" class="diagram-temp" id="zoneActual2">—</text>
+          <text x="262" y="135" text-anchor="middle" class="diagram-small">Model: <tspan id="zonePred2">—</tspan></text>
+          <text x="262" y="152" text-anchor="middle" class="diagram-small">Reszta bilansu</text>
+          <text x="262" y="166" text-anchor="middle" class="diagram-small" id="zoneResidual2">—</text>
+          <path d="M262 195V178" class="flow co-flow" id="zoneCoPath2"/>
+          <rect x="212" y="195" width="100" height="34" rx="6" class="zone-floor"/>
+          <text x="262" y="208" text-anchor="middle" class="diagram-small">Posadzka</text>
+          <text x="262" y="222" text-anchor="middle" class="diagram-power co" id="zoneCo2">—</text>
+          <path d="M262 256V230" class="flow co-flow"/>
+
+          <path d="M366 61V38" id="zoneLossPath3" class="flow loss-flow"/>
+          <text x="371" y="48" class="diagram-small loss" id="zoneLoss3">—</text>
+          <rect x="316" y="62" width="100" height="115" rx="7" class="zone-box zone-garage"/>
+          <text x="366" y="80" text-anchor="middle" class="diagram-title">Garaż</text>
+          <text x="366" y="96" text-anchor="middle" class="diagram-small" id="zoneGeometry3">—</text>
+          <text x="366" y="118" text-anchor="middle" class="diagram-temp" id="zoneActual3">—</text>
+          <text x="366" y="135" text-anchor="middle" class="diagram-small">Model: <tspan id="zonePred3">—</tspan></text>
+          <text x="366" y="152" text-anchor="middle" class="diagram-small">Reszta bilansu</text>
+          <text x="366" y="166" text-anchor="middle" class="diagram-small" id="zoneResidual3">—</text>
+          <path d="M366 195V178" class="flow co-flow" id="zoneCoPath3"/>
+          <rect x="316" y="195" width="100" height="34" rx="6" class="zone-floor"/>
+          <text x="366" y="208" text-anchor="middle" class="diagram-small">Posadzka</text>
+          <text x="366" y="222" text-anchor="middle" class="diagram-power co" id="zoneCo3">—</text>
+          <path d="M366 256V230" class="flow co-flow"/>
+
+          <path d="M54 256H366 M210 256V277" class="flow co-flow"/>
+          <text x="210" y="249" text-anchor="middle" class="diagram-small">Wspólne zasilanie CO</text>
+          <rect x="110" y="277" width="200" height="46" rx="8" class="hp-building"/>
+          <text x="210" y="293" class="diagram-title" text-anchor="middle">Panasonic Aquarea · 7 kW</text>
+          <text x="210" y="310" class="diagram-temp" text-anchor="middle" id="zoneCircuit">—</text>
         </svg>
-        <p id="houseLiveSource" class="footnote">Moc obiegu HP: —</p>
-        <p class="footnote">Straty i wymiana „teraz” to estymacje z aktualnych stanów HA i stałych parametrów modelu (nie ciepłomierze). Strzałki zmieniają kierunek ze znakiem; dla zera lub braku danych nie mają grotu. Moc podłogi jest opóźnioną mocą modelową, nie pomiarem osobnych obiegów (założenie 90/10%). *Kominek: założenie harmonogramu, nie czujnik.</p>
-        <details><summary>Bilans modelu w ostatnim wspólnym kwadransie</summary><dl class="stats">
-          <div><dt>Podłoga łącznie</dt><dd id="houseFloorModel">—</dd></div>
-          <div><dt>Zyski słoneczne dom / garaż</dt><dd id="houseSolarModel">—</dd></div>
-          <div><dt>Zyski wewnętrzne dom / garaż</dt><dd id="houseInternalModel">—</dd></div>
-        </dl></details>
+        <p class="footnote">Temperatura HA jest bieżąca; model, straty i moc posadzki pochodzą z ostatniego porównanego kwadransa. Reszta bilansu to estymacja dodatkowych zysków/strat, nie pomiar kominka ani okna. Strefę dzienną reprezentują salon i jadalnia; pozostałe pomieszczenia – czujnik łazienki. Pokoje są ważone powierzchnią.</p>
+        <div class="analysis-table-wrap"><table class="analysis-table"><thead><tr><th>Strefa / czujnik</th><th>Temperatura HA</th><th>Bezpośrednie kwadranse</th></tr></thead><tbody id="zoneSensorRows"></tbody></table></div>
+        <h3>Kalibracja czterostrefowa</h3>
+        <p id="zoneTraining">—</p><p id="zoneEvent">—</p>
+        <div class="analysis-table-wrap"><table class="analysis-table"><thead><tr><th>Horyzont</th><th>Strefa</th><th>Bloki</th><th>RMSE (°C)</th><th>Max (°C)</th><th>RMSE persistence</th></tr></thead><tbody id="zoneValidationRows"></tbody></table></div>
+        <details><summary>Geometria, parametry i odzysk danych</summary>
+          <div class="analysis-table-wrap"><table class="analysis-table"><thead><tr><th>Strefa</th><th>Pojemność kWh/K</th><th>Straty kW/K</th><th>Udział CO</th></tr></thead><tbody id="zoneParameterRows"></tbody></table></div>
+          <p id="zoneFireComparison">—</p>
+          <div class="analysis-table-wrap"><table class="analysis-table"><thead><tr><th>Dzień lokalny</th><th>Komplet temperatur</th><th>Komplet wejść</th></tr></thead><tbody id="zoneDayRows"></tbody></table></div>
+        </details>
+        <details open><summary>Dotychczasowy model referencyjny domu i garażu</summary><p id="refV2PreviewStatus" role="status">Oczekiwanie na porównywalne pomiary.</p>
         <h3>Porównanie temperatur w tym samym kwadransie</h3>
         <div class="ref-v2-zones">
           <div class="ref-v2-zone home"><h3>Dom · 90 m²</h3><div class="ref-v2-readings"><div><span>Pomiar</span><strong id="refHomeActual">—</strong></div><div><span>Model</span><strong id="refHomeModel">—</strong></div></div><div class="ref-v2-delta"><span>Pomiar − model</span><strong id="refHomeDelta">—</strong></div></div>
@@ -297,6 +328,7 @@
         <h3>Odchylenia (°C)</h3><div class="legend"><span><i class="teal"></i> Dom</span><span><i class="amber"></i> Garaż</span></div><canvas id="refDeltaChart" aria-label="Różnica temperatury zmierzonej i modelowej domu oraz garażu"></canvas>
         <p class="footnote">Dodatnie odchylenie: cieplej niż w modelu. Ujemne: chłodniej. Symulacja warunkowa na najnowszym spójnym odcinku do 24 h; zaczyna się od jednego pomiaru, nie jest prognozą wyprzedzającą. Luki nie są uzupełniane.</p>
         <details><summary>Ostatnie porównania kwadransów</summary><div class="analysis-table-wrap" tabindex="0"><table class="analysis-table"><thead><tr><th>Kwadrans</th><th>Dom pom. / model (°C)</th><th>Δ domu (°C)</th><th>Garaż pom. / model (°C)</th><th>Δ garażu (°C)</th></tr></thead><tbody id="refPreviewRows"></tbody></table></div></details>
+        </details>
       </article>
       <article class="card"><h2>Model referencyjny domu · shadow</h2>
         <p>Stała hipoteza dwustrefowa, nie zaakceptowana kalibracja. Porównanie na nowych pomiarach po 01.01.2027, niezależnie od automatycznych modeli domu i garażu.</p>
@@ -393,7 +425,7 @@
         </dl>
         <h3>Kwalifikacja danych B, C i C+ według dni UTC</h3>
         <p id="qualificationStatus" role="status">Oczekiwanie na audyt.</p>
-        <div class="analysis-table-wrap" tabindex="0"><table class="analysis-table"><thead><tr><th>Dzień UTC</th><th>Emisje / ±3 h / dojrzałe</th><th>B · etykiety, emisja → decyzja</th><th>C · etykiety, emisja → decyzja</th><th>C+ · etykiety, emisja → decyzja</th><th>Odrzucone próby</th></tr></thead><tbody id="qualificationRows"></tbody></table></div>
+        <div class="analysis-table-wrap" tabindex="0"><table class="analysis-table"><thead><tr><th>Dzień lokalny</th><th>Emisje / ±3 h / dojrzałe</th><th>B · etykiety, emisja → decyzja</th><th>C · etykiety, emisja → decyzja</th><th>C+ · etykiety, emisja → decyzja</th><th>Odrzucone próby</th></tr></thead><tbody id="qualificationRows"></tbody></table></div>
         <p class="footnote">Jedna zakwalifikowana emisja na rzeczywisty dzień UTC dla każdego modelu; czasy emisji i decyzji pokazano lokalnie. Brak danych nie jest zerem. Liczby etykiet mogą obejmować nakładające się horyzonty; progi uczenia i walidacji pozostają bez zmian.</p>
         <p class="footnote">MAE — średni błąd bezwzględny EE w jednym kwadransie. B dopasowany i C dopasowany to modele odniesienia uczone na tej samej próbie co odpowiedni model rozszerzony. Porównania tylko z późniejszymi pomiarami; okna emisji mogą się nakładać, więc liczniki par nie są liczbą unikalnych kwadransów. Brak danych nie jest zerem. Bez sterowania.</p>
       </article>

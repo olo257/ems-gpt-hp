@@ -1,3 +1,9 @@
+## 0.5.51
+
+- Czterostrefowy model cieplny shadow, wyłącznie bezpośrednia historia temperatur Core; geometria konfigurowalna, wspólne opóźnienie podłogi, symetryczne straty wymiany, szacowany podział CO. Dotychczasowy model pozostaje niezależny.
+- Progi 672 par, 2 bloki / horyzont 6/12/24 h, RMSE 0,5°C, max 1,5°C, poprawa 10% bez zmian; wszystkie cztery strefy muszą spełnić. Brak aktuacji i zmian prognoz A/B/C/C+.
+- Widok Dom: cztery strefy z pomiarem, modelem, mocą strat/posadzki i resztą bilansu.
+
 ## 0.5.50
 
 - Kalibracja domu: regresja najmniejszych kwadratów z dotychczasowymi granicami fizycznymi; porównanie błędu uczącego z regresją bez ograniczeń, diagnostyka aktywnych granic, kroku temperatury i opóźnień promieniowania. Bez obniżania progów walidacji.

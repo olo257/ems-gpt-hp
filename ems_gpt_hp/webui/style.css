@@ -117,3 +117,10 @@
 .house-diagram .building{stroke-width:1.6;fill:var(--bg)}.house-diagram .home-building{stroke:var(--teal)}.house-diagram .garage-building{stroke:var(--blue)}.house-diagram .hp-building{fill:var(--bg);stroke:var(--blue);stroke-width:1.5}
 .house-diagram .flow{stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round;fill:none}.house-diagram .loss-flow{stroke:var(--heat-loss)}.house-diagram .exchange-flow{stroke:var(--amber)}.house-diagram .co-flow{stroke:var(--teal);stroke-dasharray:4 3}.house-diagram .fill-loss{fill:var(--heat-loss)}.house-diagram .fill-exchange{fill:var(--amber)}.house-diagram .fill-co{fill:var(--teal)}.house-diagram .flow[data-flow="unknown"]{opacity:.25;stroke-dasharray:3 4}.house-diagram .flow[data-flow="zero"]{opacity:.45}
 @media(prefers-color-scheme:light){.house-diagram{--heat-loss:#b04432}}
+
+.multizone-diagram .zone-box { stroke-width:1; }
+.multizone-diagram .zone-day { fill:#d977061b;stroke:#d97706; }
+.multizone-diagram .zone-rooms { fill:#16a34a15;stroke:#16a34a; }
+.multizone-diagram .zone-other { fill:#0ea5e919;stroke:#0ea5e9; }
+.multizone-diagram .zone-garage { fill:#64748b22;stroke:#64748b; }
+.multizone-diagram .zone-floor { fill:#ef44441c;stroke:#ef4444; }

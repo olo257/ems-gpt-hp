@@ -177,7 +177,7 @@ def daily_rows(rows,zone):
     return result
 
 class OperationPower:
-    def __init__(self,token,mapping,*,request=None,state_reader=None,archive=None,garage_temperature_entity=None):
+    def __init__(self,token,mapping,*,request=None,state_reader=None,archive=None,garage_temperature_entity=None,multizone=None):
         # Runtime imports preserve pure tests without HA dependencies.
         if request is None:
             from .recorder_recovery import request_json
@@ -186,7 +186,7 @@ class OperationPower:
             from .learning_data import get_states
             state_reader=get_states
         self.request,self.state_reader,self.token=request,state_reader,token
-        self.mapping=dict(mapping);self.garage_temperature_entity=garage_temperature_entity
+        self.mapping=dict(mapping);self.garage_temperature_entity=garage_temperature_entity;self.multizone=multizone
         self.cache={};self.lock=Lock();self.live_lock=Lock();self.archive=archive
         self.current_at=None;self.current={};self.instant_value=None
 
@@ -197,6 +197,7 @@ class OperationPower:
                 current={}
                 try:
                     extras=INSTANT_EXTRA+((self.garage_temperature_entity,) if self.garage_temperature_entity else ())
+                    if self.multizone and self.multizone.enabled:extras+=self.multizone.extra
                     states=self.state_reader(self.token,self.mapping,extra_entities=extras)
                     by_id={s["entity_id"]:s for s in states}
                     for key,eid in CHANNELS.items():
@@ -211,6 +212,21 @@ class OperationPower:
                     if self.garage_temperature_entity:
                         try:instant["house"]=house_observation(states,self.mapping,self.garage_temperature_entity,instant,at)
                         except Exception:pass  # visualisation failure does not invalidate HP power
+                    if self.multizone and self.multizone.enabled:
+                        try:
+                            from .multizone import zone_values,SENSORS
+                            ids=self.multizone.ids(self.mapping["room"],self.garage_temperature_entity)
+                            def temp(e):
+                                s=by_id.get(e,{})
+                                if s.get("attributes",{}).get("unit_of_measurement")!="°C":return None
+                                v=float(s["state"])
+                                return v if isfinite(v) and -5<=v<=55 else None
+                            vals=[]
+                            for e in ids:
+                                try:vals.append(temp(e))
+                                except (TypeError,KeyError,ValueError,OverflowError):vals.append(None)
+                            instant["zone_temperatures"]={"sensors":dict(zip(SENSORS,vals)),"zones":zone_values(vals,self.multizone.room_areas)}
+                        except Exception:pass
                 self.current=current;self.instant_value=instant;self.current_at=at
             return dict(self.current),dict(self.instant_value),self.current_at
 
