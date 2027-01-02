@@ -15,6 +15,13 @@ class MultiZoneTests(unittest.TestCase):
         self.assertAlmostEqual(sum(v["volume_m3"] for v in z.metadata().values()),443.)
         self.assertAlmostEqual(zone_values([24,26,18,23,22,23,16],z.room_areas)[1],(18*11.5+23*11.5+22*13.8)/36.8)
         with self.assertRaises(ValueError):ZoneSettings.load({"thermal_multizone_enabled":True})
+    def test_labels_are_optional_validated_and_not_geometry(self):
+        plain=ZoneSettings.load({})
+        labelled=ZoneSettings.load({"thermal_zone_labels_json":'{"room1":"Study","bath":"Small bathroom"}'})
+        self.assertEqual(dict(labelled.labels),{"room1":"Study","bath":"Small bathroom"})
+        self.assertEqual(plain.metadata(),labelled.metadata())
+        for raw in ('[]','{"unknown":"Room"}','{"room1":""}','{"room1":12}'):
+            with self.assertRaises(ValueError):ZoneSettings.load({"thermal_zone_labels_json":raw})
     def test_floor_delay_resets_and_retains_signed_energy(self):
         v=track([2.]*20+[None]+[-2.]*20,.5)
         self.assertEqual(v[10],2.)

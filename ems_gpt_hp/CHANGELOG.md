@@ -1,3 +1,8 @@
+## 0.5.53
+
+- Nazwy pomieszczeń: jawna konfiguracja etykiet w opcjach lokalnych, prawidłowy odczyt friendly_name z HASS jako alternatywa; bez utrwalania nazw w historii.
+- Audyt czterech stref: zakres kwalifikacji garażu od potwierdzonego cutover, niezależna diagnostyka aktualnego pokrycia dziennego, rozróżnienie bieżących temperatur od wejść ostatniej kalibracji. Parametry i kontrakt kalibracji nie zmieniają progów; zakres archiwum uwzględnia cutover. Brak zmian prognoz, SQL i sterowania.
+
 ## 0.5.52
 
 - Dom: aktualna geometria, stare dane dwustrefowe schowane jako archiwalne; osobne bieżące pomiary i wspólny kwadrans walidacji. Odrzucony kandydat nie zasila schematu mocy.

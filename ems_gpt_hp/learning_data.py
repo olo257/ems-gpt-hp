@@ -88,7 +88,7 @@ def get_states(token,mapping,*,skip=frozenset(),extra_entities=()):
     template=("{% set ns = namespace(rows=[]) %}{% for eid in "+ids+
         " %}{% set s = states[eid] %}{% if s is defined and s is not none %}"
         "{% set ns.rows = ns.rows + [{'entity_id':eid,'state':s.state,"
-        "'attributes':{'unit_of_measurement':s.attributes.get('unit_of_measurement')},"
+        "'attributes':{'unit_of_measurement':s.attributes.get('unit_of_measurement'),'friendly_name':s.attributes.get('friendly_name')},"
         "'last_reported':s.last_reported.isoformat(),'last_updated':s.last_updated.isoformat()}] %}"
         "{% endif %}{% endfor %}{{ ns.rows | to_json }}")
     request=urllib.request.Request(HA_STATE_URL,headers={"Authorization":"Bearer "+token,

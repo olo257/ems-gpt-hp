@@ -38,6 +38,7 @@ class ZoneSettings:
     extra:tuple=()
     geometry:tuple=DEFAULT_GEOMETRY
     room_areas:tuple=(12.,12.,12.)
+    labels:tuple=()
 
     @classmethod
     def load(cls, raw):
@@ -56,7 +57,13 @@ class ZoneSettings:
             any(type(v) not in (int,float) or not isfinite(v) or v<=0 for v in areas) or
             abs(sum(areas)-config[1][0])>.01):
             raise ValueError("three room areas must sum to room-zone floor area")
-        return cls(enabled,ids,tuple(tuple(float(v) for v in p) for p in config),tuple(float(v) for v in areas))
+        labels=json.loads(raw.get("thermal_zone_labels_json","{}"))
+        if (not isinstance(labels,dict) or not set(labels)<=set(SENSORS) or
+                any(not isinstance(v,str) or not v.strip() or len(v)>80 or
+                    any(ord(c)<32 for c in v) for v in labels.values())):
+            raise ValueError("zone labels: known sensor roles and nonempty text up to 80 chars")
+        return cls(enabled,ids,tuple(tuple(float(v) for v in p) for p in config),
+                   tuple(float(v) for v in areas),tuple((k,v.strip()) for k,v in labels.items()))
 
     def ids(self,room,garage):
         ids=(room,*self.extra,garage)

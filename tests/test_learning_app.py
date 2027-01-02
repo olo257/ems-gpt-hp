@@ -207,6 +207,7 @@ class TestSnapshot(unittest.TestCase):
             tpl=json.loads(req.data)["template"]
             self.assertIn("last_reported.isoformat()",tpl)
             self.assertIn("states[eid]",tpl)
+            self.assertIn("friendly_name",tpl)
             for eid in MAPPING.values():self.assertIn(eid,tpl)
             self.assertNotIn("services",req.full_url)
             self.assertNotIn("call_service",tpl)

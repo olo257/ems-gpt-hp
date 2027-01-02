@@ -1,5 +1,6 @@
 """Isolated optional reader/calibrator, uses existing append-only thermal archive."""
 from datetime import timedelta
+from zoneinfo import ZoneInfo
 from hashlib import sha256
 from .learning_data import aware,quarter_at
 from .multizone import CONTRACT,REVISION,read_temperatures,evaluate_zones,SENSORS
@@ -15,7 +16,7 @@ class MultiZoneWorker:
 
     def tick(self):
         opts=self.opts;settings=opts.multizone
-        state={"research_only":True,"actuation":False,"geometry":settings.metadata(),"checked_at_utc":self.clock()}
+        state={"research_only":True,"actuation":False,"geometry":settings.metadata(),"sensor_labels":dict(settings.labels),"checked_at_utc":self.clock()}
         if not (settings.enabled and opts.shared_temperature_from and opts.garage.enabled):
             self.status.update(multizone={**state,"state":"DISABLED"});return
         if self.status.get()["database"]!="CONNECTED":
@@ -29,7 +30,19 @@ class MultiZoneWorker:
             detector_start=detector_end-timedelta(hours=HISTORY_HOURS)-LOOKBACK*SLOT
             all_measurements=read_temperatures(self.history.connection,ids,min(start,detector_start),max(end,detector_end))
             state["fireplace_detection"]=detect_fireplace(all_measurements,ids,settings,detector_end)
-            measurements={t:r for t,r in all_measurements.items() if start<=t<end}
+            # Raw Core rows may predate installation of a moved sensor;
+            # never mistake its old location for garage temperature. Labels
+            # are presentation-only and excluded from the calibration scope.
+            garage_from=aware(opts.garage.from_utc)
+            state["garage_from_utc"]=garage_from.isoformat()
+            state["qualification_end_utc"]=end.isoformat()
+            measurements={t:{e:v for e,v in r.items() if e!=ids[-1] or t>=garage_from}
+                          for t,r in all_measurements.items() if start<=t<end}
+            daily={}
+            for t,values in measurements.items():
+                day=t.astimezone(ZoneInfo(opts.timezone)).date().isoformat()
+                daily[day]=daily.get(day,0)+int(all(e in values for e in ids))
+            state["daily_complete_temperatures"]=daily
             complete=sum(all(e in x for e in ids) for x in measurements.values())
             coverage={k:sum(e in x for x in measurements.values()) for k,e in zip(SENSORS,ids)}
             state.update(complete_temperature_quarters=complete,coverage=coverage)
@@ -37,7 +50,7 @@ class MultiZoneWorker:
                 self.status.update(multizone={**state,"state":"CALIBRATION_DISABLED"});return
             site=site_key(opts.weather)
             scope=sha256(dump([site,REVISION,ids,settings.geometry,settings.room_areas,opts.fireplace.metadata() if opts.fireplace.enabled else None,
-                    opts.shared_temperature_from.isoformat(),opts.entities["outdoor"]]).encode()).hexdigest()
+                    opts.shared_temperature_from.isoformat(),garage_from.isoformat(),opts.entities["outdoor"]]).encode()).hexdigest()
             latest=self.store.latest(scope,contract=CONTRACT)
             self.status.update(multizone={**state,"state":"CALIBRATING","latest":latest})
             # Backfill retries: new complete data, or six hours after a rejected
