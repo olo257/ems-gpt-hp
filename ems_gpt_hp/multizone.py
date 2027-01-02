@@ -156,26 +156,48 @@ def physical(beta,geometry,tau,use_fire):
         links_kw_per_k=p[20:26].tolist(),fireplace_kw=float(p[-1]) if use_fire else 0.,
         delay_h=tau,assumed_fireplace=use_fire,capacity_prior="FLOOR_AREA_PROPORTIONAL")
 
-def evaluate_zones(raw,radiation,end,days,minute_heat,measurements,ids,settings,fireplace=None,timezone="Europe/Warsaw"):
-    rows=as_quarters(raw,end,days);by_time={aware(r["slot_start_utc"]):r for r in raw}
+def prepare_zone_inputs(raw, radiation, end, days, minute_heat, measurements, ids):
+    """Align the channels and qualify each quarter once for retries and fitting."""
+    sources = {aware(r["slot_start_utc"]): r.get("outdoor_source") for r in raw}
+    prepared = []
+    for r in as_quarters(raw, end, days):
+        rec = measurements.get(r.start, {})
+        temperatures = [rec.get(entity) for entity in ids]
+        sun = radiation.get(r.start, (None,))[0]
+        heat = heat_input(r)
+        if heat is None:
+            heat = minute_heat.get(r.start)
+        if heat is not None and (not isfinite(heat) or not -30 <= heat <= 30):
+            heat = None
+        valid = (
+            all(value is not None for value in temperatures)
+            and r.outdoor is not None
+            and r.wind is not None
+            and sources.get(r.start) != "NEIGHBOR_MEAN_15M_V1"
+            and type(sun) in (int, float)
+            and isfinite(sun)
+            and 0 <= sun <= 1600
+        )
+        prepared.append((r.start, temperatures, r.outdoor, sun, r.wind, valid, heat))
+    return prepared
+
+
+def evaluate_zones(raw,radiation,end,days,minute_heat,measurements,ids,settings,fireplace=None,timezone="Europe/Warsaw",*,prepared=None):
+    if prepared is None:
+        prepared = prepare_zone_inputs(raw, radiation, end, days, minute_heat, measurements, ids)
     points=[];heat=[];coverage={k:0 for k in SENSORS}
     daily={}
-    for r in rows:
-        rec=measurements.get(r.start,{})
-        vals=[rec.get(e) for e in ids]
+    local_zone = ZoneInfo(str(timezone))
+    for stamp, vals, outdoor, sun, wind, valid, power in prepared:
         for k,v in zip(SENSORS,vals):coverage[k]+=v is not None
-        z=zone_values(vals,settings.room_areas); sun=radiation.get(r.start,(None,None))[0]
-        u=heat_input(r)
-        if u is None:u=minute_heat.get(r.start)
-        source=by_time.get(r.start,{}).get("outdoor_source")
-        valid=all(v is not None for v in z) and r.outdoor is not None and r.wind is not None and source!= "NEIGHBOR_MEAN_15M_V1" and type(sun) in (int,float) and isfinite(sun) and 0<=sun<=1600
-        f=fireplace.profile(r.start) if fireplace and fireplace.enabled else 0.
-        points.append((r.start,z,r.outdoor,sun,r.wind,f,valid,vals))
-        heat.append(u if u is not None and isfinite(u) and -30<=u<=30 else None)
-        day=r.start.astimezone(ZoneInfo(str(timezone))).date().isoformat()
+        z=zone_values(vals,settings.room_areas)
+        f=fireplace.profile(stamp) if fireplace and fireplace.enabled else 0.
+        points.append((stamp,z,outdoor,sun,wind,f,valid,vals))
+        heat.append(power)
+        day=stamp.astimezone(local_zone).date().isoformat()
         d=daily.setdefault(day,{"direct_temperatures":0,"all_inputs":0})
         d["direct_temperatures"]+=all(v is not None for v in vals)
-        d["all_inputs"]+=bool(valid and heat[-1] is not None)
+        d["all_inputs"]+=bool(valid and power is not None)
     out={"contract":CONTRACT,"algorithm_revision":REVISION,"research_only":True,"actuation":False,
         "accepted":False,"status":"INSUFFICIENT_HISTORY","parameters":None,"geometry":settings.metadata(),"room_areas_m2":settings.room_areas,
         "thresholds":{"training_pairs":MIN_TRAIN,"blocks_per_horizon":MIN_BLOCKS,"rmse_c":ROOM_RMSE_LIMIT,
