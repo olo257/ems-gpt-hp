@@ -211,7 +211,7 @@ class RoomScheduler(unittest.TestCase):
         self.assertEqual(self.s.get()["room_recovery_imported"],{"quarters":4,"hours":1})
         self.assertEqual(self.s.get()["room_recovery"],"IDLE");self.r.room_window.assert_called_once()
         start,end=self.store.room_recovery_targets.call_args.args
-        self.assertEqual(end-start,timedelta(hours=24))
+        self.assertEqual(end-start,timedelta(hours=168))
         self.assertEqual(self.s.get()["recovery"],"WAITING")
     def test_disabled_and_missing_schema_fail_soft(self):
         self.worker(options(recorder_recovery_enabled=False)).tick()
