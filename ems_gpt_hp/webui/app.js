@@ -251,29 +251,37 @@ function houseArrow(id,value,marker){
   el.dataset.flow=!Number.isFinite(value)?"unknown":value===0?"zero":"active";
   if(Number.isFinite(value)&&value!==0)el.setAttribute(value>0?"marker-end":"marker-start","url(#"+marker+")");
 }
-function renderHouseLive(data){
-  const v=data?.house||{},loss=v.losses||{};
-  put("houseLiveStamp",v.checked_at_utc?"HA · odczyt "+date(v.checked_at_utc):"HA · odczyt niedostępny");
-  for(const [id,key] of [["HomeNow","home_c"],["GarageNow","garage_c"],["OutdoorC","outdoor_c"]])put("house"+id,fmt(v[key],2,"°C"));
-  put("houseWind",fmt(v.wind_kmh,1,"km/h"));put("houseCircuitNow",housePower(v.circuit_kw));
-  for(const [id,key,marker] of [["HomeLoss","home_loss_kw","houseLossArrow"],["GarageLoss","garage_loss_kw","houseLossArrow"],["Exchange","exchange_kw","houseExchangeArrow"]]){
-    put("house"+id+"Now",housePower(loss[key]));houseArrow("house"+id+"Path",loss[key],marker);
-  }
-  const sources={MODE_SENSOR:"moc zgłaszana przez HP",WATER_PROXY:"szacunek z przepływu i ΔT (odszranianie)",CONFIRMED_NO_ROOM_CIRCUIT:"potwierdzony brak mocy obiegu pomieszczeń"};
-  put("houseLiveSource","Obieg pomieszczeń HP · "+(HP_LIVE_MODES[data?.mode]||"Tryb nieznany")+" · "+(sources[v.circuit_source]||"brak potwierdzonej mocy"));
+let zoneReport={},zoneLive={};
+function renderZones(){
+  const cfg=zoneReport.geometry||{},r=zoneReport.latest||{},latest=r.latest||{},p=r.candidate_parameters||{};
+  const keys=["day","rooms","other","garage"],names=["Dzienna","Pokoje","Pozostałe","Garaż"];
+  put("zoneLiveStamp",zoneLive.house?.checked_at_utc?"HA · "+date(zoneLive.house.checked_at_utc):"HA · brak odczytu");
+  put("zoneModelStamp",zoneReport.state==="DISABLED"?"Model czterostrefowy wyłączony":(r.status||zoneReport.state||"OCZEKIWANIE")+(r.finished_at_utc?" · "+date(r.finished_at_utc):"")+(latest.slot_utc?" · kwadrans "+date(latest.slot_utc):""));
+  put("zoneOutdoor",fmt(zoneLive.house?.outdoor_c,2,"°C"));put("zoneCircuit",housePower(zoneLive.house?.circuit_kw));
+  keys.forEach((k,i)=>{
+    const g=cfg[k];
+    put("zoneGeometry"+i,g?fmt(g.area_m2,0,"m²")+" / "+fmt(g.volume_m3,0,"m³"):"—");
+    put("zoneActual"+i,fmt(zoneLive.zone_temperatures?.zones?.[i],2,"°C"));
+    put("zonePred"+i,fmt(latest.model_c?.[i],2,"°C"));
+    put("zoneCo"+i,housePower(latest.heat_kw?.[i]));put("zoneLoss"+i,housePower(latest.loss_kw?.[i]));
+    put("zoneResidual"+i,housePower(latest.unexplained_residual_kw?.[i]));
+    houseArrow("zoneLossPath"+i,latest.loss_kw?.[i],"zoneArrow");houseArrow("zoneCoPath"+i,latest.heat_kw?.[i],"zoneArrow");
+  });
+  const sensors=[["salon","Salon"],["dining","Jadalnia"],["room1","Pokój 1"],["room2","Pokój 2"],["room3","Pokój 3"],["bath","Łazienka"],["garage","Garaż"]];
+  tableRows("zoneSensorRows",sensors.map(([k,n])=>[n,fmt(zoneLive.zone_temperatures?.sensors?.[k],2,"°C"),fmt(zoneReport.coverage?.[k],0)]));
+  put("zoneTraining","Pary uczące: "+fmt(r.training_pairs,0)+" / 672 · komplet temperatur: "+fmt(zoneReport.complete_temperature_quarters,0)+" · "+(r.accepted?"zaakceptowany badawczo":"bez zatwierdzonych parametrów")+" · shadow");
+  tableRows("zoneValidationRows",["6","12","24"].flatMap(h=>keys.map((k,i)=>{const v=r.validation?.[h],m=v?.zones?.[k];return [h+" h",names[i],fmt(v?.blocks,0),fmt(m?.rmse_c,3),fmt(m?.max_abs_c,3),fmt(m?.persistence_rmse_c,3)]})));
+  tableRows("zoneParameterRows",keys.map((k,i)=>[names[i],fmt(p.capacity_kwh_per_k?.[i],2),fmt(p.loss_kw_per_k?.[i],3),fmt(Number.isFinite(p.heat_shares?.[i])?100*p.heat_shares[i]:null,1,"%")]));
+  const c=r.fireplace_comparison||{};
+  put("zoneEvent",({POSSIBLE_LOCAL_HEAT_GAIN:"Możliwy lokalny zysk ciepła",POSSIBLE_LOCAL_HEAT_LOSS:"Możliwa lokalna strata ciepła",UNCLASSIFIED:"Brak rozpoznanego zdarzenia"})[latest.day_event_hint]||"—");
+  put("zoneFireComparison","Błąd uczący bez / z harmonogramem kominka: "+fmt(c.false?.training_rmse_c_per_h,3)+" / "+fmt(c.true?.training_rmse_c_per_h,3)+" °C/h. Parametry kandydata, nie pomiary.");
+  tableRows("zoneDayRows",Object.entries(r.daily_local||{}).reverse().map(([d,v])=>[d,fmt(v.direct_temperatures,0),fmt(v.all_inputs,0)]));
 }
-function renderHouseModel(p,latest){
-  const f=latest?.flows||{};
-  put("houseModelStamp",latest?"Model · kwadrans "+date(p.last_slot_utc)+" (dane historyczne)":"Model · brak wspólnego kwadransa");
-  put("houseHomeModel",fmt(latest?.home_model_c,2,"°C"));put("houseGarageModel",fmt(latest?.garage_model_c,2,"°C"));
-  for(const [id,key] of [["HomeLossModel","home_loss_kw"],["GarageLossModel","garage_loss_kw"],["ExchangeModel","exchange_kw"],["HomeCo","home_co_kw"],["GarageCo","garage_co_kw"],["CircuitModel","circuit_kw"],["FloorModel","floor_kw"],["Fireplace","fireplace_kw"]])put("house"+id,housePower(f[key]));
-  houseArrow("houseHomeCoPath",f.home_co_kw,"houseCoArrow");houseArrow("houseGarageCoPath",f.garage_co_kw,"houseCoArrow");
-  for(const [id,key] of [["SolarModel","solar_kw"],["InternalModel","internal_kw"]])put("house"+id,housePower(f["home_"+key])+" / "+housePower(f["garage_"+key]));
-}
+function renderHouseLive(data){zoneLive=data||{};renderZones();}
 function renderReferencePreview(ref){
   const p=ref?.preview||{},latest=p.state==="AVAILABLE"?p.latest:null;
   referenceChartRows=p.state==="AVAILABLE"&&Array.isArray(p.points)?p.points:[];
-  renderHouseModel(p,latest);
+
   const labels={AVAILABLE:"Porównanie ostatnich zgodnych kwadransów",INSUFFICIENT_PREVIEW_HISTORY:"Oczekiwanie na ciągłe wejścia i rozgrzanie modelu (12 h)",UNAVAILABLE:"Podgląd niedostępny",UNSTABLE_PREVIEW:"Symulacja niestabilna"};
   const text=ref?.state==="DISABLED"?"Model wyłączony":ref?.state==="STALE"?"Kontrola nieświeża":ref?.state==="UNAVAILABLE"?"Odczyt niedostępny":labels[p.state]||"Oczekiwanie na nowe dane";
   put("refV2PreviewStatus",text+(p.checked_at_utc?" · kontrola "+date(p.checked_at_utc):""));
@@ -327,6 +335,7 @@ function renderAnalysis(a){
 }
 Object.assign(labels,{SQL_CONFIGURATION:"Konfiguracja SQL",SQL_LOCK_WAIT:"Oczekiwanie na blokadę SQL",SQL_TIMEOUT:"Limit czasu SQL",SQL_CONNECTION_INTERRUPTED:"Przerwane połączenie SQL",SQL_SCHEMA_OR_PERMISSION:"Schemat lub uprawnienia SQL",SQL_UNCLASSIFIED:"Przyczyna niepotwierdzona",LOCAL_SPOOL:"Kolejka lokalna",TRANSIENT:"Przejściowy — ponawianie",PERSISTENT:"Utrzymujący się / wymagający interwencji",UNCONFIRMED:"Niepotwierdzony — ponawianie"});
 function renderStatus(s){
+  zoneReport=s?.multizone||{};renderZones();
   if(s.timezone)uiTimezone=s.timezone;
   put("version","v"+s.version);connected=s.database==="CONNECTED";const n=$("notice");n.className="notice "+(connected?"ok":"warn");
   const outbox=s.outbox||{},pending=outbox.pending_samples;

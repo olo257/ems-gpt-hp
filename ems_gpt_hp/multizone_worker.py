@@ -1,0 +1,52 @@
+"""Isolated optional reader/calibrator, uses existing append-only thermal archive."""
+from datetime import timedelta
+from hashlib import sha256
+from .learning_data import aware,quarter_at
+from .multizone import CONTRACT,REVISION,read_temperatures,evaluate_zones,SENSORS
+from .thermal_radiation import GRACE,site_key
+from .weather_shadow import dump,now
+
+class MultiZoneWorker:
+    def __init__(self,opts,history,store,status,stop,clock=now):
+        self.opts,self.history,self.store,self.status,self.stop,self.clock=opts,history,store,status,stop,clock
+        self.last_attempt=None
+
+    def tick(self):
+        opts=self.opts;settings=opts.multizone
+        state={"research_only":True,"actuation":False,"geometry":settings.metadata(),"checked_at_utc":self.clock()}
+        if not (settings.enabled and opts.thermal_calibration_enabled and opts.weather.enabled and opts.shared_temperature_from and opts.garage.enabled):
+            self.status.update(multizone={**state,"state":"DISABLED"});return
+        if self.status.get()["database"]!="CONNECTED":
+            self.status.update(multizone={**state,"state":"WAITING_DATABASE"});return
+        at=self.clock();end=quarter_at(at-GRACE);start=end-timedelta(days=opts.history_days)
+        try:
+            ids=settings.ids(opts.entities["room"],opts.garage.temperature_entity)
+            site=site_key(opts.weather)
+            scope=sha256(dump([site,REVISION,ids,settings.geometry,opts.fireplace.metadata() if opts.fireplace.enabled else None,
+                    opts.shared_temperature_from.isoformat(),opts.entities["outdoor"]]).encode()).hexdigest()
+            latest=self.store.latest(scope,contract=CONTRACT)
+            measurements=read_temperatures(self.history.connection,ids,start,end)
+            complete=sum(all(e in x for e in ids) for x in measurements.values())
+            coverage={k:sum(e in x for x in measurements.values()) for k,e in zip(SENSORS,ids)}
+            state.update(complete_temperature_quarters=complete,coverage=coverage)
+            # Backfill retries: new complete data, or six hours after a rejected
+            # attempt; regular accepted refresh keeps the existing learning cadence.
+            due=latest is None or at-aware(latest["finished_at_utc"])>=timedelta(hours=opts.learning_interval_hours if latest.get("accepted") else 6)
+            recovered=latest is not None and complete>=latest.get("complete_temperature_quarters",0)+24
+            if (due or recovered) and (self.last_attempt is None or at-self.last_attempt>=timedelta(minutes=15)):
+                self.last_attempt=at
+                raw=self.history.quarters(end,opts.history_days,historical_temperature=True)
+                radiation=self.store.radiation(site,start,end)
+                inputs={t:(v,sha256(dump([seconds,digest]).encode()).hexdigest()) for t,(v,seconds,digest) in radiation.items()}
+                report=evaluate_zones(raw,inputs,end,opts.history_days,self.store.minute_circuit(start,end),measurements,ids,settings,opts.fireplace,opts.timezone)
+                report["complete_temperature_quarters"]=complete
+                if self.stop.is_set():return
+                self.store.append_run(scope,report,self.clock())
+                latest=self.store.latest(scope,contract=CONTRACT)
+            self.status.update(multizone={**state,"state":"IDLE","latest":latest})
+        except Exception:
+            self.status.update(multizone={**state,"state":"UNAVAILABLE","error_code":"MULTIZONE_SQL_OR_INPUT_ERROR"})
+
+    def loop(self):
+        while not self.stop.is_set():
+            self.tick();self.stop.wait(15*60)
