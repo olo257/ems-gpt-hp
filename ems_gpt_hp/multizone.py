@@ -37,6 +37,7 @@ class ZoneSettings:
     enabled:bool=False
     extra:tuple=()
     geometry:tuple=DEFAULT_GEOMETRY
+    room_areas:tuple=(12.,12.,12.)
 
     @classmethod
     def load(cls, raw):
@@ -50,7 +51,12 @@ class ZoneSettings:
             any(not isinstance(x,list) or len(x)!=2 or any(type(v) not in (int,float) or not isfinite(v) for v in x)
                 or not 1<=x[0]<=500 or not 1.5<=x[1]<=10 for x in config)):
             raise ValueError("four geometry pairs [area m2, mean height m] required")
-        return cls(enabled,ids,tuple(tuple(float(v) for v in p) for p in config))
+        areas=json.loads(raw.get("thermal_zone_room_areas_json","[12,12,12]"))
+        if (not isinstance(areas,list) or len(areas)!=3 or
+            any(type(v) not in (int,float) or not isfinite(v) or v<=0 for v in areas) or
+            abs(sum(areas)-config[1][0])>.01):
+            raise ValueError("three room areas must sum to room-zone floor area")
+        return cls(enabled,ids,tuple(tuple(float(v) for v in p) for p in config),tuple(float(v) for v in areas))
 
     def ids(self,room,garage):
         ids=(room,*self.extra,garage)
@@ -62,8 +68,9 @@ class ZoneSettings:
         return {k:{"area_m2":a,"height_m":h,"volume_m3":a*h}
                 for k,(a,h) in zip(ZONES,self.geometry)}
 
-def zone_values(values):
-    return [float(np.mean([values[i] for i in g])) if all(values[i] is not None for i in g) else None for g in GROUPS]
+def zone_values(values,room_areas=(12.,12.,12.)):
+    return [float(np.average([values[i] for i in g],weights=room_areas if j==1 else None))
+            if all(values[i] is not None for i in g) else None for j,g in enumerate(GROUPS)]
 
 def read_temperatures(connection,ids,start,end):
     """No additional database privileges: the shared Core table is read-only."""
@@ -150,7 +157,7 @@ def evaluate_zones(raw,radiation,end,days,minute_heat,measurements,ids,settings,
         rec=measurements.get(r.start,{})
         vals=[rec.get(e) for e in ids]
         for k,v in zip(SENSORS,vals):coverage[k]+=v is not None
-        z=zone_values(vals); sun=radiation.get(r.start,(None,None))[0]
+        z=zone_values(vals,settings.room_areas); sun=radiation.get(r.start,(None,None))[0]
         u=heat_input(r)
         if u is None:u=minute_heat.get(r.start)
         source=by_time.get(r.start,{}).get("outdoor_source")
@@ -163,10 +170,10 @@ def evaluate_zones(raw,radiation,end,days,minute_heat,measurements,ids,settings,
         d["direct_temperatures"]+=all(v is not None for v in vals)
         d["all_inputs"]+=bool(valid and heat[-1] is not None)
     out={"contract":CONTRACT,"algorithm_revision":REVISION,"research_only":True,"actuation":False,
-        "accepted":False,"status":"INSUFFICIENT_HISTORY","parameters":None,"geometry":settings.metadata(),
+        "accepted":False,"status":"INSUFFICIENT_HISTORY","parameters":None,"geometry":settings.metadata(),"room_areas_m2":settings.room_areas,
         "thresholds":{"training_pairs":MIN_TRAIN,"blocks_per_horizon":MIN_BLOCKS,"rmse_c":ROOM_RMSE_LIMIT,
                       "max_abs_c":ROOM_MAX_LIMIT,"minimum_improvement_pct":100*MIN_IMPROVEMENT},
-        "input_sha256":sha256(dump([REVISION,settings.geometry,ids,[[p[0].isoformat(),*p[1:]] for p in points],heat,[[t.isoformat(),*v] for t,v in sorted(radiation.items())]]).encode()).hexdigest(),
+        "input_sha256":sha256(dump([REVISION,settings.geometry,settings.room_areas,ids,[[p[0].isoformat(),*p[1:]] for p in points],heat,[[t.isoformat(),*v] for t,v in sorted(radiation.items())]]).encode()).hexdigest(),
         "window_end_utc":aware(end).isoformat(),"coverage":coverage,"daily_local":daily,"training_pairs":0,"validation":{}}
     # Trim empty edges only; retain every interior gap. Fixed chronological split.
     complete=[i for i,p in enumerate(points) if p[6] and heat[i] is not None]

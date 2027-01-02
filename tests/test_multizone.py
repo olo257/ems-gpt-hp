@@ -10,6 +10,10 @@ class MultiZoneTests(unittest.TestCase):
         self.assertAlmostEqual(sum(v["volume_m3"] for v in z.metadata().values()),362.4)
         self.assertEqual(zone_values([24,26,18,23,22,23,16]),[25.,21.,23.,16.])
         self.assertIsNone(zone_values([24,None,18,23,22,23,16])[0])
+        z=ZoneSettings.load({"thermal_zone_geometry_json":"[[50.4,3.6],[36.8,2.6],[31.6,2.6],[32.2,2.6]]",
+                             "thermal_zone_room_areas_json":"[11.5,11.5,13.8]"})
+        self.assertAlmostEqual(sum(v["volume_m3"] for v in z.metadata().values()),443.)
+        self.assertAlmostEqual(zone_values([24,26,18,23,22,23,16],z.room_areas)[1],(18*11.5+23*11.5+22*13.8)/36.8)
         with self.assertRaises(ValueError):ZoneSettings.load({"thermal_multizone_enabled":True})
     def test_floor_delay_resets_and_retains_signed_energy(self):
         v=track([2.]*20+[None]+[-2.]*20,.5)

@@ -225,7 +225,7 @@ class OperationPower:
                             for e in ids:
                                 try:vals.append(temp(e))
                                 except (TypeError,KeyError,ValueError,OverflowError):vals.append(None)
-                            instant["zone_temperatures"]={"sensors":dict(zip(SENSORS,vals)),"zones":zone_values(vals)}
+                            instant["zone_temperatures"]={"sensors":dict(zip(SENSORS,vals)),"zones":zone_values(vals,self.multizone.room_areas)}
                         except Exception:pass
                 self.current=current;self.instant_value=instant;self.current_at=at
             return dict(self.current),dict(self.instant_value),self.current_at

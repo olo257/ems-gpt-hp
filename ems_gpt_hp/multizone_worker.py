@@ -22,7 +22,7 @@ class MultiZoneWorker:
         try:
             ids=settings.ids(opts.entities["room"],opts.garage.temperature_entity)
             site=site_key(opts.weather)
-            scope=sha256(dump([site,REVISION,ids,settings.geometry,opts.fireplace.metadata() if opts.fireplace.enabled else None,
+            scope=sha256(dump([site,REVISION,ids,settings.geometry,settings.room_areas,opts.fireplace.metadata() if opts.fireplace.enabled else None,
                     opts.shared_temperature_from.isoformat(),opts.entities["outdoor"]]).encode()).hexdigest()
             latest=self.store.latest(scope,contract=CONTRACT)
             measurements=read_temperatures(self.history.connection,ids,start,end)

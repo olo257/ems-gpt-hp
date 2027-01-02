@@ -39,7 +39,8 @@ options:
   thermal_zone_room2_entity: ""
   thermal_zone_room3_entity: ""
   thermal_zone_bath_entity: ""
-  thermal_zone_geometry_json: '[[36,4],[36,2.6],[18,2.6],[30,2.6]]' 
+  thermal_zone_geometry_json: '[[36,4],[36,2.6],[18,2.6],[30,2.6]]'
+  thermal_zone_room_areas_json: '[12,12,12]'
   thermal_garage_enabled: false
   thermal_garage_temperature_entity: ""
   thermal_garage_humidity_entity: ""
@@ -98,6 +99,7 @@ schema:
   thermal_zone_room3_entity: str
   thermal_zone_bath_entity: str
   thermal_zone_geometry_json: str
+  thermal_zone_room_areas_json: str
   thermal_garage_enabled: bool
   thermal_garage_temperature_entity: str
   thermal_garage_humidity_entity: str
