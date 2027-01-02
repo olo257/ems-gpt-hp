@@ -1,9 +1,12 @@
 """Regression: one missing recent pair may block A/B, not other work."""
 from datetime import timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import threading
 import unittest
 from unittest.mock import Mock,patch
 from ems_gpt_hp.learning_app import ResearchWorker,Status
+from ems_gpt_hp.forecast_checkpoint import ForecastCheckpoint
 from ems_gpt_hp.forecast_inputs import A_MODEL_KIND,context_gaps,inputs,quality
 from test_forecast_inputs import seed,SLOT
 from test_recovery_forecast import ORIGIN,options
@@ -155,6 +158,44 @@ class SharedContextGate(unittest.TestCase):
             self.worker.tick()
             self.assertEqual(self.worker.forecast_recovery_quarters,4)
             self.store.record_forecast.assert_called_once_with(self.report,ORIGIN)
+
+    def test_restart_counts_only_recoveries_after_latest_complete_issue(self):
+        old_origin=ORIGIN-2*SLOT
+        self.store.latest_forecast_batch.return_value["issued_at_utc"]=old_origin
+        self.store.shared_recovery_counts.side_effect=lambda at,recorded_before=None:{
+            "room":0,"outdoor":186 if recorded_before is not None else recovered[0]}
+        self.store.forecast_quarters.return_value=self.rows
+        self.worker.shared_learning_count=190
+        recovered=[186]
+        with patch("ems_gpt_hp.learning_app.evaluate_quarterly",return_value=self.report) as evaluate:
+            self.worker.tick()
+            evaluate.assert_not_called()
+            self.assertEqual(self.worker.shared_forecast_count,186)
+            self.store.shared_recovery_counts.assert_any_call(self.at,recorded_before=old_origin+SLOT)
+            self.worker.shared_checked-=SLOT  # Next scheduled SQL probe.
+            recovered[0]=190
+            self.worker.tick()
+            evaluate.assert_called_once()
+            self.assertEqual(self.worker.shared_forecast_count,190)
+
+    def test_restart_restores_watermark_for_exact_archived_batch(self):
+        batch_id="ab000000-0000-4000-8000-000000000001"
+        self.store.latest_forecast_batch.return_value.update(
+            forecast_id=batch_id,issued_at_utc=ORIGIN-SLOT)
+        self.store.shared_recovery_counts.return_value={"room":0,"outdoor":190}
+        self.store.forecast_quarters.return_value=self.rows
+        self.worker.shared_learning_count=190
+        self.store.record_forecast.return_value="ab000000-0000-4000-8000-000000000002"
+        with TemporaryDirectory() as temp_dir:
+            path=Path(temp_dir)/"forecast.json"
+            ForecastCheckpoint(path).save(batch_id,186)
+            self.worker.forecast_checkpoint=ForecastCheckpoint(path)
+            with patch("ems_gpt_hp.learning_app.evaluate_quarterly",return_value=self.report) as evaluate:
+                self.worker.tick()
+            evaluate.assert_called_once()
+            self.store.shared_recovery_counts.assert_called_once_with(self.at)
+            self.assertIsNone(self.worker.forecast_checkpoint.load(batch_id))
+            self.assertEqual(self.worker.forecast_checkpoint.load(self.store.record_forecast.return_value),190)
 
     def test_rollover_never_archives_obsolete_origin(self):
         self.store.forecast_quarters.return_value=self.rows[:-1]

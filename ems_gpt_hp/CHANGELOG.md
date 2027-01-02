@@ -1,3 +1,8 @@
+## 0.5.64
+
+- Punkt odniesienia odzyskanych temperatur jest przypisany do zapisanej partii A, aby zwykły restart dodatku nie powodował ponownej emisji.
+- Archiwum shadow zawiera 48-godzinne profile ciepła CO, prądu CWU i ciepła CWU. WebUI pokazuje prognozę i pokrycie, a Wykonanie HP zestawia ją z późniejszymi pomiarami.
+
 ## 0.5.63
 
 - Ekonomika publikuje raport po pierwszym zakończonym cyklu kolektora dla nowego kwadransa. Kwoty, pokrycie i diagnostyka korzystają z jednego odczytu archiwum.

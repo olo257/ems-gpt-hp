@@ -54,7 +54,7 @@ def operations(live,seed,recovered,end,zone):
     return dict(research_only=True,actuation=False,start_utc=start,end_utc=end,dhw_slots=len(dhw),defrost_slots=len(duty),days=days)
 
 
-def execution_report(store, operation_power, at, zone, *, actuals=None):
+def execution_report(store, operation_power, at, zone, *, actuals=None, shadow_store=None, shadow_site=None):
     """168h at quarter resolution, with the exact same measured values as Monitor."""
     from .monitor_comparison import canonical_actuals, energy_period, finalized_energy_end
     from .learning_data import aware, day_bounds
@@ -70,6 +70,13 @@ def execution_report(store, operation_power, at, zone, *, actuals=None):
         sources["forecast"]="OK"
     except Exception:
         predictions={};sources["forecast"]="UNAVAILABLE"
+    energy={}
+    if shadow_store is not None and shadow_site is not None:
+        try:
+            energy=shadow_store.execution_energy_forecasts(shadow_site,start,end)
+            sources["energy_forecast"]="OK" if energy else "NO_DATA"
+        except Exception:
+            sources["energy_forecast"]="UNAVAILABLE"
     groups=defaultdict(list)
     for i in range(672):
         t=start+i*Q
@@ -79,10 +86,14 @@ def execution_report(store, operation_power, at, zone, *, actuals=None):
         a,b=day_bounds(day,zone)
         p=energy_period(co,op,day,slots[0],slots[-1]+Q,slots[0]==a and slots[-1]+Q==b)
         for mode,measured in p["modes"].items():
-            fc=[predictions[t] for t in slots if mode=="co" and predictions.get(t) is not None]
+            if mode=="co":
+                fc=[predictions[t] for t in slots if predictions.get(t) is not None]
+            else:
+                fc=[value for t in slots if (value:=energy.get(t,{}).get(mode+"_electric_kwh")) is not None]
+            heat=[value for t in slots if (value:=energy.get(t,{}).get(mode+"_thermal_kwh")) is not None]
             row=dict(local_day=p["local_day"],partial=not p["closed"],expected_slots=p["expected_slots"],
                      forecast_ee=fsum(fc) if fc else None,forecast_ee_slots=len(fc),
-                     forecast_thermal=None,forecast_thermal_slots=0,forecast_efficiency=None,
+                     forecast_thermal=fsum(heat) if heat else None,forecast_thermal_slots=len(heat),forecast_efficiency=None,
                      actual_ee=measured["ee_kwh"],actual_ee_slots=measured["ee_slots"],
                      actual_thermal=measured["thermal_kwh"],actual_thermal_slots=measured["thermal_slots"],
                      actual_efficiency=measured["efficiency"])

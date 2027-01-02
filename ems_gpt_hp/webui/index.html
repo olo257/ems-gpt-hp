@@ -133,7 +133,7 @@
         </article></section>
 <section id="operations" class="page hidden"><article class="card analysis-table-card"><h2>Wykonanie HP · ostatnie 168 h</h2><p id="operationsStatus" role="status">Oczekiwanie na wspólny odczyt.</p><button id="operationsRefresh">Odśwież</button>
 <p class="footnote">Dni lokalne, wspólne okno zamkniętych kwadransów (15 min opóźnienia). * Niepełna doba. Pokrycie: kwadranse EE oraz energii cieplnej/chłodniczej względem kwadransów w oknie. Sumy obejmują dostępne kwadranse; COP/EER = suma energii cieplnej lub chłodniczej / suma EE, tylko przy pełnym pokryciu obu kanałów i dodatniej EE oraz nieujemnej energii cieplnej/chłodniczej. — oznacza brak danych lub brak modelu, nie zero.</p>
-<p class="footnote">Prognoza EE CO: archiwalny model historyczny (A), najnowszy zapis z początkiem prognozy przed danym kwadransem. Archiwum nie zawiera oddzielnych prognoz energii cieplnej, CWU ani chłodzenia. Nie zastępujemy ich pomiarami.</p></article>
+<p class="footnote">Prognoza EE CO pochodzi z modelu A. Ciepło CO oraz prąd i ciepło CWU pochodzą z archiwalnych profili shadow. Porównanie korzysta z prognoz zapisanych przed danym kwadransem.</p></article>
 <article class="card analysis-table-card"><h2>CO</h2><div class="analysis-table-wrap"><table class="analysis-table"><thead><tr><th rowspan="2">Dzień lokalny</th><th colspan="2">EE (kWh)</th><th colspan="2">E cieplna (kWh)</th><th colspan="2">COP</th><th colspan="2">Pokrycie EE / E (15 min)</th><th rowspan="2">Odszranianie (min)</th><th rowspan="2">Pokrycie odszraniania (15 min)</th></tr><tr><th>Prognoza</th><th>Wykonanie</th><th>Prognoza</th><th>Wykonanie</th><th>Prognoza</th><th>Wykonanie</th><th>Prognoza</th><th>Wykonanie</th></tr></thead><tbody id="executionCoDays"></tbody></table></div><p class="footnote">Odszranianie: minuty z pełnych kwadransów danych live; nie oznacza energii ani liczby cykli.</p></article>
 <article class="card analysis-table-card"><h2>CWU</h2><div class="analysis-table-wrap"><table class="analysis-table"><thead><tr><th rowspan="2">Dzień lokalny</th><th colspan="2">EE (kWh)</th><th colspan="2">E cieplna (kWh)</th><th colspan="2">COP</th><th colspan="2">Pokrycie EE / E (15 min)</th></tr><tr><th>Prognoza</th><th>Wykonanie</th><th>Prognoza</th><th>Wykonanie</th><th>Prognoza</th><th>Wykonanie</th><th>Prognoza</th><th>Wykonanie</th></tr></thead><tbody id="executionDhwDays"></tbody></table></div></article>
 <article class="card analysis-table-card"><h2>Chłodzenie</h2><div class="analysis-table-wrap"><table class="analysis-table"><thead><tr><th rowspan="2">Dzień lokalny</th><th colspan="2">EE (kWh)</th><th colspan="2">E chłodnicza (kWh)</th><th colspan="2">EER</th><th colspan="2">Pokrycie EE / E (15 min)</th></tr><tr><th>Prognoza</th><th>Wykonanie</th><th>Prognoza</th><th>Wykonanie</th><th>Prognoza</th><th>Wykonanie</th><th>Prognoza</th><th>Wykonanie</th></tr></thead><tbody id="executionCoolDays"></tbody></table></div></article>
@@ -299,6 +299,17 @@
           <div><dt>Rzeczywiste zera CO</dt><dd id="inputZeros">—</dd></div>
           <div><dt>Dane CO z Recorder (pary)</dt><dd id="inputRecorder">—</dd></div>
         </dl>
+      </article>
+      <article class="card analysis-table-card">
+        <h2>Prognozy energii CO i CWU · shadow</h2>
+        <p id="energyForecastIssued" role="status">Oczekiwanie na pierwszą partię prognoz energii.</p>
+        <div class="analysis-table-wrap" tabindex="0" aria-label="Prognozy ciepła CO i energii CWU">
+          <table class="analysis-table">
+            <thead><tr><th>Energia</th><th>Pierwsze 24 h</th><th>Kolejne 24 h</th></tr></thead>
+            <tbody id="energyForecastRows"></tbody>
+          </table>
+        </div>
+        <p class="footnote">Profil historyczny. Sumy w kWh obejmują kwadranse z prognozą. Każdy przedział doby wymaga pomiarów z co najmniej trzech dni, a profile CWU uwzględniają dni robocze i weekendy.</p>
       </article>
       <article class="card">
         <h2>Archiwum pogody · shadow</h2>

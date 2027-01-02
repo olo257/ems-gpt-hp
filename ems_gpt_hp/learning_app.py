@@ -36,6 +36,7 @@ from .core_economic_replay import EconomicReplayWorker
 from .core_settlement import SettlementWorker, SettlementStore
 from .operation_power import OperationPower, OperationArchive, OperationRecovery
 from .core_settlement_analysis import SettlementAnalysisStore, SettlementAnalysisWorker, INTERVAL as SETTLEMENT_ANALYSIS_INTERVAL
+from .forecast_checkpoint import ForecastCheckpoint
 
 EQUIPMENT="Inverter heat pump"
 # Standard fixed ingress peer specified in public HA developer documentation.
@@ -448,11 +449,12 @@ class SQLWriter:
 
 class ResearchWorker(MinuteLoop):
     """Single writer of rollups, learning runs and forecasts. Independent of polling."""
-    def __init__(self,opts,store,status,stop,*,clock=now,performance=None):
+    def __init__(self,opts,store,status,stop,*,clock=now,performance=None,forecast_checkpoint=None):
         self.options=opts;self.store=store;self.status=status;self.stop=stop
         self.performance=performance
+        self.forecast_checkpoint=forecast_checkpoint
         self.clock=clock;self.seed_learning_checked=False;self.seed_forecast_checked=False;self.recovery_quarters=0;self.room_recovery_quarters=0;self.forecast_recovery_quarters=0
-        self.shared_counts={"room":0,"outdoor":0};self.shared_learning_count=0;self.shared_forecast_count=0;self.shared_checked=None
+        self.shared_counts={"room":0,"outdoor":0};self.shared_learning_count=0;self.shared_forecast_count=None;self.shared_checked=None
         self.context_blocked=None;self.context_probe=None
         self.context_values=None;self.context_origin=None;self.shared_waited_origin=None
 
@@ -511,6 +513,22 @@ class ResearchWorker(MinuteLoop):
              "paired_slots":96-len(gaps),"gaps":gaps,"causal":b_blocked})
         return not gaps
 
+    def restore_shared_forecast_baseline(self,batch,at):
+        if batch is None:
+            return 0
+        if self.forecast_checkpoint is not None and batch.get("forecast_id"):
+            try:count=self.forecast_checkpoint.load(batch["forecast_id"])
+            except (OSError,ValueError,TypeError,KeyError):
+                LOG.warning("HP forecast recovery checkpoint unreadable")
+                count=None
+            if count is not None and count<=self.shared_counts["outdoor"]:
+                return count
+        # Older batches predate the checkpoint. The writer confirms an issue
+        # only within its origin quarter, so never count older arrivals again.
+        close=aware(batch["issued_at_utc"])+SLOT
+        counts=self.store.shared_recovery_counts(at,recorded_before=close)
+        return None if counts is None else counts["outdoor"]
+
     def tick(self):
         s=self.status.get()
         if s["database"]!="CONNECTED" or s["finalized_minute_utc"] is None:return
@@ -561,10 +579,13 @@ class ResearchWorker(MinuteLoop):
             if origin!=end:
                 self.status.update(research="WAITING_ROLLUP");return
             batch=self.store.latest_forecast_batch()
+            if self.shared_checked is not None and self.shared_forecast_count is None:
+                self.shared_forecast_count=self.restore_shared_forecast_baseline(batch,at)
             retry_forecast=bool(batch and (
                 batch.get("model_kind")!=A_MODEL_KIND and aware(batch["issued_at_utc"])<origin
                 or not self.seed_forecast_checked and seed.get("quarters") and batch["status"]!="RESEARCH_COMPLETE"))
             retry_recovery_forecast=(recovery_forecast_due(received,self.forecast_recovery_quarters) or
+                self.shared_forecast_count is not None and
                 recovery_forecast_due(shared_outdoor,self.shared_forecast_count))
             ordinary_due=retry_forecast or retry_recovery_forecast or due(batch,"issued_at_utc",origin,self.options.forecast_interval_hours)
             retry_context=not ordinary_due and self.context_retry_due(batch,origin,self.clock(),s)
@@ -595,7 +616,12 @@ class ResearchWorker(MinuteLoop):
                     "paired_slots":context})
                 self.shared_waited_origin=None
                 self.forecast_recovery_quarters=received
-                self.shared_forecast_count=shared_outdoor
+                if self.shared_checked is not None:
+                    self.shared_forecast_count=shared_outdoor
+                    if self.forecast_checkpoint is not None:
+                        try:self.forecast_checkpoint.save(forecast_id,shared_outdoor)
+                        except (OSError,ValueError,TypeError):
+                            LOG.warning("HP forecast issued; recovery checkpoint unavailable")
                 self.status.update(forecast=r["status"],forecast_write_utc=self.clock().isoformat(),forecast_write_origin_utc=origin.isoformat(),forecast_input_quality=r.get("input_quality"),forecast_input_quality_batch_id=forecast_id)
             elif batch:
                 self.status.update(forecast=batch["status"])
@@ -730,7 +756,8 @@ def make_handler(store,status,tz,*,allowed_ip=INGRESS_IP,clock=now,weather_store
                 if url.query:
                     self._json({"error":"INVALID_QUERY"},400);return
                 from .research_reporting import execution_report
-                try:self._json(execution_report(store,operation_power,clock(),tz))
+                try:self._json(execution_report(store,operation_power,clock(),tz,
+                    shadow_store=shadow_store,shadow_site=getattr(weather_settings,"site_key",None)))
                 except Exception:self._json({"error":"EXECUTION_REPORT_UNAVAILABLE"},503)
                 return
             if path=="/api/instant-power" and operation_power is not None:
@@ -816,7 +843,7 @@ def main():
     collector=Collector(opts,spool,status,stop,token=os.environ.get("SUPERVISOR_TOKEN",""))
     writer=SQLWriter(opts,Store(opts.database),spool,status,stop)
     performance=PerformanceMonitor()
-    research=ResearchWorker(opts,store,status,stop,performance=performance)
+    research=ResearchWorker(opts,store,status,stop,performance=performance,forecast_checkpoint=ForecastCheckpoint())
     monitor=ContinuityMonitor(opts,Store(opts.database,opts.entities["room"],opts.shared_temperature_from,opts.entities["outdoor"]),status,stop)
     recovery=RecoveryWorker(opts,Store(opts.database,opts.entities["room"],opts.shared_temperature_from,opts.entities["outdoor"]),status,stop,reader=RecorderReader(os.environ.get("SUPERVISOR_TOKEN",""),opts.entities),clock=now)
     room_recovery=RoomRecoveryWorker(opts,Store(opts.database,opts.entities["room"],opts.shared_temperature_from,opts.entities["outdoor"]),status,stop,
@@ -824,7 +851,10 @@ def main():
     weather_store=WeatherStore(opts.database)
     weather=WeatherWorker(opts.weather,weather_store,status,stop)
     shadow_store=ShadowStore(opts.database,opts.entities["room"],opts.shared_temperature_from,opts.entities["outdoor"])
-    shadow=ShadowWorker(opts,store,weather_store,shadow_store,status,stop)
+    operation_archive=OperationArchive(store.connection)
+    operation_power=OperationPower(os.environ.get("SUPERVISOR_TOKEN",""),opts.entities,archive=operation_archive,
+        garage_temperature_entity=opts.garage.temperature_entity if opts.garage.enabled else None,multizone=opts.multizone)
+    shadow=ShadowWorker(opts,store,weather_store,shadow_store,status,stop,operation_power=operation_power)
     replay=ReplayWorker(opts.core_replay_enabled,ReplayArchive(opts.database),status,stop)
     audit=AuditWorker(opts.core_replay_enabled,ReplayArchive(opts.database),status,stop)
     economic_replay=EconomicReplayWorker(opts.core_replay_enabled,ReplayArchive(opts.database),status,stop)
@@ -832,7 +862,6 @@ def main():
     settlement=SettlementWorker(opts.core_settlement_enabled,SettlementStore(opts.database),status,stop,zone=opts.timezone,checkpoint=SettlementCheckpoint(),legacy_battery_mode=opts.recorder_legacy_battery_mode)
     settlement_analysis=SettlementAnalysisWorker(opts.core_settlement_enabled,SettlementAnalysisStore(opts.database),
         status,stop,opts.timezone,settlement_snapshot=lambda:settlement.analysis_snapshot)
-    operation_archive=OperationArchive(store.connection)
     operation_recovery=OperationRecovery(operation_archive,request_json,os.environ.get("SUPERVISOR_TOKEN",""),opts.history_days,status,stop,now)
     thermal_history=Store(opts.database,opts.entities["room"],opts.shared_temperature_from,opts.entities["outdoor"])
     thermal=RadiationWorker(opts,thermal_history,ThermalStore(thermal_history.connection),status,stop)
@@ -852,7 +881,7 @@ def main():
         worker.tick=performance.observe_task(kind,worker.tick)
     threads=[threading.Thread(target=w.loop,daemon=True,name=name) for w,name in
              ((collector,"hp-collector"),(writer,"hp-sql-writer"),(research,"hp-research"),(monitor,"hp-continuity"),(recovery,"hp-recorder-recovery"),(room_recovery,"hp-room-recovery"),(weather,"hp-weather-shadow"),(shadow,"hp-model-shadow"),(replay,"hp-core-replay-archive"),(audit,"hp-core-trace-audit"),(economic_replay,"hp-core-economic-replay"),(settlement,"hp-core-settlement"),(settlement_analysis,"hp-settlement-analysis"),(operation_recovery,"hp-operation-recovery"),(thermal,"hp-radiation-archive"),(garage,"hp-garage-climate"),(multizone,"hp-multizone-thermal"))]
-    server=ThreadingHTTPServer(("0.0.0.0",8099),make_handler(store,status,opts.timezone,weather_store=weather_store,shadow_store=shadow_store,weather_settings=opts.weather,operation_power=OperationPower(os.environ.get("SUPERVISOR_TOKEN",""),opts.entities,archive=operation_archive,garage_temperature_entity=opts.garage.temperature_entity if opts.garage.enabled else None,multizone=opts.multizone),performance=performance))
+    server=ThreadingHTTPServer(("0.0.0.0",8099),make_handler(store,status,opts.timezone,weather_store=weather_store,shadow_store=shadow_store,weather_settings=opts.weather,operation_power=operation_power,performance=performance))
     def shutdown(*_):
         stop.set()
         threading.Thread(target=server.shutdown,daemon=True).start()

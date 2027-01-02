@@ -206,6 +206,20 @@ class BrowserSmoke(unittest.TestCase):
                     self.assertTrue(page.locator("#forecastChart").is_visible())
                     self.assertEqual(page.locator("#forecast canvas").count(),1)
                     self.assertIn("Core",page.locator("#forecastStats").inner_text())
+                    page.evaluate("""origin => {
+                      const channels={co_thermal_kwh:Array(192).fill(.25),
+                        dhw_electric_kwh:Array(192).fill(0),dhw_thermal_kwh:Array(192).fill(null)};
+                      const steps=Array.from({length:192},(_,i)=>({start_utc:new Date(Date.parse(origin)+i*900000).toISOString()}));
+                      renderShadowForecast({latest:{metadata:{origin_utc:origin,forecast_id:"energy-test"},
+                        report:{issued_at_utc:origin,a_forecast_id:"energy-test",a_model_kind:"QUARTER_HOUR_CO_0.5.2",
+                          status:"UNAVAILABLE",reason:"INSUFFICIENT_ARCHIVED_ISSUES",steps,
+                          energy_forecast:{contract:"HP_ENERGY_PROFILE_V1",origin_utc:origin,channels}}}});
+                    }""",START.isoformat())
+                    energy=page.locator("#energyForecastRows tr")
+                    self.assertEqual(energy.count(),3)
+                    self.assertIn("24,000 kWh · 96/96",energy.nth(0).inner_text())
+                    self.assertIn("0,000 kWh · 96/96",energy.nth(1).inner_text())
+                    self.assertEqual(energy.nth(2).locator("td").nth(1).inner_text(),"—")
                     self.assertEqual(page.locator("#weatherCount").inner_text(),"7")
                     self.assertIn("Archiwum aktualne",page.locator("#weatherNotice").inner_text())
                     self.assertIn("open-meteo / icon_eu",page.locator("#weatherProvider").inner_text())

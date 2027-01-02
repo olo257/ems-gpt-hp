@@ -300,16 +300,20 @@ class Store:
         return read_temperature_view(self.connection,self.shared_from,
                                      {"room":self.room_entity,"outdoor":self.outdoor_entity},now,timezone_name)
 
-    def shared_recovery_counts(self,now):
+    def shared_recovery_counts(self,now,*,recorded_before=None):
         """Counts only late arrivals, not ordinary quarter publication."""
         if self.shared_from is None or aware(now)<self.shared_from:return None
+        before=" AND recorded_at_utc <%s" if recorded_before is not None else ""
+        params=(self.room_entity,self.outdoor_entity,TEMPERATURE_SOURCE,
+                sqltime(self.shared_from),sqltime(quarter_at(now)))
+        if recorded_before is not None:
+            params+=(sqltime(recorded_before),)
         with self.connection() as conn,conn.cursor() as cur:
             try:
                 cur.execute("SELECT entity_id,COUNT(*) n FROM "+TEMPERATURE_TABLE+
                             " WHERE entity_id IN (%s,%s) AND source IN (%s,'NEIGHBOR_MEAN_15M_V1') AND slot_start_utc >=%s AND slot_start_utc <%s"
                             " AND recorded_at_utc > DATE_ADD(slot_start_utc,INTERVAL 30 MINUTE)"
-                            " GROUP BY entity_id",(self.room_entity,self.outdoor_entity,TEMPERATURE_SOURCE,
-                                                       sqltime(self.shared_from),sqltime(quarter_at(now))))
+                            +before+" GROUP BY entity_id",params)
                 counts={r["entity_id"]:int(r["n"]) for r in cur.fetchall()}
             except Exception as exc:
                 if not exc.args or exc.args[0] not in ROOM_SCHEMA_ERRORS+(1054,):raise

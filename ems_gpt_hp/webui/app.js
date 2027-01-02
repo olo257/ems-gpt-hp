@@ -145,6 +145,19 @@ function renderShadowForecast(r){
   shadowForecast=valid?forecastGrid(meta.origin_utc,report.steps,"start_utc",SHADOW_SERIES):[];
   put("shadowForecastStatus",valid?"Początek: "+date(meta.origin_utc)+" · decyzja: "+date(meta.decision_at_utc)+" · zapis: "+date(meta.finished_at_utc)+" · "+forecastReason(report.reason||report.status):data?"Partia starsza lub niespójna — pominięta":r?"Brak zarchiwizowanej partii":"Archiwum porównawcze niedostępne lub wyłączone");
   put("shadowForecastCoverage",forecastCoverage(shadowForecast,SHADOW_SERIES));
+  const energy=valid&&report.energy_forecast?.contract==="HP_ENERGY_PROFILE_V1"?report.energy_forecast:null;
+  const energyChannels=[["co_thermal_kwh","Ciepło CO"],["dhw_electric_kwh","Prąd CWU"],
+    ["dhw_thermal_kwh","Ciepło CWU"]];
+  const energyPeriod=(values,start)=>{
+    const known=values.slice(start,start+96).filter(Number.isFinite);
+    return known.length?fmt(known.reduce((sum,value)=>sum+value,0),3,"kWh")+" · "+known.length+"/96":"—";
+  };
+  put("energyForecastIssued",energy?"Początek prognozy "+date(energy.origin_utc)+" · zapis "+date(meta.finished_at_utc):
+    "Oczekiwanie na pierwszą partię prognoz energii.");
+  tableRows("energyForecastRows",energy?energyChannels.map(([key,name])=>{
+    const values=energy.channels?.[key]||[];
+    return [name,energyPeriod(values,0),energyPeriod(values,96)];
+  }):[]);
 }
 const COMPARE_SERIES=[
   {key:"candidate_kwh",name:"A · najnowsza",color:"--teal"},
@@ -738,7 +751,9 @@ function renderExecution(r){
   }
   const unavailable=Object.entries({co:"CO",operation:"CWU/chłodzenie",forecast:"archiwum prognoz"})
     .filter(([k])=>r.sources[k]!=="OK").map(([,label])=>label);
-  put("operationsStatus",date(r.start_utc)+" – "+date(r.end_utc)+(unavailable.length?" · Niedostępne źródła: "+unavailable.join(", "):""));
+  if(r.sources.energy_forecast==="UNAVAILABLE")unavailable.push("archiwum energii shadow");
+  put("operationsStatus",date(r.start_utc)+" – "+date(r.end_utc)+(unavailable.length?" · Niedostępne źródła: "+unavailable.join(", "):"")+
+    (r.sources.energy_forecast==="NO_DATA"?" · Brak jeszcze prognoz energii shadow w tym okresie":""));
   for(const mode of Object.keys(executionTables))renderExecutionDays(mode,r.modes[mode]);
 }
 $("operationsRefresh").addEventListener("click",()=>refresh(true));

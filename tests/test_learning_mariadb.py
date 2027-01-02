@@ -298,9 +298,11 @@ class MariaDBIntegration(unittest.TestCase):
 
     def test_model_shadow_append_only_and_exact_forecast_identity(self):
         from ems_gpt_hp.model_shadow import ShadowStore, TABLE
+        from ems_gpt_hp.energy_forecast import CHANNELS as ENERGY_CHANNELS, CONTRACT as ENERGY_CONTRACT
         from ems_gpt_hp.forecast_inputs import A_MODEL_KIND, INPUT_CONTRACT
         from ems_gpt_hp.modulation_research import MODEL_KIND as C_PLUS_MODEL_KIND
-        from ems_gpt_hp.weather_shadow import WeatherSettings
+        from ems_gpt_hp.weather_shadow import WeatherSettings, dump
+        from hashlib import sha256
         import uuid
         s=ShadowStore(self.store.config)
         origin=START+timedelta(days=20)
@@ -331,8 +333,15 @@ class MariaDBIntegration(unittest.TestCase):
                                  c_plus_kwh=.23 if i==0 else None,
                                  c_plus_c_matched_kwh=.25 if i==0 else None)
                             for i,step in enumerate(steps)])
+        energy={"contract":ENERGY_CONTRACT,"origin_utc":new_origin.isoformat(),
+                "channels":{key:[.25]*192 for key in ENERGY_CHANNELS}}
+        report2.update(energy_forecast=energy,energy_forecast_sha256=sha256(dump(energy).encode()).hexdigest())
         self.assertTrue(s.append(new_batch,new_origin+timedelta(minutes=1),
                                 new_origin+timedelta(minutes=2),site,report2))
+        energy_rows=s.execution_energy_forecasts(site,new_origin,new_origin+timedelta(days=7))
+        self.assertNotIn(new_origin,energy_rows)
+        self.assertEqual(len(energy_rows),191)
+        self.assertEqual(energy_rows[new_origin+timedelta(minutes=15)],dict.fromkeys(ENERGY_CHANNELS,.25))
         self.assertEqual(s.first_origin(site),new_origin)
         latest=s.latest(site)
         self.assertEqual(latest["report"]["c_plus_model_kind"],C_PLUS_MODEL_KIND)

@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta, timezone
 from unittest import TestCase
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from threading import Event
 from types import SimpleNamespace
 from ems_gpt_hp.model_shadow import observations, LiveArchive, metrics, ShadowWorker, checked_payload, attach_a
@@ -125,6 +125,35 @@ class ModelShadow(TestCase):
         a={"batch":{"forecast_id":"one","status":"RESEARCH_PARTIAL"},"steps":[{"slot_start_utc":START,"candidate_kwh":0.0}]}
         r=attach_a({"steps":[{"start_utc":START.isoformat()},{"start_utc":(START+SLOT).isoformat()}]},a)
         self.assertEqual([x["a_kwh"] for x in r["steps"]],[0.0,None])
+
+    def test_energy_profile_archives_even_when_weather_variants_are_unavailable(self):
+        store,weather,archive,status=Mock(),Mock(),Mock(),Mock()
+        status.get.return_value={"database":"CONNECTED"}
+        history=store.causal_forecast_history.return_value
+        history.pending_latest.return_value=False
+        history.rows.return_value=([],{})
+        store.forecast_quarters.return_value=[]
+        store.forecast_view.return_value={
+            "batch":{"forecast_id":"new","issued_at_utc":START,"status":"RESEARCH_COMPLETE"},
+            "steps":[{"slot_start_utc":START,"candidate_kwh":.2}]}
+        archive.latest.return_value=None
+        archive.exists.return_value=False
+        archive.first_origin.return_value=None
+        archive.batches.return_value=[]
+        archive.eligible_origins.return_value=set()
+        opts=SimpleNamespace(weather=WeatherSettings(),history_days=40,timezone=timezone.utc)
+        worker=ShadowWorker(opts,store,weather,archive,status,Event(),
+            clock=lambda:START+timedelta(minutes=1),operation_power=Mock())
+        unavailable={"status":"UNAVAILABLE","reason":"INSUFFICIENT_ARCHIVED_ISSUES",
+            "steps":[{"start_utc":(START+i*SLOT).isoformat()} for i in range(192)]}
+        with patch("ems_gpt_hp.model_shadow.issue",return_value=unavailable), \
+                patch("ems_gpt_hp.model_shadow.canonical_actuals",return_value=({}, {}, {})):
+            worker.tick()
+        report=archive.append.call_args.args[-1]
+        self.assertEqual(report["status"],"UNAVAILABLE")
+        self.assertEqual(set(report["energy_forecast"]["channels"]),
+            {"co_thermal_kwh","dhw_electric_kwh","dhw_thermal_kwh"})
+        self.assertEqual(report["steps"][0]["a_kwh"],.2)
 
 
 class ReadinessTests(TestCase):
