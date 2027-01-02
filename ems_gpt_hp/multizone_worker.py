@@ -38,9 +38,11 @@ class MultiZoneWorker:
             state["qualification_end_utc"]=end.isoformat()
             measurements={t:{e:v for e,v in r.items() if e!=ids[-1] or t>=garage_from}
                           for t,r in all_measurements.items() if start<=t<end}
+            # Options.load already supplies a ZoneInfo; legacy callers may pass its key.
+            tz=opts.timezone if isinstance(opts.timezone,ZoneInfo) else ZoneInfo(opts.timezone)
             daily={}
             for t,values in measurements.items():
-                day=t.astimezone(ZoneInfo(opts.timezone)).date().isoformat()
+                day=t.astimezone(tz).date().isoformat()
                 daily[day]=daily.get(day,0)+int(all(e in values for e in ids))
             state["daily_complete_temperatures"]=daily
             complete=sum(all(e in x for e in ids) for x in measurements.values())

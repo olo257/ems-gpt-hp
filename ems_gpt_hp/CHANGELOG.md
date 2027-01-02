@@ -1,3 +1,7 @@
+## 0.5.55
+
+- Naprawa kalibracji czterostrefowej: dzienne pokrycie używa strefy ZoneInfo przekazanej przez Options.load, bez ponownego konstruowania. Test pełnego przebiegu workera z rzeczywistą konfiguracją, kwalifikacją danych, raportem i ochroną przed ponownym zapisem. Bez zmiany progów, źródeł, SQL, prognoz ani sterowania.
+
 ## 0.5.54
 
 - Dom: bieżąca wilgotność zewnętrzna z istniejącego kanału rh i prędkość wiatru z kanału wind, bez prezentowania wilgotności pomieszczeń; brak pomiaru to luka, nie zero.
