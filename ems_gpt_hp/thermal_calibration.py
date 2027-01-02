@@ -24,7 +24,7 @@ CONTRACTS = (CONTRACT, FIREPLACE_CONTRACT, TWO_ZONE_CONTRACT, REFERENCE_V2_CONTR
 DT = .25
 TAUS = (.5, 1., 2., 3., 4., 6.)  # unchanged two-zone model grid
 HOUSE_TAUS = tuple(i / 2 for i in range(1, 13))
-HOUSE_ALGORITHM_REVISION = "HOUSE_DELAY_GRID_0_5H_V2"
+HOUSE_ALGORITHM_REVISION = "HOUSE_DELAY_GRID_0_5H_V3_DIAGNOSTICS"
 BURN_IN = 96  # maximum 24 h; four storage time constants per candidate
 MIN_TRAIN = 7 * 96
 HORIZONS = (6, 12, 24)
@@ -202,16 +202,22 @@ def _pair(a, b, fa, fb):
     return x + (((fa[4]+fb[4])/2,) if len(fa)==5 else ()), (b.room-a.room)/DT
 
 
-def _fit(pairs, tau, diagnostics=None):
+def _fit(pairs, tau, diagnostics=None, details=None):
     def reject(reason):
         if diagnostics is not None:diagnostics[reason]=diagnostics.get(reason,0)+1
         return None
     x, y = np.asarray([p[0] for p in pairs]), np.asarray([p[1] for p in pairs])
     scale = np.linalg.norm(x, axis=0)
+    if details is not None:
+        details.update(feature_count=int(x.shape[1]), sample_count=len(pairs),
+                       no_variation_columns=[int(i) for i in np.flatnonzero(scale<1e-8)])
     if np.any(scale < 1e-8):
         return reject("NO_FEATURE_VARIATION")
     z = x/scale
     coef, _, rank, singular = np.linalg.lstsq(z, y, rcond=None)
+    if details is not None:
+        condition=float(singular[0]/singular[-1]) if singular[-1]>0 else None
+        details.update(rank=int(rank),condition_number=condition if condition is not None and isfinite(condition) else None)
     if rank != x.shape[1] or singular[-1] <= 0 or singular[0]/singular[-1] > 1e4:
         return reject("RANK_OR_CONDITION")
     coef = coef/scale
@@ -231,6 +237,11 @@ def _fit(pairs, tau, diagnostics=None):
     if any(not isfinite(p[k]) or not lo <= p[k] <= hi for k,(lo,hi) in bounds.items()):
         for k,(lo,hi) in bounds.items():
             if not isfinite(p[k]) or not lo <= p[k] <= hi:
+                if details is not None:
+                    # Diagnostic excess only: never expose a rejected fit as model parameters.
+                    details.setdefault("bound_violations",{})[k]={"minimum":lo,"maximum":hi,
+                        "direction":"NONFINITE" if not isfinite(p[k]) else "BELOW_MIN" if p[k]<lo else "ABOVE_MAX",
+                        "distance_outside":float(lo-p[k] if p[k]<lo else p[k]-hi) if isfinite(p[k]) else None}
                 reject("OUT_OF_BOUNDS_"+k.upper())
                 # Direction only: never publish rejected coefficients as parameters.
                 reject(("NONFINITE_" if not isfinite(p[k]) else "BELOW_MIN_" if p[k]<lo else "ABOVE_MAX_")+k.upper())
@@ -345,7 +356,8 @@ def evaluate(raw, radiation, end, days, minute_heat=None, *, fireplace=None):
         out["training_pairs"] = max(out["training_pairs"],len(pairs))
         diagnostic={"floor_delay_h":tau,"warmup_quarters":min(BURN_IN,int(4*tau/DT)),
                     "training_pairs":len(pairs),"common_training_pairs":0,
-                    "state":"INSUFFICIENT_VALID_HISTORY","fit_diagnostics":{}}
+                    "state":"INSUFFICIENT_VALID_HISTORY","fit_diagnostics":{},"fit_details":{},
+                    "missing_training_pairs":max(0,MIN_TRAIN-len(pairs))}
         diagnostics[tau]=diagnostic
         if len(pairs) >= MIN_TRAIN:candidates.append((tau,forcing,pairs))
     out["floor_delay_diagnostics"]=list(diagnostics.values())
@@ -360,7 +372,7 @@ def evaluate(raw, radiation, end, days, minute_heat=None, *, fireplace=None):
             diagnostic["state"]="COMMON_PAIRS_INSUFFICIENT"
             continue
         out["tested_floor_delays_h"].append(tau)
-        fit=_fit([pairs[i] for i in common_order],tau,diagnostic["fit_diagnostics"])
+        fit=_fit([pairs[i] for i in common_order],tau,diagnostic["fit_diagnostics"],diagnostic["fit_details"])
         for k,v in diagnostic["fit_diagnostics"].items():
             out["fit_diagnostics"][k]=out["fit_diagnostics"].get(k,0)+v
         diagnostic["state"]="FIT_VALID" if fit is not None else "UNIDENTIFIABLE_PARAMETERS"

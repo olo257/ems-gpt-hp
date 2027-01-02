@@ -419,6 +419,11 @@ function renderStatus(s){
   const fitReasons={NO_FEATURE_VARIATION:"Brak zmienności wejść",RANK_OR_CONDITION:"Zależne wejścia / złe uwarunkowanie",NONPOSITIVE_CAPACITY:"Niedodatnia pojemność",NONPHYSICAL_COEFFICIENT:"Niefizyczny współczynnik",NONPOSITIVE_EXCHANGE_SCALE:"Niedodatnia skala wymiany",COMMON_PAIRS_INSUFFICIENT:"Za mało wspólnych par"};
   const fitText=r=>Object.entries(r?.fit_diagnostics||{}).map(([k,n])=>(fitReasons[k]||(k.startsWith("OUT_OF_BOUNDS_")?"Poza zakresem: "+k.slice(14).toLowerCase():k))+" ("+n+")").join(" · ")||"—";
   put("thermalFitDiagnostics",fitText(tr));
+  const fitDetailText=d=>{
+    const f=d.fit_details||{}, bounds=Object.entries(f.bound_violations||{}).map(([k,v])=>k+": "+v.direction+" o "+fmt(v.distance_outside,4)+" (granice "+fmt(v.minimum,3)+"–"+fmt(v.maximum,3)+")");
+    return [fitText(d), f.rank==null?"":"rząd "+f.rank+"/"+f.feature_count+" · uwarunkowanie "+fmt(f.condition_number,1),
+      d.missing_training_pairs?"Brakuje "+d.missing_training_pairs+" par":"",...bounds].filter(v=>v&&v!=="—").join(" · ")||"—";
+  };
   const delayRows=$("thermalDelayRows");
   if(delayRows){
     delayRows.replaceChildren();
@@ -426,7 +431,7 @@ function renderStatus(s){
     const entries=Array.isArray(tr.floor_delay_diagnostics)?tr.floor_delay_diagnostics:[];
     for(const d of entries){
       const row=document.createElement("tr");
-      for(const value of [fmt(d.floor_delay_h,1),fmt(d.warmup_quarters,0),fmt(d.training_pairs,0)+" / "+fmt(tr.thresholds?.training_pairs,0),fmt(d.common_training_pairs,0),states[d.state]||"—",fitText(d)]){
+      for(const value of [fmt(d.floor_delay_h,1),fmt(d.warmup_quarters,0),fmt(d.training_pairs,0)+" / "+fmt(tr.thresholds?.training_pairs,0),fmt(d.common_training_pairs,0),states[d.state]||"—",fitDetailText(d)]){
         const cell=document.createElement("td");cell.textContent=value;row.append(cell);
       }delayRows.append(row);
     }
@@ -488,6 +493,10 @@ function renderStatus(s){
   const iq=s.forecast_input_quality||{},src=iq.paired_by_source||{};
   put("inputPairs",iq.paired_slots==null?"—":fmt(iq.paired_slots,0)+" / "+fmt(iq.expected_slots,0));
   put("inputContext",iq.a?.context_paired_slots==null?"—":fmt(iq.a.context_paired_slots,0)+" / 96");
+  const gapText=g=>!Array.isArray(g)?"—":!g.length?"Brak":g.map(x=>date(x.slot_start_utc)+" · "+x.reasons.join(", ")).join(" | ");
+  put("inputContextGaps",gapText(iq.a?.context_gaps));
+  const retry=s.forecast_context_retry||{};
+  put("forecastContextRetry",retry.state==="WAITING_CONTEXT"?fmt(retry.paired_slots,0)+" / 96 · "+gapText(retry.gaps):retry.state==="ISSUED"?date(retry.origin_utc)+" · "+(retry.trigger==="CONTEXT_READY"?"kontekst uzupełniony":"harmonogram / odzysk"):retry.state==="READY"?"Gotowy do ponowienia":"—");
   put("inputZeros",fmt(iq.zero_co_slots,0));
   put("inputRecorder",iq.paired_slots==null?"—":fmt((src.HA_RECORDER_5MIN||0)+(src.HA_RECORDER_5MIN_FLAG_BRIDGED||0),0));
   const w=s.weather_shadow||{},latest=w.latest||{},wn=$("weatherNotice");
@@ -511,6 +520,7 @@ function renderStatus(s){
   put("modelShadowContract",sm.input_contract||"—");
   const sq=sh.input_quality||{};
   put("inputBContext",sq.b?.context_paired_slots==null?"—":fmt(sq.b.context_paired_slots,0)+" / 96");
+  put("inputBContextGaps",gapText(sq.b?.context_gaps));
   put("inputBLabels",fmt(sq.b?.causal_co_label_slots,0));
   put("inputCDuty",fmt(sq.c?.known_humidity_and_duty_slots,0));
   put("modelShadowPairs",fmt(ab.paired_slots,0));put("modelShadowCPairs",fmt(bc.paired_slots,0));
