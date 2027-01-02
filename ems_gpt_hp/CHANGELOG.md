@@ -1,3 +1,8 @@
+## 0.5.54
+
+- Dom: bieżąca wilgotność zewnętrzna z istniejącego kanału rh i prędkość wiatru z kanału wind, bez prezentowania wilgotności pomieszczeń; brak pomiaru to luka, nie zero.
+- Uczenie: wyłącznie bieżący status kalibracji czterostrefowej (pary uczące i komplet temperatur); dawne raporty jedno- i dwustrefowe przeniesione do zwijanych sekcji archiwalnych w Dom, bez usuwania danych. Bez zmian modeli, progów, SQL ani sterowania.
+
 ## 0.5.53
 
 - Nazwy pomieszczeń: jawna konfiguracja etykiet w opcjach lokalnych, prawidłowy odczyt friendly_name z HASS jako alternatywa; bez utrwalania nazw w historii.

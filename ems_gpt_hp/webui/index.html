@@ -149,7 +149,9 @@
             <div><dt>Historia HA — godziny</dt><dd id="seedHours">—</dd></div>
             <div><dt>Kwadranse historii</dt><dd id="trainingSlots">—</dd></div>
             <div><dt>Model warunkowy COP (hybrydowy)</dt><dd id="hybridStatus">—</dd></div>
-            <div><dt>Kalibracja termiczna (badawcza)</dt><dd id="physicalStatus">—</dd></div>
+            <div><dt>Kalibracja czterostrefowa (shadow)</dt><dd id="physicalStatus">—</dd></div>
+            <div><dt>Pary uczące / wymagane</dt><dd id="physicalPairs">—</dd></div>
+            <div><dt>Komplet temperatur (aktualne okno)</dt><dd id="physicalCoverage">—</dd></div>
             <div><dt>Ostatni przyjęty model warunkowy COP</dt><dd id="acceptedModel">—</dd></div>
           </dl>
           <p class="footnote">Nieudane uczenie nie zastępuje poprzedniego przyjętego modelu. Żaden model nie wykonuje poleceń.</p>
@@ -161,71 +163,10 @@
             <div><dt>Model katalogowy / fizyczny — MAE (W)</dt><dd id="copRef">—</dd></div>
             <div><dt>Model warunkowy COP (hybrydowy) — MAE (W)</dt><dd id="copHybrid">—</dd></div>
             <div><dt>Model empiryczny — MAE (W)</dt><dd id="copEmpirical">—</dd></div>
-            <div><dt>Pilot domu — RMSE</dt><dd id="roomRmse">—</dd></div>
+            
           </dl>
         </article>
       </div>
-      <article class="card"><h2>Kalibracja termiczna budynku</h2>
-        <p>Model efektywny: straty, pojemność cieplna i opóźnienie oddawania ciepła przez podłogówkę. Nasłonecznienie satelitarne, nie produkcja PV. Wyłącznie badania.</p>
-        <dl class="stats">
-          <div><dt>Ostatnia próba</dt><dd id="thermalLast">—</dd></div>
-          <div><dt>Wynik próby</dt><dd id="thermalResult">—</dd></div>
-          <div><dt>Źródło promieniowania</dt><dd id="thermalSource">—</dd></div>
-          <div><dt>Archiwum promieniowania (kwadranse)</dt><dd id="thermalCoverage">—</dd></div>
-          <div><dt>Uczestniczące pary uczące</dt><dd id="thermalTrain">—</dd></div>
-          <div><dt>Kwadranse z pomiarami obiegu CO</dt><dd id="thermalInput">—</dd></div>
-          <div><dt>Uzupełnione z pełnych próbek minutowych</dt><dd id="thermalMinute">—</dd></div>
-          <div><dt>Błąd archiwum lub SQL</dt><dd id="thermalError">—</dd></div>
-          <div><dt>Diagnostyka dopasowania</dt><dd id="thermalFitDiagnostics">—</dd></div>
-          <div><dt>Ostatni zaakceptowany model</dt><dd id="thermalAccepted">—</dd></div>
-          <div><dt>Efektywne straty budynku</dt><dd id="thermalLoss">—</dd></div>
-          <div><dt>Efektywna pojemność budynku</dt><dd id="thermalCapacity">—</dd></div>
-          <div><dt>Stała czasowa obiegu/podłogi</dt><dd id="thermalDelay">—</dd></div>
-          <div><dt>Straty zależne od wiatru</dt><dd id="thermalWind">—</dd></div>
-          <div><dt>Efektywne zyski słoneczne</dt><dd id="thermalSolar">—</dd></div>
-          <div><dt>Efektywne zyski wewnętrzne</dt><dd id="thermalGain">—</dd></div>
-          <div><dt>Kominek — profil założony (nie pomiar)</dt><dd id="thermalFireplace">—</dd></div>
-          <div><dt>Kominek — efektywny zysk modelu</dt><dd id="thermalFireplaceGain">—</dd></div>
-          <div><dt>Pozorny bilans poza założonym profilem</dt><dd id="thermalFireplaceBalance">—</dd></div>
-        </dl>
-        <h3>Badanie stałej czasowej podłogówki</h3>
-        <p class="footnote">Dopasowanie tylko na wspólnych parach uczących, bez wyboru według walidacji. Brak wejścia resetuje rozgrzewanie (4 stałe czasowe).</p>
-        <div class="analysis-table-wrap" tabindex="0"><table class="analysis-table"><thead><tr><th>Stała (h)</th><th>Rozgrzewanie (kw.)</th><th>Pary / minimum</th><th>Wspólne pary</th><th>Wynik dopasowania</th><th>Diagnostyka</th></tr></thead><tbody id="thermalDelayRows"></tbody></table></div>
-        <h3>Walidacja ostatniej próby</h3>
-        <p id="thermalFireplaceComparison" class="footnote"></p>
-        <p class="footnote">Symulacja historyczna przy znanych danych pogody i mocy cieplnej. Nie jest to prognoza wystawiona z wyprzedzeniem. Porównanie z utrzymaniem temperatury początkowej.</p>
-        <div class="analysis-table-wrap" tabindex="0"><table class="analysis-table"><thead><tr><th>Horyzont</th><th>Bloki</th><th>RMSE (°C)</th><th>RMSE odniesienia (°C)</th><th>Maks. błąd (°C)</th><th>MAE końca (°C)</th></tr></thead><tbody>
-          <tr><td>6 h</td><td id="thermalBlocks6">—</td><td id="thermalRmse6">—</td><td id="thermalBase6">—</td><td id="thermalMax6">—</td><td id="thermalEnd6">—</td></tr>
-          <tr><td>12 h</td><td id="thermalBlocks12">—</td><td id="thermalRmse12">—</td><td id="thermalBase12">—</td><td id="thermalMax12">—</td><td id="thermalEnd12">—</td></tr>
-          <tr><td>24 h</td><td id="thermalBlocks24">—</td><td id="thermalRmse24">—</td><td id="thermalBase24">—</td><td id="thermalMax24">—</td><td id="thermalEnd24">—</td></tr>
-        </tbody></table></div>
-        <p class="footnote">Parametry pochodzą tylko z ostatniego zaakceptowanego modelu. Badawcza akumulacja ciepła jest efektywnym opóźnieniem, nie pomiarem masy ani pojemności samej posadzki. Nie zmienia sterowania CO.</p>
-      </article>
-      <article class="card"><h2>Kalibracja termiczna · dom i garaż</h2>
-        <p>Dom 90 m², garaż 30 m². Osobny model badawczy ze wspólną wymianą ciepła i efektywnym podziałem mocy CO. Wilgotność garażu jest diagnostyką, nie pomiarem zysków cieplnych.</p>
-        <dl class="stats">
-          <div><dt>Stan / wynik ostatniej próby</dt><dd id="garageModelState">—</dd></div>
-          <div><dt>Diagnostyka dopasowania</dt><dd id="garageFitDiagnostics">—</dd></div>
-          <div><dt>Dane po przełożeniu czujnika od</dt><dd id="garageFrom">—</dd></div>
-          <div><dt>Temperatura garażu (15 min)</dt><dd id="garageTemperature">—</dd></div>
-          <div><dt>Wilgotność garażu (15 min)</dt><dd id="garageHumidity">—</dd></div>
-          <div><dt>Pokrycie temperatury / RH (kwadranse)</dt><dd id="garageCoverage">—</dd></div>
-          <div><dt>Pary uczące / wymagane</dt><dd id="garageTraining">—</dd></div>
-          <div><dt>Ostatni zaakceptowany model</dt><dd id="garageAccepted">—</dd></div>
-          <div><dt>Straty domu / garażu</dt><dd id="garageLoss">—</dd></div>
-          <div><dt>Pojemność domu / garażu</dt><dd id="garageCapacity">—</dd></div>
-          <div><dt>Wymiana ciepła dom–garaż</dt><dd id="garageExchange">—</dd></div>
-          <div><dt>Efektywny udział CO garażu (nie pomiar)</dt><dd id="garageHeatShare">—</dd></div>
-          <div><dt>Kominek — zysk efektywny domu</dt><dd id="garageFireplace">—</dd></div>
-        </dl>
-        <h3>Walidacja obu stref</h3>
-        <div class="analysis-table-wrap" tabindex="0"><table class="analysis-table"><thead><tr><th>Horyzont</th><th>Bloki</th><th>RMSE domu / odniesienie (°C)</th><th>RMSE garażu / odniesienie (°C)</th></tr></thead><tbody>
-          <tr><td>6 h</td><td id="garageBlocks6">—</td><td id="garageHomeRmse6">—</td><td id="garageRmse6">—</td></tr>
-          <tr><td>12 h</td><td id="garageBlocks12">—</td><td id="garageHomeRmse12">—</td><td id="garageRmse12">—</td></tr>
-          <tr><td>24 h</td><td id="garageBlocks24">—</td><td id="garageHomeRmse24">—</td><td id="garageRmse24">—</td></tr>
-        </tbody></table></div>
-        <p class="footnote">Warunkowa symulacja historyczna; obie strefy muszą przejść walidację, inaczej parametry nie są publikowane. Model nie wpływa na sterowanie.</p>
-      </article>
     </section>
 
     <section id="houseReference" class="page hidden">
@@ -238,7 +179,8 @@
           <title id="zoneDiagramTitle">Czterostrefowy model fizyczny domu i garażu</title>
           <defs><marker id="zoneArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" class="fill-loss"/></marker></defs>
           <rect x="4" y="4" width="412" height="32" rx="8" class="hp-building"/>
-          <text x="210" y="24" class="diagram-label" text-anchor="middle">Otoczenie · <tspan id="zoneOutdoor">—</tspan></text>
+          <text x="210" y="17" class="diagram-label" text-anchor="middle">Otoczenie · <tspan id="zoneOutdoor">—</tspan></text>
+          <text x="210" y="29" class="diagram-small" text-anchor="middle">Wilgotność: <tspan id="zoneOutdoorRh">—</tspan> · Wiatr: <tspan id="zoneWind">—</tspan></text>
 
           <path d="M54 61V38" id="zoneLossPath0" class="flow loss-flow"/>
           <text x="59" y="48" class="diagram-small loss" id="zoneLoss0">—</text>
@@ -373,6 +315,68 @@
         <p class="footnote">Ocena warunkowa na znanej pogodzie i mocy CO, nie prognoza wyprzedzająca. Przed pełnym pokryciem wyniki są wstępne. Nawet spełnienie progów nie powoduje akceptacji automatycznego modelu ani sterowania.</p>
         </details>
       </article>
+      <article class="card"><details id="legacySingleCalibration"><summary>Archiwalna kalibracja jednostrefowa</summary>
+        <p>Dawny model efektywny: straty, pojemność cieplna i opóźnienie oddawania ciepła przez podłogówkę. Nasłonecznienie satelitarne, nie produkcja PV. Wyłącznie badania.</p>
+        <dl class="stats">
+          <div><dt>Pilot domu — RMSE</dt><dd id="roomRmse">—</dd></div>
+          <div><dt>Ostatnia próba</dt><dd id="thermalLast">—</dd></div>
+          <div><dt>Wynik próby</dt><dd id="thermalResult">—</dd></div>
+          <div><dt>Źródło promieniowania</dt><dd id="thermalSource">—</dd></div>
+          <div><dt>Archiwum promieniowania (kwadranse)</dt><dd id="thermalCoverage">—</dd></div>
+          <div><dt>Uczestniczące pary uczące</dt><dd id="thermalTrain">—</dd></div>
+          <div><dt>Kwadranse z pomiarami obiegu CO</dt><dd id="thermalInput">—</dd></div>
+          <div><dt>Uzupełnione z pełnych próbek minutowych</dt><dd id="thermalMinute">—</dd></div>
+          <div><dt>Błąd archiwum lub SQL</dt><dd id="thermalError">—</dd></div>
+          <div><dt>Diagnostyka dopasowania</dt><dd id="thermalFitDiagnostics">—</dd></div>
+          <div><dt>Ostatni zaakceptowany model</dt><dd id="thermalAccepted">—</dd></div>
+          <div><dt>Efektywne straty budynku</dt><dd id="thermalLoss">—</dd></div>
+          <div><dt>Efektywna pojemność budynku</dt><dd id="thermalCapacity">—</dd></div>
+          <div><dt>Stała czasowa obiegu/podłogi</dt><dd id="thermalDelay">—</dd></div>
+          <div><dt>Straty zależne od wiatru</dt><dd id="thermalWind">—</dd></div>
+          <div><dt>Efektywne zyski słoneczne</dt><dd id="thermalSolar">—</dd></div>
+          <div><dt>Efektywne zyski wewnętrzne</dt><dd id="thermalGain">—</dd></div>
+          <div><dt>Kominek — profil założony (nie pomiar)</dt><dd id="thermalFireplace">—</dd></div>
+          <div><dt>Kominek — efektywny zysk modelu</dt><dd id="thermalFireplaceGain">—</dd></div>
+          <div><dt>Pozorny bilans poza założonym profilem</dt><dd id="thermalFireplaceBalance">—</dd></div>
+        </dl>
+        <h3>Badanie stałej czasowej podłogówki</h3>
+        <p class="footnote">Dopasowanie tylko na wspólnych parach uczących, bez wyboru według walidacji. Brak wejścia resetuje rozgrzewanie (4 stałe czasowe).</p>
+        <div class="analysis-table-wrap" tabindex="0"><table class="analysis-table"><thead><tr><th>Stała (h)</th><th>Rozgrzewanie (kw.)</th><th>Pary / minimum</th><th>Wspólne pary</th><th>Wynik dopasowania</th><th>Diagnostyka</th></tr></thead><tbody id="thermalDelayRows"></tbody></table></div>
+        <h3>Walidacja ostatniej próby</h3>
+        <p id="thermalFireplaceComparison" class="footnote"></p>
+        <p class="footnote">Symulacja historyczna przy znanych danych pogody i mocy cieplnej. Nie jest to prognoza wystawiona z wyprzedzeniem. Porównanie z utrzymaniem temperatury początkowej.</p>
+        <div class="analysis-table-wrap" tabindex="0"><table class="analysis-table"><thead><tr><th>Horyzont</th><th>Bloki</th><th>RMSE (°C)</th><th>RMSE odniesienia (°C)</th><th>Maks. błąd (°C)</th><th>MAE końca (°C)</th></tr></thead><tbody>
+          <tr><td>6 h</td><td id="thermalBlocks6">—</td><td id="thermalRmse6">—</td><td id="thermalBase6">—</td><td id="thermalMax6">—</td><td id="thermalEnd6">—</td></tr>
+          <tr><td>12 h</td><td id="thermalBlocks12">—</td><td id="thermalRmse12">—</td><td id="thermalBase12">—</td><td id="thermalMax12">—</td><td id="thermalEnd12">—</td></tr>
+          <tr><td>24 h</td><td id="thermalBlocks24">—</td><td id="thermalRmse24">—</td><td id="thermalBase24">—</td><td id="thermalMax24">—</td><td id="thermalEnd24">—</td></tr>
+        </tbody></table></div>
+        <p class="footnote">Parametry pochodzą tylko z ostatniego zaakceptowanego modelu. Badawcza akumulacja ciepła jest efektywnym opóźnieniem, nie pomiarem masy ani pojemności samej posadzki. Nie zmienia sterowania CO.</p>
+      </details></article>
+      <article class="card"><details id="legacyDualCalibration"><summary>Archiwalna kalibracja dwustrefowa — dom i garaż</summary>
+        <p>Dawna geometria: dom 90 m², garaż 30 m². Osobny model badawczy ze wspólną wymianą ciepła i efektywnym podziałem mocy CO. Wilgotność garażu jest diagnostyką, nie pomiarem zysków cieplnych.</p>
+        <dl class="stats">
+          <div><dt>Stan / wynik ostatniej próby</dt><dd id="garageModelState">—</dd></div>
+          <div><dt>Diagnostyka dopasowania</dt><dd id="garageFitDiagnostics">—</dd></div>
+          <div><dt>Dane po przełożeniu czujnika od</dt><dd id="garageFrom">—</dd></div>
+          <div><dt>Temperatura garażu (15 min)</dt><dd id="garageTemperature">—</dd></div>
+          <div><dt>Wilgotność garażu (15 min)</dt><dd id="garageHumidity">—</dd></div>
+          <div><dt>Pokrycie temperatury / RH (kwadranse)</dt><dd id="garageCoverage">—</dd></div>
+          <div><dt>Pary uczące / wymagane</dt><dd id="garageTraining">—</dd></div>
+          <div><dt>Ostatni zaakceptowany model</dt><dd id="garageAccepted">—</dd></div>
+          <div><dt>Straty domu / garażu</dt><dd id="garageLoss">—</dd></div>
+          <div><dt>Pojemność domu / garażu</dt><dd id="garageCapacity">—</dd></div>
+          <div><dt>Wymiana ciepła dom–garaż</dt><dd id="garageExchange">—</dd></div>
+          <div><dt>Efektywny udział CO garażu (nie pomiar)</dt><dd id="garageHeatShare">—</dd></div>
+          <div><dt>Kominek — zysk efektywny domu</dt><dd id="garageFireplace">—</dd></div>
+        </dl>
+        <h3>Walidacja obu stref</h3>
+        <div class="analysis-table-wrap" tabindex="0"><table class="analysis-table"><thead><tr><th>Horyzont</th><th>Bloki</th><th>RMSE domu / odniesienie (°C)</th><th>RMSE garażu / odniesienie (°C)</th></tr></thead><tbody>
+          <tr><td>6 h</td><td id="garageBlocks6">—</td><td id="garageHomeRmse6">—</td><td id="garageRmse6">—</td></tr>
+          <tr><td>12 h</td><td id="garageBlocks12">—</td><td id="garageHomeRmse12">—</td><td id="garageRmse12">—</td></tr>
+          <tr><td>24 h</td><td id="garageBlocks24">—</td><td id="garageHomeRmse24">—</td><td id="garageRmse24">—</td></tr>
+        </tbody></table></div>
+        <p class="footnote">Warunkowa symulacja historyczna; obie strefy muszą przejść walidację, inaczej parametry nie są publikowane. Model nie wpływa na sterowanie.</p>
+      </details></article>
     </section>
 
     <section id="forecast" class="page hidden">

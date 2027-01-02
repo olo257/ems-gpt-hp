@@ -994,3 +994,16 @@ ale nie stanowią dowodu temperatury garażu. Detektor kominka nadal używa
 tylko pięciu czujników niezależnych od garażu. Widok pokazuje pokrycie
 bieżącego okna i osobno wejścia ostatniego przebiegu (grace promieniowania
 3 h oraz ponowienie po 24 nowych pełnych kwadransach lub 6 h).
+
+### Prezentacja kalibracji (0.5.54)
+
+Karta Uczenie pokazuje status, pary uczące i komplet temperatur modelu
+czterostrefowego, niezależnie od statusu dawnych modeli. Raporty jedno- i
+dwustrefowe są nadal dostępne w zamkniętych sekcjach archiwalnych karty Dom.
+Zmiana wyłącznie prezentacyjna; starsze badania i ich wykorzystanie przez
+prognozy pozostają bez zmian. Brak raportu oznacza brak wyniku, nie zero.
+
+Otoczenie na schemacie Dom pokazuje również wilgotność zewnętrzną
+(konfigurowany kanał rh, %) i prędkość wiatru (wind, km/h), z tego samego
+bieżącego odczytu HA. Brak lub nieprawidłowa jednostka daje lukę; bez zmian
+uczenia, prognoz, zapisu SQL i sterowania.

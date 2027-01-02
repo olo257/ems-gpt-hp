@@ -263,7 +263,13 @@ function renderZones(){
   const keys=["day","rooms","other","garage"],names=["Dzienna","Pokoje","Pozostałe","Garaż"];
   put("zoneLiveStamp",zoneLive.house?.checked_at_utc?"HA · "+date(zoneLive.house.checked_at_utc):"HA · brak odczytu");
   put("zoneModelStamp",zoneReport.state==="DISABLED"?"Model czterostrefowy wyłączony":(label(r.status||zoneReport.state)||"Oczekiwanie")+(r.accepted?" · zaakceptowana":r.status?" · niezaakceptowana":"")+(r.finished_at_utc?" · "+date(r.finished_at_utc):"")+(latest.slot_utc?" · kwadrans "+date(latest.slot_utc):""));
-  put("zoneOutdoor",fmt(zoneLive.house?.outdoor_c,2,"°C"));put("zoneCircuit",housePower(zoneLive.house?.circuit_kw));
+  const zs=zoneReport.state;
+  const zoneState=zs==="IDLE"?(r.status?label(r.status):"Oczekiwanie na raport"):zs==="WAITING_DATABASE"?"Oczekiwanie na bazę":zs?label(zs):"Oczekiwanie na raport";
+  put("physicalStatus",zoneState+(r.status&&zs==="IDLE"?(r.accepted?" · zaakceptowana badawczo":" · niezaakceptowana"):""));
+  put("physicalPairs",fmt(r.training_pairs,0)+" / 672");
+  put("physicalCoverage",fmt(zoneReport.complete_temperature_quarters,0));
+  put("zoneOutdoor",fmt(zoneLive.house?.outdoor_c,2,"°C"));
+  put("zoneOutdoorRh",fmt(zoneLive.house?.outdoor_rh_pct,1,"%"));put("zoneWind",fmt(zoneLive.house?.wind_kmh,1,"km/h"));put("zoneCircuit",housePower(zoneLive.house?.circuit_kw));
   keys.forEach((k,i)=>{
     const g=cfg[k];
     put("zoneGeometry"+i,g?fmt(g.area_m2,1,"m²")+" / "+fmt(g.volume_m3,1,"m³"):"—");
@@ -468,7 +474,6 @@ function renderStatus(s){
     if(!entries.length){const row=document.createElement("tr"),cell=document.createElement("td");cell.colSpan=6;cell.textContent="Oczekiwanie na próbę pełnej siatki opóźnień.";row.append(cell);delayRows.append(row);}
   }
   put("thermalLast",date(tr.finished_at_utc));put("thermalResult",thermalLabels[tr.status||th.state]||"—");
-  put("physicalStatus",thermalLabels[tr.status||th.state]||label(run.physical_status));
   put("thermalSource",th.source?"Open-Meteo · satelita (W/m²)":"—");
   put("thermalCoverage",th.expected_quarters==null?"—":fmt(th.radiation_quarters,0)+" / "+fmt(th.expected_quarters,0));
   put("thermalTrain",fmt(tr.training_pairs,0));put("thermalInput",fmt(tr.heat_input_quarters,0));put("thermalMinute",fmt(tr.minute_circuit_quarters,0));
