@@ -122,7 +122,7 @@ class ThermalWorker:
             self.status.update(thermal_calibration=state);return
         site=site_key(self.opts.weather)
         # Do not present an accepted model from another temperature mapping.
-        scope_data=[site,sorted(self.opts.entities.items()),
+        scope_data=[site,HOUSE_ALGORITHM_REVISION,"HISTORICAL_TEMPERATURE_V1",sorted(self.opts.entities.items()),
             self.opts.shared_temperature_from.isoformat() if self.opts.shared_temperature_from is not None else None]
         fireplace=getattr(self.opts,"fireplace",None)
         enabled=fireplace is not None and fireplace.enabled
@@ -175,7 +175,7 @@ class ThermalWorker:
             probe=retry_probe_due(latest,at,self.last_probe)
             if (due or retry or probe) and (self.last_attempt is None or at-self.last_attempt>=timedelta(minutes=15)):
                 self.last_probe=at
-                raw=self.history.quarters(end,self.opts.history_days)
+                raw=self.history.quarters(end,self.opts.history_days,historical_temperature=True)
                 # Cut to the explicit radiation window; a stale future row cannot be used.
                 raw=[r for r in raw if start<=aware(r["slot_start_utc"])<end]
                 inputs={t:(v,sha256(dump([seconds,digest]).encode()).hexdigest()) for t,(v,seconds,digest) in radiation.items()}

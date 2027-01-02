@@ -416,13 +416,13 @@ function renderStatus(s){
   put("roomRmse",fmt(run.house_pilot?.room_rmse_c,3,"°C"));
   const th=s.thermal_calibration||{},tr=th.latest||{},ta=th.accepted||{},tp=ta.parameters||{};
   const thermalLabels={STALE:"Kontrola nieświeża",DISABLED:"Wyłączona",LOCATION_NOT_ENABLED:"Włącz archiwum pogody z właściwą lokalizacją",UNAVAILABLE:"Brak dostępu do danych / schematu",WAITING:"Oczekiwanie",MISSING_RADIATION:"Brak promieniowania",INSUFFICIENT_HISTORY:"Za krótka historia",INSUFFICIENT_VALID_HISTORY:"Za mało poprawnych par",UNIDENTIFIABLE_PARAMETERS:"Nieidentyfikowalne parametry",INSUFFICIENT_HOLDOUT:"Za mało pełnych bloków walidacji",UNSTABLE_HOLDOUT:"Niestabilna symulacja",HOLDOUT_REJECTED:"Walidacja odrzucona",RESEARCH_ACCEPTED:"Zaakceptowana badawczo"};
-  const fitReasons={NO_FEATURE_VARIATION:"Brak zmienności wejść",RANK_OR_CONDITION:"Zależne wejścia / złe uwarunkowanie",NONPOSITIVE_CAPACITY:"Niedodatnia pojemność",NONPHYSICAL_COEFFICIENT:"Niefizyczny współczynnik",NONPOSITIVE_EXCHANGE_SCALE:"Niedodatnia skala wymiany",COMMON_PAIRS_INSUFFICIENT:"Za mało wspólnych par"};
+  const fitReasons={NO_FEATURE_VARIATION:"Brak zmienności wejść",RANK_OR_CONDITION:"Zależne wejścia / złe uwarunkowanie",NONPOSITIVE_CAPACITY:"Niedodatnia pojemność",NO_FEASIBLE_PHYSICAL_FIT:"Brak dopasowania w granicach fizycznych",NONPHYSICAL_COEFFICIENT:"Niefizyczny współczynnik",NONPOSITIVE_EXCHANGE_SCALE:"Niedodatnia skala wymiany",COMMON_PAIRS_INSUFFICIENT:"Za mało wspólnych par"};
   const fitText=r=>Object.entries(r?.fit_diagnostics||{}).map(([k,n])=>(fitReasons[k]||(k.startsWith("OUT_OF_BOUNDS_")?"Poza zakresem: "+k.slice(14).toLowerCase():k))+" ("+n+")").join(" · ")||"—";
   put("thermalFitDiagnostics",fitText(tr));
   const fitDetailText=d=>{
     const f=d.fit_details||{}, bounds=Object.entries(f.bound_violations||{}).map(([k,v])=>k+": "+v.direction+" o "+fmt(v.distance_outside,4)+" (granice "+fmt(v.minimum,3)+"–"+fmt(v.maximum,3)+")");
-    return [fitText(d), f.rank==null?"":"rząd "+f.rank+"/"+f.feature_count+" · uwarunkowanie "+fmt(f.condition_number,1),
-      d.missing_training_pairs?"Brakuje "+d.missing_training_pairs+" par":"",...bounds].filter(v=>v&&v!=="—").join(" · ")||"—";
+    return [fitText(d), f.fit_method==="PHYSICAL_CONSTRAINED_LS"?"Regresja ograniczona; RMSE uczące "+fmt(f.unconstrained_training_rmse_c_per_h,4)+" → "+fmt(f.constrained_training_rmse_c_per_h,4)+" °C/h":"", f.rank==null?"":"rząd "+f.rank+"/"+f.feature_count+" · uwarunkowanie "+fmt(f.condition_number,1),
+      d.missing_training_pairs?"Brakuje "+d.missing_training_pairs+" par":"",...(bounds.length?["Naruszenia pierwotnej regresji: "+bounds.join(", ")]:[])].filter(v=>v&&v!=="—").join(" · ")||"—";
   };
   const delayRows=$("thermalDelayRows");
   if(delayRows){

@@ -1,3 +1,9 @@
+## 0.5.50
+
+- Kalibracja domu: regresja najmniejszych kwadratów z dotychczasowymi granicami fizycznymi; porównanie błędu uczącego z regresją bez ograniczeń, diagnostyka aktywnych granic, kroku temperatury i opóźnień promieniowania. Bez obniżania progów walidacji.
+- Wszystkie termiczne odczyty historii stosują zarejestrowane źródło temperatury z danego pełnego kwadransa; brak mapowania i estymacje są wykluczane.
+- Bez zmian SQL, uprawnień, archiwalnych emisji, sterowania lub trybu shadow.
+
 ## 0.5.49
 
 - B/C/C+: wybór całego rekordu według dostępności w chwili decyzji i wersjonowane źródło temperatury Core; bez zmian progów, A, sterowania lub emitowanych archiwów.

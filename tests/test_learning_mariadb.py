@@ -561,6 +561,13 @@ class MariaDBIntegration(unittest.TestCase):
             row=next(r for r in rows if sqltime(r["slot_start_utc"])==start)
             self.assertEqual(normalize(row).quarter.outdoor_c,-4.)
             self.assertEqual(meta["outdoor_entity_id"],new)
+            thermal=s.quarters(t+8*q,1,historical_temperature=True)
+            row=next(r for r in thermal if sqltime(r["slot_start_utc"])==start)
+            self.assertEqual(row["outdoor"],-2.)
+            self.assertEqual(row["outdoor_entity_id"],old)
+            current=s.quarters(t+8*q,1)
+            row=next(r for r in current if sqltime(r["slot_start_utc"])==start)
+            self.assertEqual(row["outdoor"],-4.)
             for sql in ("UPDATE ems_gpt_core_temperature_source_history SET evidence='forbidden'",
                         "DELETE FROM ems_gpt_core_temperature_source_history",
                         "INSERT INTO ems_gpt_core_temperature_source_history SELECT * FROM ems_gpt_core_temperature_source_history"):
