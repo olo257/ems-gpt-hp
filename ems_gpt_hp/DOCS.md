@@ -894,3 +894,19 @@ przyczyny odrzucenia zachowują regularny harmonogram. WebUI rozróżnia braki
 CO, temperatury, wierszy i czas dostępności. Kalibracja otrzymuje dodatkowe
 diagnostyki, ale nie nowe progi. Domyślne okno odzysku to 168 h; istniejące
 ustawienia Supervisor nie są nadpisywane przez manifest.
+
+
+### Synchronizacja emisji ze wspólną temperaturą Core (0.5.47)
+
+Po zamknięciu pomiarów CO Core może jeszcze zapisywać temperatury.
+Dla wszystkich wyzwalaczy emisji A (harmonogram, odzysk, rozruch i ponowienie)
+po aktywacji wspólnej temperatury ostatniego zamkniętego kwadransa obowiązuje
+lekki odczyt 24 h: pełne 96 fizycznych par CO/temperatura i przyczynowa
+dostępność najnowszej pary zgodnie z dotychczasowym marginesem jednej minuty.
+Niepełny kontekst oznacza WAITING_SHARED_CONTEXT, z dokładnym wskazaniem luk,
+bez pełnego dopasowania i bez zapisywania pustej emisji. Pozostaje dotychczasowy
+zapisany wynik prognozy, a wyzwalacz odzysku nie jest konsumowany. Odczyt
+ponawiany maksymalnie raz na minutę; po zmianie origin nie zapisuje się emisji
+wstecz. Przyczynowa kwalifikacja całej historii B/C, progi, SQL i sterowanie
+pozostają bez zmian. Jeśli brak historyczny nie zostanie odzyskany, prognoza
+czeka aż 24-godzinne okno stanie się kompletne.
