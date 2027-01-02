@@ -238,7 +238,7 @@ def _predict(fitted, vector):
 
 MIN_ARCHIVED_ISSUE_DAYS = 7
 
-def issue(observations, archive, origin, provider, *, decision_at=None, historic_decisions=None, historic_candidates=None, include_modulation=False):
+def issue(observations, archive, origin, provider, *, decision_at=None, historic_decisions=None, historic_candidates=None, include_modulation=False, historical_history=None):
     """B weather, C weather + expected defrost duty. All fitting as of origin.
 
     Historic issue weather is selected by receipt and model run; training labels
@@ -327,14 +327,20 @@ def issue(observations, archive, origin, provider, *, decision_at=None, historic
             def accept(model,count,t,cutoff,snapshot):
                 row[model]={"examples":count,"reason":"QUALIFIED","origin_utc":t.isoformat(),
                             "decision_at_utc":cutoff.isoformat(),"snapshot_id":snapshot}
+                if source_meta is not None:row[model]["temperature_mapping"]=source_meta
             for earlier,cutoff,snapshot,_ in candidates:
                 if earlier+HORIZON_SLOTS*SLOT>origin:continue
                 pending=[m for m in models if not row[m]["examples"]]
                 if not pending:break
                 reason=None
+                historic=history;source_meta=None
+                if earlier<=cutoff<earlier+SLOT and historical_history is not None:
+                    historic,source_meta=historical_history(cutoff)
                 if not earlier<=cutoff<earlier+SLOT:
                     reason="INVALID_DECISION_CUTOFF"
-                elif (ctx:=_context(history,earlier,cutoff)) is None:
+                elif historic is None:
+                    reason="MISSING_HISTORIC_SOURCE_MAPPING"
+                elif (ctx:=_context(historic,earlier,cutoff)) is None:
                     reason="MISSING_CAUSAL_24H_CONTEXT"
                 elif (past:=archive.select_recorded(earlier,provider,cutoff,snapshot)) is None:
                     reason="MISSING_PINNED_WEATHER"
@@ -355,7 +361,7 @@ def issue(observations, archive, origin, provider, *, decision_at=None, historic
                     origins.append(earlier);result["training_vintages"].append(old_vintage.digest)
                     accept("b",len(items),earlier,cutoff,snapshot)
                 if "c" not in pending and "c_plus" not in pending:continue
-                duty=_duty(history,cutoff)
+                duty=_duty(historic,cutoff)
                 matched=[(w,lead,f,a,risk) for w,lead,f,a in items
                          if (risk:=duty.get(_bin(w.temperature_c,w.humidity_pct))) is not None]
                 if "c" in pending:
@@ -367,7 +373,7 @@ def issue(observations, archive, origin, provider, *, decision_at=None, historic
                 if "c_plus" in pending:
                     if not matched:
                         reject("c_plus","NO_SUPPORTED_DEFROST_BINS");continue
-                    mod_profile=modulation_call(profile,history,earlier,cutoff)
+                    mod_profile=modulation_call(profile,historic,earlier,cutoff)
                     if modulation_failed:
                         reject("c_plus","MODULATION_RESEARCH_FAILED");continue
                     if not mod_profile.context_ready:

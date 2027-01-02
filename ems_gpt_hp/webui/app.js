@@ -518,13 +518,14 @@ function renderStatus(s){
       " (brakuje "+fmt(ready.bc_missing_issue_days,0)+") · C: "+fmt(ready.c_issue_days,0)+" dni · C+: "+fmt(ready.c_plus_issue_days,0)+" / "+fmt(ready.c_plus_required_issue_days,0)+
       " (brakuje "+fmt(ready.c_plus_missing_issue_days,0)+"). Dni kwalifikujące się, nie termin gotowości.");
   const qualification=sh.training_qualification;
-  const qualificationReasons={QUALIFIED:"Zakwalifikowany",NO_RECORDED_ISSUE:"Brak emisji",NO_EMISSION_IN_WINDOW:"Brak emisji w oknie ±3 h",IMMATURE_48H:"Horyzont 48 h niezakończony",INVALID_DECISION_CUTOFF:"Nieprawidłowy czas decyzji",MISSING_CAUSAL_24H_CONTEXT:"Niepełny kontekst 96/96",MISSING_PINNED_WEATHER:"Brak przypisanej pogody",NO_AVAILABLE_CO_LABELS:"Brak pomiarów EE CO",NO_SUPPORTED_DEFROST_BINS:"Brak wsparcia odszraniania",INSUFFICIENT_RECENT_MODULATION_OR_DEFROST:"Niepełny kontekst modulacji/odszraniania",NO_SUPPORTED_MODULATION_BINS:"Brak wsparcia modulacji",MODULATION_RESEARCH_FAILED:"Błąd badania modulacji"};
-  const qcell=m=>m?.examples ? fmt(m.examples,0)+" kw. · "+date(m.origin_utc)+" → "+date(m.decision_at_utc) : (qualificationReasons[m?.reason]||m?.reason||"—");
+  const qualificationReasons={QUALIFIED:"Zakwalifikowany",NO_RECORDED_ISSUE:"Brak emisji",NO_EMISSION_IN_WINDOW:"Brak emisji w oknie ±3 h",IMMATURE_48H:"Horyzont 48 h niezakończony",INVALID_DECISION_CUTOFF:"Nieprawidłowy czas decyzji",MISSING_CAUSAL_24H_CONTEXT:"Niepełny kontekst 96/96",MISSING_HISTORIC_SOURCE_MAPPING:"Brak udokumentowanego źródła temperatury Core",MISSING_PINNED_WEATHER:"Brak przypisanej pogody",NO_AVAILABLE_CO_LABELS:"Brak pomiarów EE CO",NO_SUPPORTED_DEFROST_BINS:"Brak wsparcia odszraniania",INSUFFICIENT_RECENT_MODULATION_OR_DEFROST:"Niepełny kontekst modulacji/odszraniania",NO_SUPPORTED_MODULATION_BINS:"Brak wsparcia modulacji",MODULATION_RESEARCH_FAILED:"Błąd badania modulacji"};
+  const qcell=m=>m?.examples ? fmt(m.examples,0)+" kw. · "+date(m.origin_utc)+" → "+date(m.decision_at_utc)+(m.temperature_mapping?.outdoor_entity_id?" · "+m.temperature_mapping.outdoor_entity_id:"") : (qualificationReasons[m?.reason]||m?.reason||"—");
   put("qualificationStatus",Array.isArray(qualification)?"Rzeczywiste dni UTC: B "+qualification.filter(r=>r.b?.examples>0).length+", C "+qualification.filter(r=>r.c?.examples>0).length+", C+ "+qualification.filter(r=>r.c_plus?.examples>0).length+".":"Audyt niedostępny dla tej partii — oczekiwanie na kwalifikację w nowej emisji.");
   tableRows("qualificationRows",Array.isArray(qualification)?qualification.map(r=>[r.day_utc,
       [r.recorded,r.in_window,r.matured].join(" / "),qcell(r.b),qcell(r.c),qcell(r.c_plus),
       Object.entries(r.rejections||{}).map(([k,n])=>{const [m,reason]=k.split(":");return m.replace("c_plus","c+").toUpperCase()+": "+(qualificationReasons[reason]||reason)+" ("+n+")"}).join("; ")||"—"]):[]);
-  put("modelShadowContract",sm.input_contract||"—");
+  const mapping=sh.temperature_mapping;
+  put("modelShadowContract",(sm.input_contract||"—")+(mapping?" · Core (źródła): "+(mapping.registry||"—")+" · "+(mapping.outdoor_entity_id||"—")+(mapping.registry_matches===false?" · brak zgodnego przypisania historycznego":""):""));
   const sq=sh.input_quality||{};
   put("inputBContext",sq.b?.context_paired_slots==null?"—":fmt(sq.b.context_paired_slots,0)+" / 96");
   put("inputBContextGaps",gapText(sq.b?.context_gaps));

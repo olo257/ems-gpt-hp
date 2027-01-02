@@ -233,6 +233,9 @@ class ShadowIntegration(TestCase):
                                                      "status":"INSUFFICIENT_HISTORY","model_kind":A_MODEL_KIND},
                                          "steps":[]}
         store.forecast_quarters.return_value=[]
+        from ems_gpt_hp.causal_history import CausalHistory
+        store.causal_forecast_history.return_value=CausalHistory([],[],[],{},[],None,(None,None))
+        archive.decision_candidates.return_value=[]
         archive.latest.return_value=None;archive.exists.return_value=False
         archive.decisions.return_value={};archive.batches.return_value=[]
         archive.first_origin.return_value=None;archive.eligible_origins.return_value=set()

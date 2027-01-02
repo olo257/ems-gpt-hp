@@ -926,3 +926,16 @@ decyzji mogą się nakładać; C+ zachowuje próg unikalnych etykiet.
 Tabela Prognoza pokazuje dzienne przyczyny odrzucenia i wybrane decyzje;
 brak audytu oznacza wcześniejszą blokadę lub starszą partię. Bez zmian progów,
 schematu SQL, kontraktu pomiarowego, kalibracji i trybu shadow.
+
+### Historyczne źródło temperatury i kwalifikacja as-of (0.5.49)
+Shadow B/C/C+ odczytuje wszystkie wersje rekordów raz, następnie dla każdej
+zarejestrowanej decyzji wybiera wyłącznie rekordy dostępne w jej chwili,
+przed rankingiem kompletności i źródła. Nie łączy technicznych części
+różnych rekordów. Źródło temperatury pochodzi z historii konfiguracji Core
+(`ems_gpt_core_temperature_source_history`, HP tylko SELECT). Bieżące prognozy
+używają aktualnej konfiguracji; brak lub konflikt historycznego przypisania
+jest jawny, nie wolno wnioskować o konfiguracji z daty backfillu.
+Czas publikacji temperatury i margines jednej minuty pozostają obowiązujące.
+Archiwum poprzednich emisji jest niezmienne. Wyniki kwalifikacji i metadane
+źródła są dostępne w kolejnych rzeczywistych raportach shadow, nie jako
+sztucznie antydatowane emisje. Progi i sterowanie bez zmian.
