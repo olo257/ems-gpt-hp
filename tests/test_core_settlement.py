@@ -6,7 +6,8 @@ import unittest
 from zoneinfo import ZoneInfo
 from unittest.mock import Mock
 from ems_gpt_hp.core_settlement import (
-    Q, PROCESSES, Missing, reconcile, verified_trace, summarize, SettlementWorker, digest, classify_coverage, classify_daily_coverage)
+    Q, PAGE, FULL_RECHECK, RETRY_SAME_EVIDENCE, PROCESSES, Missing, reconcile, verified_trace, summarize,
+    SettlementWorker, digest, classify_coverage, classify_daily_coverage)
 from ems_gpt_hp.learning_app import Status
 from test_core_economic_replay import payload
 from test_core_replay_archive import ATTEMPT,RUN,raw
@@ -125,6 +126,12 @@ class RecoveryQueueTests(unittest.TestCase):
         w.reason_slots[stamp]=("MINUTE_COVERAGE","14")
         return h,s,p,trace,stamp,at,status,st,w
 
+    def expose_candidates(self, store, headers):
+        def candidates(start, end, after, *, exclude=()):
+            return [header for stamp, header in sorted(headers.items(), reverse=True)
+                    if start <= stamp < min(end, after) and stamp not in exclude][:PAGE]
+        store.candidates.side_effect=candidates
+
     def test_priority_and_restart_from_durable_recorder_without_cursor(self):
         h,s,p,t,stamp,at,status,st,w=self.setup_queue()
         w.tick()
@@ -144,6 +151,94 @@ class RecoveryQueueTests(unittest.TestCase):
         at[0]+=timedelta(minutes=1);w.tick();st.archive.assert_called_once()
         self.assertEqual(st.archive.call_args.args[0]["recovered_minutes"],2)
 
+    def test_same_evidence_cooldown_applies_to_recent_and_backfill(self):
+        for path in ("recent", "candidates"):
+            with self.subTest(path=path):
+                h,s,p,_,stamp,at,_,st,w=self.setup_queue()
+                self.expose_candidates(st,{stamp:h})
+                st.headers_for.return_value=[]
+                st.read_slot.return_value=(s[:-2],p)
+                existing=recorder_row(h,14)
+                if path=="recent":
+                    at[0]=stamp+timedelta(minutes=20)
+                    existing["recovered_at_utc"]=(at[0]-timedelta(minutes=1)).replace(tzinfo=None)
+                st.read_recorder_slot.return_value=[existing]
+                st.recovery_index.return_value={stamp:(1,existing["recovered_at_utc"].replace(tzinfo=timezone.utc))}
+                cursor=stamp if path=="recent" else stamp+Q
+
+                w.cursor=cursor
+                w.tick()
+                st.read_slot.assert_called_once_with(h)
+                st.read_recorder_slot.assert_called_once_with(h)
+                st.archive.assert_not_called()  # 14/15 complete
+
+                at[0]+=timedelta(minutes=1)
+                w.cursor=cursor
+                w.tick()
+                st.trace_for.assert_called_once()
+                st.read_slot.assert_called_once_with(h)
+                st.read_recorder_slot.assert_called_once_with(h)
+
+                new=recorder_row(h,13)
+                new["recovered_at_utc"]=at[0].replace(tzinfo=None)
+                st.recovery_index.return_value={stamp:(2,at[0])}
+                st.read_recorder_slot.return_value=[new,existing]
+                at[0]+=timedelta(minutes=1)
+                w.cursor=cursor
+                w.tick()
+                st.archive.assert_called_once()
+                self.assertEqual(st.archive.call_args.args[0]["recovered_minutes"],2)
+
+    def test_same_evidence_retries_at_fifteen_minutes(self):
+        h,s,p,_,stamp,at,_,st,w=self.setup_queue()
+        self.expose_candidates(st,{stamp:h})
+        st.read_slot.return_value=(s[:-2],p)
+        w.tick()
+        at[0]+=RETRY_SAME_EVIDENCE-timedelta(minutes=1)
+        w.cursor=stamp+Q
+        w.tick()
+        st.read_slot.assert_called_once_with(h)
+
+        at[0]+=timedelta(minutes=1)
+        w.cursor=stamp+Q
+        w.tick()
+        self.assertEqual(st.read_slot.call_count,2)
+        st.archive.assert_not_called()
+
+    def test_six_hour_review_can_visit_a_cooling_slot(self):
+        h,s,p,_,stamp,at,_,st,w=self.setup_queue()
+        self.expose_candidates(st,{stamp:h})
+        signature=st.recovery_index.return_value
+        st.recovery_index.return_value={}
+        st.read_slot.return_value=(s[:-2],p)
+        at[0]-=FULL_RECHECK-timedelta(minutes=1)
+        w.tick()
+        st.read_slot.assert_not_called()
+        at[0]+=FULL_RECHECK-timedelta(minutes=1)
+        st.recovery_index.return_value=signature
+        w.tick()
+        st.read_slot.assert_called_once_with(h)
+
+        at[0]+=timedelta(minutes=1)
+        w.tick()
+        self.assertEqual(st.read_slot.call_count,2)
+        self.assertEqual(w.cursor,stamp)
+        st.archive.assert_not_called()
+
+    def test_exclusion_before_pagination_leaves_room_for_older_slots(self):
+        h,s,p,_,stamp,at,_,st,w=self.setup_queue()
+        newer={stamp+i*Q:dict(h,slot_start_utc=(stamp+i*Q).replace(tzinfo=None))
+               for i in range(1,PAGE+1)}
+        self.expose_candidates(st,{stamp:h,**newer})
+        signature=(1,at[0]-timedelta(minutes=1))
+        st.recovery_index.return_value=dict.fromkeys(newer,signature)
+        w.recovery_seen=dict.fromkeys(newer,(signature,at[0]-timedelta(minutes=1)))
+        w.cursor=stamp+(PAGE+1)*Q
+
+        w.tick()
+        st.read_slot.assert_called_once_with(h)
+        self.assertEqual(w.cursor,stamp)
+
     def test_permanent_not_priority_and_forecast_audit_retains_gate(self):
         h,s,p,t,stamp,at,status,st,w=self.setup_queue()
         w.reason_slots[stamp]=("FORECAST_CHANGED",("forecast_load_kwh",))
@@ -159,8 +254,14 @@ class RecoveryQueueTests(unittest.TestCase):
 
     def test_optional_index_failure_no_live_block(self):
         h,s,p,t,stamp,at,status,st,w=self.setup_queue()
+        self.expose_candidates(st,{stamp:h})
+        st.read_slot.return_value=(s[:-2],p)
+        w.tick()
+        st.archive.assert_not_called()
+
         st.recovery_index.side_effect=RuntimeError("optional index down")
-        st.candidates.return_value=[h];st.read_slot.return_value=(s,p)
+        st.read_slot.return_value=(s,p)
+        at[0]+=timedelta(minutes=1)
         w.tick();st.archive.assert_called_once()
         self.assertEqual(status.get()["core_settlement"]["recovery_queue"]["state"],"UNAVAILABLE")
         self.assertNotIn("quality",st.archive.call_args.args[0])

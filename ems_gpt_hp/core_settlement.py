@@ -768,30 +768,31 @@ class SettlementWorker:
         # Prioritize the established settlement work; run the extra bounded read after it.
         deadline=self.monotonic()+MAX_SECONDS
         try:
-            exclude=() if self.full_recheck else tuple(sorted(k for k,(r,_) in self.reason_slots.items() if r in PERMANENT_REASONS))
+            # Use the same Recorder signature for all paths. If the optional index
+            # is unavailable, the ordinary scan can still qualify LIVE evidence.
+            queue_state="OK"
+            try:
+                recovery_index=self.store.recovery_index(start,end)
+                if not isinstance(recovery_index,dict):raise ValueError("bad recovery index")
+            except Exception:
+                recovery_index={};queue_state="UNAVAILABLE"
+            cooling={k for k,(signature,checked_at) in self.recovery_seen.items()
+                     if recovery_index.get(k)==signature and t-checked_at<RETRY_SAME_EVIDENCE}
+            permanent={k for k,(r,_) in self.reason_slots.items() if r in PERMANENT_REASONS}
+            # Exclude before pagination so deferred slots cannot consume the page.
+            exclude=() if self.full_recheck else tuple(sorted(cooling | permanent))
             candidates=self.store.candidates(start,end,self.cursor,exclude=exclude)
             if not candidates:
                 self.cursor=None;self.full_recheck=False
             # Reserve the latest closed quarter independently of the backfill cursor.
             # An old rejected slot cannot delay today's newly closed quarter.
-            recent=self.store.candidates(max(start,end-Q),end,end)
-            # New Recorder evidence takes priority independently of the chronological cursor.
-            # A bad/missing optional read never stalls live settlement or fallback scanning.
-            recovery_index={};queue_state="OK";priority=[];selected=[];audit=[]
+            recent=[] if end-Q in cooling else self.store.candidates(max(start,end-Q),end,end)
             recent_ids={read_utc(h["slot_start_utc"]) for h in recent}
-            try:
-                recovery_index=self.store.recovery_index(start,end)
-                if not isinstance(recovery_index,dict):raise ValueError("bad recovery index")
-                eligible={k:v for k,v in recovery_index.items()
-                          if self.reason_slots.get(k,(None,None))[0] not in PERMANENT_REASONS}
-                priority=sorted((k for k,v in eligible.items() if k not in recent_ids and
-                    (k not in self.recovery_seen or self.recovery_seen[k][0]!=v or
-                     t-self.recovery_seen[k][1]>=RETRY_SAME_EVIDENCE)),
-                    key=lambda k:(self.recovery_seen.get(k,(None,datetime.min.replace(tzinfo=timezone.utc)))[0]==eligible[k],
-                                  -eligible[k][1].timestamp(),-k.timestamp()))
-                selected=priority[:RECOVERY_PAGE]
-            except Exception:
-                recovery_index={};queue_state="UNAVAILABLE";priority=[];selected=[]
+            # New Recorder evidence takes priority independently of the chronological cursor.
+            priority=sorted(recovery_index.keys()-recent_ids-cooling-permanent,
+                key=lambda k:(k in self.recovery_seen and self.recovery_seen[k][0]==recovery_index[k],
+                              -recovery_index[k][1].timestamp(),-k.timestamp()))
+            selected=priority[:RECOVERY_PAGE]
             audit=sorted((k for k,(r,_) in self.reason_slots.items() if r=="FORECAST_CHANGED" and
                           k not in self.forecast_audits and k not in recent_ids),reverse=True)[:AUDIT_PAGE]
             try:
@@ -810,7 +811,6 @@ class SettlementWorker:
             for h in work:
                 if self.stop.is_set() or self.monotonic()>=deadline:break
                 stamp=read_utc(h["slot_start_utc"]);attempted.add(stamp)
-                if stamp in recovery_index:self.recovery_seen[stamp]=(recovery_index[stamp],t)
                 try:
                     run=h["plan_run_id"]
                     if trace_run != run:
@@ -818,13 +818,9 @@ class SettlementWorker:
                         try:
                             trace=self.store.trace_for(run)
                         except Missing as exc:
-                            failure=(str(exc),getattr(exc,"detail",getattr(exc,"field",None)))
+                            failure=exc
                     if failure is not None:
-                        code,detail=failure
-                        self.reasons[code]+=1
-                        self.reason_slots[read_utc(h["slot_start_utc"])]=(code,detail)
-                        if stamp in audit:self.forecast_audits[stamp]=dict(state="REJECTED",reason=code)
-                        continue
+                        raise failure
                     samples,processes=self.store.read_slot(h)
                     try:
                         evidence=reconcile(h,samples,processes,trace)
@@ -853,6 +849,7 @@ class SettlementWorker:
                     self.reasons["INVALID_EVIDENCE"]+=1
                     self.reason_slots[read_utc(h["slot_start_utc"])]=("INVALID_EVIDENCE",None)
                     if stamp in audit:self.forecast_audits[stamp]=dict(state="REJECTED",reason="INVALID_EVIDENCE")
+                if stamp in recovery_index:self.recovery_seen[stamp]=(recovery_index[stamp],t)
             for h in candidates:
                 stamp=read_utc(h["slot_start_utc"])
                 if stamp not in attempted:break
