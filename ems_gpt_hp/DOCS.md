@@ -1039,3 +1039,18 @@ Kolektor po każdym cyklu (~60 s, zależnie od kolejki badań) odczytuje ogranic
 Odrzucenie trwałe oznacza brak podstaw do przyjęcia przy obecnych dowodach/kontrakcie, nie usunięcie rekordu. Znane trwałe odrzucenia są pomijane w zwykłym obiegu z ponownym pełnym przeglądem co 6 h. Niezależny audyt porównuje pola prognozy nagłówka i zweryfikowanego planu (wartości i różnice kWh), nie łagodzi tolerancji 2e-6 kWh ani nie zmienia planu. Odrzucenia tymczasowe i oczekujące na odzysk są liczone osobno (te drugie są podzbiorem tymczasowych).
 
 Koszt odzyskanych minut jest częścią dotychczasowego salda, nie dodatkowym kosztem. Raport pokazuje import/eksport, zakup, przychód i saldo wyłącznie minut Recorder. Czas od najpóźniejszego wymaganego odzysku do rzeczywistego archiwalnego zapisu (średnia/maksimum, jedna obserwacja na kwadrans, brak ujemnych czasów) nie jest prognozą SLA. Nie wpływa na kalibrację ani sterowanie.
+
+### Profile energii CO i CWU w trybie shadow
+
+Każda nowa partia archiwum shadow może zawierać trzy odrębne prognozy na 48 h:
+ciepło CO, prąd CWU i ciepło CWU. Profile korzystają z 28 dni pomiarów dostępnych
+przed decyzją. Każdy przedział doby wymaga danych z co najmniej trzech dni.
+Profile CWU są liczone oddzielnie dla dni roboczych i weekendów. Dane niepełne
+są widoczne w pokryciu, a rzeczywiste zera wchodzą do średniej. Dzienny profil
+jest bazą porównawczą opartą na historii danej instalacji.
+
+Zakładka Prognoza pokazuje energię i pokrycie pierwszej i drugiej doby.
+Wykonanie HP porównuje późniejsze pomiary z prognozą dostępną przed danym
+kwadransem. Domknięte partie pozostają w istniejącym archiwum shadow. Pola
+prognoz historycznych pojawią się w Wykonaniu HP w miarę zamykania kwadransów
+objętych nowymi partiami.

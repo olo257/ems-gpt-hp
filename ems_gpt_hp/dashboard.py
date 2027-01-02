@@ -51,7 +51,8 @@ def snapshot(store,status,zone,at,hours,operation_power=None,shadow_store=None,w
     if temp and temp.get("status")=="UNAVAILABLE":errors.append("temperatures")
     data["energy_end_utc"]=end
     data["balance"]=read("balance",lambda:daily_balance(store,operation_power,at,zone,actuals=actuals))
-    data["execution"]=read("execution",lambda:execution_report(store,operation_power,at,zone,actuals=actuals))
+    data["execution"]=read("execution",lambda:execution_report(store,operation_power,at,zone,
+        actuals=actuals,shadow_store=shadow_store,shadow_site=getattr(weather_settings,"site_key",None)))
     data["forecast"]=read("forecast",store.forecast_view)
     batch=(data["forecast"] or {}).get("batch") or {}
     if batch.get("forecast_id")!=s.get("forecast_input_quality_batch_id") or not batch:

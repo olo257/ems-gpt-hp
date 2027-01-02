@@ -59,6 +59,18 @@ class ExecutionTests(TestCase):
         self.assertEqual(cool["actual_ee_slots"],n-1)
         self.assertEqual(cool["actual_ee"],0)
 
+    def test_archived_energy_profile_fills_only_supported_channels(self):
+        shadow=Mock()
+        shadow.execution_energy_forecasts.return_value={self.slots[-1]:{
+            "co_thermal_kwh":.8,"dhw_electric_kwh":0,"dhw_thermal_kwh":0}}
+        report=execution_report(self.store,self.power,self.end+Q,ZONE,shadow_store=shadow,shadow_site="test")
+        co,dhw,cool=[report["modes"][key][0] for key in ("co","dhw","cool")]
+        self.assertEqual((co["forecast_thermal"],co["forecast_thermal_slots"]),(.8,1))
+        self.assertEqual((dhw["forecast_ee"],dhw["forecast_thermal"],dhw["forecast_ee_slots"]),(0,0,1))
+        self.assertIsNone(cool["forecast_ee"])
+        self.assertEqual(report["sources"]["energy_forecast"],"OK")
+        shadow.execution_energy_forecasts.assert_called_once_with("test",self.start,self.end)
+
     def test_signed_co_thermal_during_defrost(self):
         self.co[-1]["co_thermal_kwh"]=-.5
         co=self.report()["co"][0]

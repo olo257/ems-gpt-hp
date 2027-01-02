@@ -5,6 +5,7 @@ measurements is conservative (never backdate recovered Recorder rows).
 """
 from dataclasses import dataclass
 from datetime import timedelta
+from functools import lru_cache
 from hashlib import sha256
 import json
 import logging
@@ -12,7 +13,9 @@ from time import perf_counter
 from .hourly import SLOT, HORIZON_SLOTS
 from .learning_data import aware, quarter_at
 from .learning_store import Store
-from .forecast_inputs import A_MODEL_KIND, INPUT_CONTRACT, normalize, inputs, quality
+from .forecast_inputs import A_MODEL_KIND, INPUT_CONTRACT, normalize, inputs, quality, number
+from .energy_forecast import CHANNELS as ENERGY_CHANNELS, CONTRACT as ENERGY_CONTRACT, LOOKBACK as ENERGY_LOOKBACK, profile
+from .monitor_comparison import canonical_actuals
 from .weather_research import Observation, Weather, issue
 from .modulation_research import MODEL_KIND as C_PLUS_MODEL_KIND
 from .weather_shadow import PROVIDER, sql, dump, now
@@ -120,6 +123,42 @@ class ShadowStore(Store):
                 payload=checked_payload(row);del row["payload_json"]
                 return {"metadata":row,"report":payload}
             return None
+
+    @lru_cache(maxsize=2)
+    def execution_energy_forecasts(self,site,start,end):
+        """One strictly prior archived energy profile per quarter of the report."""
+        if end-start!=timedelta(days=7):
+            raise ValueError("execution energy window")
+        result={}
+        with self.connection() as conn,conn.cursor() as cur:
+            cur.execute(f"""SELECT origin_utc,finished_at_utc,
+                JSON_EXTRACT(payload_json,'$.energy_forecast') AS profile_json,
+                JSON_UNQUOTE(JSON_EXTRACT(payload_json,'$.energy_forecast_sha256')) AS profile_sha
+                FROM {TABLE} WHERE site_key=%s AND origin_utc>=%s AND origin_utc<%s
+                AND JSON_CONTAINS_PATH(payload_json,'one','$.energy_forecast')=1
+                ORDER BY origin_utc,finished_at_utc,forecast_id LIMIT 865""",
+                (site,sql(start-HORIZON_SLOTS*SLOT),sql(end)))
+            rows=cur.fetchall()
+            if len(rows)>864:
+                raise ValueError("execution energy profile limit")
+            for row in rows:
+                origin,finished=aware(row["origin_utc"]),aware(row["finished_at_utc"])
+                data=json.loads(row["profile_json"])
+                if data.get("contract")!=ENERGY_CONTRACT:
+                    continue
+                if (sha256(dump(data).encode()).hexdigest()!=row["profile_sha"]
+                        or aware(data["origin_utc"])!=origin or not origin<=finished<origin+SLOT):
+                    raise ValueError("energy profile integrity")
+                channels=data["channels"]
+                if set(channels)!=set(ENERGY_CHANNELS) or any(
+                        not isinstance(values,list) or len(values)!=HORIZON_SLOTS for values in channels.values()):
+                    raise ValueError("energy profile channels")
+                for i in range(1,HORIZON_SLOTS):
+                    stamp=origin+i*SLOT
+                    if start<=stamp<end and finished<=stamp:
+                        result[stamp]={channel:number(channels[channel][i],*limits)
+                                       for channel,limits in ENERGY_CHANNELS.items()}
+        return result
 
     def first_origin(self,site):
         with self.connection() as conn,conn.cursor() as cur:
@@ -255,9 +294,10 @@ def readiness(report):
 
 
 class ShadowWorker:
-    def __init__(self,opts,store,weather,archive,status,stop,*,clock=now):
+    def __init__(self,opts,store,weather,archive,status,stop,*,clock=now,operation_power=None):
         self.opts,self.store,self.weather,self.archive=opts,store,weather,archive
         self.status,self.stop,self.clock=status,stop,clock
+        self.operation_power=operation_power
         self.last_metrics=None;self.summary=None;self.last_id=None;self.quality_id=None;self.latest_quality=None;self.latest_modulation=None;self.latest_readiness={};self.latest_qualification=None;self.latest_mapping=None
     def tick(self):
         if not self.opts.weather.enabled:
@@ -290,6 +330,12 @@ class ShadowWorker:
                     report["historical_selection_contract"]="AS_OF_WHOLE_ROW_V1"
                     report["input_contract"]=INPUT_CONTRACT
                     report["input_quality"]=quality(inputs(rows,origin),origin,decision,days=min(DAYS,self.opts.history_days))
+                    if self.operation_power is not None:
+                        co,dhw,_=canonical_actuals(self.store,self.operation_power,origin-ENERGY_LOOKBACK,
+                                                   origin,with_recorded=True)
+                        energy=profile(co,dhw,origin,decision,self.opts.timezone)
+                        report["energy_forecast"]=energy
+                        report["energy_forecast_sha256"]=sha256(dump(energy).encode()).hexdigest()
                     report["forecast_runtime_ms"]=round((perf_counter()-began)*1000,3)
                     if self.stop.is_set():return
                     finished=self.clock()
