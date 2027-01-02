@@ -38,6 +38,14 @@ class MariaDBIntegration(unittest.TestCase):
                 source VARCHAR(48) NOT NULL, recorded_at_utc DATETIME(6) NOT NULL,
                 PRIMARY KEY(entity_id,slot_start_utc),INDEX ix_temperature_utc(slot_start_utc)
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci""")
+            c.execute("""CREATE TABLE ems_gpt_core_temperature_source_history (
+                effective_from_utc DATETIME(6) PRIMARY KEY,
+                effective_until_utc DATETIME(6) NULL,
+                room_entity_id VARCHAR(255) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                outdoor_entity_id VARCHAR(255) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                recorded_at_utc DATETIME(6) NOT NULL, source VARCHAR(48) NOT NULL,
+                evidence VARCHAR(255) NOT NULL
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci""")
             spec=(root/"grants.example.sql").read_text().replace("REPLACE_APP_HOST","%").replace(
                "REPLACE_STRONG_PASSWORD",app_password).replace("ON ems_gpt.","ON ems_gpt_hp_ci.")
             for statement in spec.split(";"):
@@ -520,6 +528,51 @@ class MariaDBIntegration(unittest.TestCase):
             # DBA-only retention in disposable CI database, not an app action.
             with self.admin.cursor() as c:c.execute(f"DELETE FROM {SOURCE} WHERE attempt_id=%s",(a,))
             self.assertEqual(archive.read_verified(a),payload)
+
+    def test_causal_source_registry_sql_and_permissions(self):
+        from ems_gpt_hp.history_seed import QUARTER_SOURCE
+        from ems_gpt_hp.shared_temperature import SOURCE
+        from ems_gpt_hp.learning_data import sqltime
+        from ems_gpt_hp.forecast_inputs import normalize
+        t=START.replace(minute=0,second=0,microsecond=0)+timedelta(days=120)
+        q=timedelta(minutes=15);change=t+4*q
+        room,old,new="sensor.causal_room","sensor.causal_old","sensor.causal_new"
+        start=sqltime(t)
+        with self.admin.cursor() as c:
+            c.execute("INSERT INTO ems_gpt_core_temperature_source_history VALUES (%s,%s,%s,%s,%s,%s,%s)",
+                      (start,sqltime(change),room,old,sqltime(change),"AUDITED_CONFIG_V1","CI dated config"))
+            c.execute("INSERT INTO ems_gpt_core_temperature_source_history VALUES (%s,NULL,%s,%s,%s,%s,%s)",
+                      (sqltime(change),room,new,sqltime(change),"CONFIG_OBSERVED_V1","CI observation"))
+            for eid,value,stamp in ((old,-2.,t+q),(new,-4.,change)):
+                c.execute("INSERT INTO ems_gpt_core_temperature_15 VALUES (%s,%s,%s,%s,%s)",
+                          (eid,start,value,SOURCE,sqltime(stamp)))
+            for table,stamp,value in (("ems_gpt_hp_history_15",t+q,2.),("ems_gpt_hp_history_15_recovery",change,3.)):
+                c.execute("INSERT INTO "+table+" (slot_start_utc,electric,mode,source,imported_at_utc) VALUES (%s,%s,%s,%s,%s)",
+                          (start,value,"HEAT",QUARTER_SOURCE,sqltime(stamp)))
+        try:
+            s=Store(self.store.config,room,t,new)
+            history=s.causal_forecast_history(t+8*q,1)
+            rows,meta=history.rows(t+q+timedelta(minutes=2))
+            row=next(r for r in rows if sqltime(r["slot_start_utc"])==start)
+            self.assertEqual(normalize(row).quarter.outdoor_c,-2.)
+            self.assertEqual(normalize(row).quarter.electric_kw,2.)
+            self.assertEqual(meta["outdoor_entity_id"],old)
+            rows,meta=history.rows(change+q)
+            row=next(r for r in rows if sqltime(r["slot_start_utc"])==start)
+            self.assertEqual(normalize(row).quarter.outdoor_c,-4.)
+            self.assertEqual(meta["outdoor_entity_id"],new)
+            for sql in ("UPDATE ems_gpt_core_temperature_source_history SET evidence='forbidden'",
+                        "DELETE FROM ems_gpt_core_temperature_source_history",
+                        "INSERT INTO ems_gpt_core_temperature_source_history SELECT * FROM ems_gpt_core_temperature_source_history"):
+                with self.assertRaises(self.pymysql.MySQLError):
+                    with s.connection() as conn,conn.cursor() as c:c.execute(sql)
+        finally:
+            # DBA cleanup only in isolated disposable CI database.
+            with self.admin.cursor() as c:
+                c.execute("DELETE FROM ems_gpt_core_temperature_source_history WHERE room_entity_id=%s",(room,))
+                c.execute("DELETE FROM ems_gpt_core_temperature_15 WHERE entity_id IN (%s,%s)",(old,new))
+                for table in ("ems_gpt_hp_history_15","ems_gpt_hp_history_15_recovery"):
+                    c.execute("DELETE FROM "+table+" WHERE slot_start_utc=%s",(start,))
 
     def test_z_shared_core_temperature_late_arrival_and_read_only_grant(self):
         from ems_gpt_hp.learning_data import decode_snapshot, hour_at
