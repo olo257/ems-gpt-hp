@@ -46,6 +46,71 @@ def fixture(case=None, index=0):
         observed_energy_kwh=0,control_origin="AUTO",recorded_at=h["actual_recorded_at"]) for x in sorted(PROCESSES)]
     return h,samples,processes,trace
 
+def recorder_row(h,i,mode="discharge_positive",battery=120):
+    from ems_gpt_hp.core_settlement import RECORDER_SOURCE,canonical
+    minute=h["slot_start_utc"]+timedelta(minutes=i)
+    aware=minute.replace(tzinfo=timezone.utc)
+    vals=dict(soc=50,pv=300,load=450,grid=-600,battery_direct=battery,
+              hp_heat_consumption=200,dhw_power=0,hp_cool_consumption=0)
+    e=dict(source=RECORDER_SOURCE,estimate=True,observation_utc=(aware+timedelta(seconds=3)).isoformat(),
+           channels={k:dict(value=v,state_at_utc=aware.isoformat()) for k,v in vals.items()})
+    if mode is not None:e["battery_power_mode"]=mode
+    return dict(minute_start_utc=minute,recovered_at_utc=minute+timedelta(hours=1),
+                source=RECORDER_SOURCE,evidence_json=canonical(e))
+
+
+class RecoveredEconomicTests(unittest.TestCase):
+    def test_partial_complete_missing_and_archive(self):
+        from ems_gpt_hp.core_settlement_analysis import read_metric
+        from test_core_settlement_analysis import archived
+        h,s,p,t=fixture()
+        start=h["slot_start_utc"].replace(tzinfo=timezone.utc)
+        live=reconcile(h,s,p,t)
+        self.assertNotIn("quality",live)
+        partial=copy.deepcopy(s);partial[-1]["grid_power_w"]=None
+        for originals in (partial,s[:-1]):
+            e=reconcile(h,originals,p,t,recorder=[recorder_row(h,14),recorder_row(h,13)])
+            self.assertEqual((e["quality"],e["live_minutes"],e["recovered_minutes"]),("RECOVERED",14,1))
+            self.assertAlmostEqual(e["actual"]["net_pln"],live["actual"]["net_pln"])
+            self.assertAlmostEqual(e["actual"]["battery_discharge_kwh"],.002)
+            self.assertEqual(read_metric(archived(e,start))["recovered_minutes"],1)
+            summary=summarize([e],start,start+Q)
+            self.assertEqual((summary["live_slots"],summary["recovered_slots"],summary["recovered_minutes"]),(0,1,1))
+            self.assertFalse(e["eligible_for_live_settlement"])
+        self.assertIsNotNone(e["recorder_provenance"]["14"]["evidence"])
+        self.assertEqual(reconcile(h,s,p,t,recorder=[recorder_row(h,14)]),live)
+
+    def test_reject_duplicate_missing_bad_tariff_future_unknown(self):
+        import json
+        h,s,p,t=fixture()
+        row=recorder_row(h,14)
+        for samples,rec,reason in (
+            (s[:-2], [row], "MINUTE_COVERAGE"),
+            (s[:-2]+[s[0]], [row], "DUPLICATE_MINUTE"),
+            (s[:-1], [row,row], "RECORDER_IDENTITY"),
+            (s[:-1], [dict(row,source="LIVE")], "RECORDER_IDENTITY"),
+            (s[:-1], [recorder_row(h,14,mode=None)], "RECORDER_BATTERY_MODE")):
+            with self.subTest(reason=reason), self.assertRaisesRegex(Missing,reason):
+                reconcile(h,samples,p,t,recorder=rec)
+        bad=copy.deepcopy(s);bad[-1]["grid_power_w"]=None;bad[-1]["rce_sell_pln_kwh"]+=1
+        with self.assertRaisesRegex(Missing,"SAMPLED_PRICE_CHANGED"):reconcile(h,bad,p,t,recorder=[row])
+        e=json.loads(row["evidence_json"]);e["channels"]["grid"]["state_at_utc"]=(h["slot_start_utc"].replace(tzinfo=timezone.utc)+Q).isoformat()
+        with self.assertRaisesRegex(Missing,"RECORDER_TIME"):
+            reconcile(h,s[:-1],p,t,recorder=[dict(row,evidence_json=json.dumps(e))])
+        recovered=reconcile(h,s[:-1],p,t,recorder=[recorder_row(h,14,mode=None)],legacy_battery_mode="charge_positive")
+        self.assertEqual(recovered["recorder_provenance"]["14"]["battery_mode_basis"],"LEGACY_CONFIG")
+        self.assertAlmostEqual(recovered["actual"]["battery_charge_kwh"],.002)
+
+    def test_worker_archives_recovered_without_modifying_input(self):
+        h,s,p,t=fixture();s[-1]["grid_power_w"]=None
+        store=Mock();store.candidates.return_value=[h];store.trace_for.return_value=t
+        store.read_slot.return_value=(s,p);store.read_recorder_slot.return_value=[recorder_row(h,14)]
+        store.summary.return_value={};store.coverage_stamps.return_value=(set(),set())
+        SettlementWorker(True,store,Status(),threading.Event()).tick()
+        self.assertEqual(store.archive.call_args.args[0]["quality"],"RECOVERED")
+        self.assertIsNone(s[-1]["grid_power_w"])
+
+
 class SettlementTests(unittest.TestCase):
     def test_partial_original_minute_still_rejected(self):
         h,s,ppd,trace=fixture()
@@ -262,7 +327,7 @@ class SettlementTests(unittest.TestCase):
     def test_worker_missing_no_archive_and_retry(self):
         h,s,p,t=fixture();st=Mock();status=Status();stop=threading.Event()
         st.candidates.return_value=[h];st.trace_for.return_value=t
-        st.read_slot.return_value=(s[:-1],p);st.summary.return_value={}
+        st.read_slot.return_value=(s[:-1],p);st.read_recorder_slot.return_value=[];st.summary.return_value={}
         st.coverage_stamps.return_value=(set(),set())
         worker=SettlementWorker(True,st,status,stop)
         worker.tick()

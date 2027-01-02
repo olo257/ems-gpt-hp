@@ -10,7 +10,7 @@ from ems_gpt_hp.core_settlement_analysis import SettlementAnalysisStore, WINDOW
 from zoneinfo import ZoneInfo
 from threading import Event
 from ems_gpt_hp.learning_store import DBConfig
-from test_core_settlement import fixture
+from test_core_settlement import fixture, recorder_row
 from test_core_economic_replay import payload
 from test_core_replay_archive import ATTEMPT,RUN,raw,row
 from ems_gpt_hp.core_replay_archive import ReplayArchive
@@ -72,7 +72,11 @@ class SettlementMariaDB(unittest.TestCase):
                     # SQL comments in files must not contain semicolons.
                     stripped="\n".join(line for line in statement.splitlines() if not line.lstrip().startswith("--")).strip()
                     if stripped:c.execute(stripped)
+            c.execute("""CREATE TABLE ems_gpt_core_recorder_minute_shadow (
+                minute_start_utc DATETIME(6) PRIMARY KEY,recovered_at_utc DATETIME(6),
+                source VARCHAR(48),evidence_json LONGTEXT)""")
             c.execute("CREATE USER %s@'%%' IDENTIFIED BY %s",(USER,pw))
+            c.execute(f"GRANT SELECT (minute_start_utc,source,recovered_at_utc,evidence_json) ON {DB}.ems_gpt_core_recorder_minute_shadow TO '{USER}'@'%'")
             for view in ("ems_gpt_hp_settlement_slots_v1","ems_gpt_hp_settlement_samples_v1","ems_gpt_hp_settlement_ppd_v1"):
                 c.execute(f"GRANT SELECT ON {DB}.{view} TO '{USER}'@'%'")
             for table in ("ems_gpt_hp_core_trace_archive","ems_gpt_hp_core_settlement_v1"):
@@ -83,7 +87,8 @@ class SettlementMariaDB(unittest.TestCase):
             insert("ems_gpt_core_slot_calendar",dict(slot_id=h["slot_id"],slot_start_utc=h["slot_start_utc"],
                 slot_start_local=h["slot_start_local"],local_fold=0))
             insert("ems_gpt_slots",dict(h,slot_start=h["slot_start_local"],local_fold=0,ungranted_sentinel="private"))
-            for r in samples:insert("ems_gpt_telemetry_snapshots",dict(r,slot_start=h["slot_start_local"],payload_json="{}"))
+            for r in samples[:-1]:insert("ems_gpt_telemetry_snapshots",dict(r,slot_start=h["slot_start_local"],payload_json="{}"))
+            insert("ems_gpt_core_recorder_minute_shadow",recorder_row(h,14))
             first=processes[0]
             insert("ems_gpt_core_module_runs",dict(run_id=first["ppd_run_id"],module_name="ppd",
                 status=first["module_status"],input_watermark=RUN,completed_at=first["module_completed_at"]))
@@ -102,7 +107,8 @@ class SettlementMariaDB(unittest.TestCase):
         rows=store.candidates(start,end,end)
         self.assertEqual(len(rows),1)
         measurements,ppd=store.read_slot(rows[0])
-        e=reconcile(rows[0],measurements,ppd,store.trace_for(RUN))
+        e=reconcile(rows[0],measurements,ppd,store.trace_for(RUN),recorder=store.read_recorder_slot(rows[0]))
+        self.assertEqual(e["quality"],"RECOVERED")
         self.assertTrue(store.archive(e,end))
         self.assertFalse(store.archive(e,end))
         self.assertEqual(store.candidates(start,end,end),[])
@@ -110,6 +116,7 @@ class SettlementMariaDB(unittest.TestCase):
         # 0.5.10 reads the existing archive through the same minimally scoped account.
         analysis=SettlementAnalysisStore(conf).read_window(end-WINDOW,end,ZoneInfo("Europe/Warsaw"),Event())
         self.assertEqual(analysis["accepted_slots"],1)
+        self.assertEqual(analysis["recovered_slots"],1)
         self.assertFalse(analysis["complete_window"])
         self.assertAlmostEqual(analysis["net_delta_pln"],e["net_delta_pln"])
         self.assertAlmostEqual(analysis["conditioning_actual_kwh"],.05)
@@ -118,6 +125,7 @@ class SettlementMariaDB(unittest.TestCase):
         for stmt in ("SELECT payload_json FROM ems_gpt_telemetry_snapshots",
                      "SELECT ungranted_sentinel FROM ems_gpt_slots",
                      "SELECT * FROM ems_gpt_core_process_execution",
+                     "UPDATE ems_gpt_core_recorder_minute_shadow SET source='LIVE'",
                      "UPDATE ems_gpt_hp_core_settlement_v1 SET evidence_sha256='bad'",
                      "DELETE FROM ems_gpt_hp_core_settlement_v1",
                      "UPDATE ems_gpt_hp_settlement_slots_v1 SET plan_run_id='bad'"):

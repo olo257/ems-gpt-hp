@@ -1,3 +1,7 @@
+## 0.5.57
+
+- Rozliczenia shadow: LIVE i RECOVERED (pełne 15/15 unikalnych minut); walidacja dowodów Recorder, taryf i planu, oddzielne liczniki, niezmienne archiwum. Bez wpływu na sterowanie i kalibrację.
+
 ## 0.5.56
 
 - Pokrycie badawcze Core rozróżnia pełne minuty live, minuty z NULL i kompletne szacunki Recorder; próg 15/15 dla ścisłego rozliczenia bez zmian.

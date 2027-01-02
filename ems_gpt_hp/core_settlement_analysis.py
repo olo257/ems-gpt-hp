@@ -10,7 +10,7 @@ import time
 
 from .core_replay_archive import _strict_json
 from .core_settlement import (
-    ARCHIVE, CONTRACT, LAG, settlement_supported, MONEY_METHOD, PROCESSES, Q, Missing, digest, need, number, same,
+    ARCHIVE, CONTRACT, LAG, settlement_supported, MONEY_METHOD, RECOVERED_METHOD, economic_quality, PROCESSES, Q, Missing, digest, need, number, same,
 )
 from .learning_store import Store
 from .weather_shadow import now, sql, utc, read_utc
@@ -48,7 +48,7 @@ def read_metric(row):
     raw = row["evidence_json"]
     need(type(raw) is str and len(raw.encode()) <= MAX_ROW_BYTES, "ANALYSIS_ROW_LIMIT")
     e = _strict_json(raw.encode())
-    need(e["contract"] == CONTRACT and e["method"] == MONEY_METHOD and
+    need(e["contract"] == CONTRACT and e["method"] in (MONEY_METHOD,RECOVERED_METHOD) and
          settlement_supported(e["core_version"]) and e["actuation"] is False and
          digest(e) == row["evidence_sha256"], "ARCHIVE_INTEGRITY")
     s = utc(datetime.fromisoformat(e["slot_start_utc"]))
@@ -86,6 +86,7 @@ def read_metric(row):
          same(planned_net, number(p["net_pln"], -1e8, 1e8), 1e-8) and
          same(observed_net - planned_net, number(e["net_delta_pln"], -1e8, 1e8), 1e-8),
          "ARCHIVE_MONEY")
+    quality,recovered_minutes=economic_quality(e)
     ppd_flags = {}
     for name, process in ppd.items():
         need(process["origin"] in ORIGINS and process["observed"] in OBSERVATIONS and
@@ -97,7 +98,7 @@ def read_metric(row):
             process["observed"] is None,
             process["effective"] == "OFF" and process["observed"] == "RUNNING",
         )
-    return dict(stamp=s, core_version=e["core_version"], observed_net_pln=observed_net,
+    return dict(stamp=s, core_version=e["core_version"], quality=quality, recovered_minutes=recovered_minutes, observed_net_pln=observed_net,
                 planned_net_pln=planned_net, import_delta_pln=import_delta,
                 export_effect_pln=export_effect, net_delta_pln=import_delta + export_effect,
                 observed_import_kwh=imp, observed_export_kwh=exp,
@@ -135,6 +136,9 @@ def coverage(rows, expected):
     need(0 <= n <= expected, "INVALID_ANALYSIS_COVERAGE")
     return dict(expected_slots=expected, accepted_slots=n, missing_slots=expected - n,
                 coverage_pct=100 * n / expected if expected else None,
+                live_slots=sum(r.get("quality","LIVE")=="LIVE" for r in rows),
+                recovered_slots=sum(r.get("quality")=="RECOVERED" for r in rows),
+                recovered_minutes=sum(r.get("recovered_minutes",0) for r in rows),
                 complete_window=expected > 0 and n == expected)
 
 

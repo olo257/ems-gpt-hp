@@ -133,7 +133,7 @@ class BrowserSmoke(unittest.TestCase):
                     self.assertIn("Zapis minutowy SQL",page.locator("#collectorRows").inner_text())
                     self.assertIn("Rozliczenia Core",page.locator("#collectorRows").inner_text())
                     self.assertIn("Wspólny odczyt:",page.locator("#collectorsStamp").inner_text())
-                    self.assertIn("Rozliczenia ścisłe:",page.locator("#collectorCoverageComparison").inner_text())
+                    self.assertIn("Rozliczenia ekonomiczne (LIVE + RECOVERED):",page.locator("#collectorCoverageComparison").inner_text())
                     self.assertIn("po odzysku badawczym:",page.locator("#collectorCoverageComparison").inner_text())
                     self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
                     page.locator("[data-tab='performance']").click()

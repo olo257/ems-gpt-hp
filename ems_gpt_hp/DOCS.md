@@ -1018,3 +1018,10 @@ par nie publikuje parametrów i pozostaje badaniem shadow.
 ### Pokrycie badawcze niepełnych minut (0.5.56)
 
 Monitoring Core rozróżnia istniejące minuty z NULL w dziewięciu kanałach telemetrycznych od pełnych danych live. Kompletna estymacja Recorder może uzupełnić brakującą lub pojedynczą niepełną minutę tylko w liczniku badawczym. Duplikat nie jest uzupełniany. Taryfy i oryginalne dowody ścisłego rozliczenia pozostają bez zmian, a 15/15 oznacza pełne oryginalne pomiary. Bez nowych uprawnień SQL.
+
+
+### Rozliczenie minut Recorder (0.5.57)
+
+LIVE pozostaje niezmienne. RECOVERED wymaga 15/15 unikalnych minut, kompletnych kanałów, prawidłowych czasów i źródła Recorder, prawidłowego planu, PPD oraz ceny PSE. Gdy pojedyncza minuta live ma NULL w telemetrii, pełna spójna estymacja Recorder zastępuje ją wyłącznie w rachunku, z zachowaniem oryginalnego częściowego dowodu oraz taryfy. Dla całkowicie brakującej minuty cena pochodzi z porównanego nagłówka PSE i planu. Duplikaty, błędne wartości i konflikty cen nie są naprawiane. Archiwum pozostaje INSERT-only; metodę RECORDER i dowody zapisujemy w tym samym niezmiennym JSON, historyczne hashe LIVE pozostają niezmienione. Raport ekonomiczny rozróżnia LIVE i RECOVERED, bez podwójnego liczenia. To estymacja, nie faktura.
+
+Wymagany SELECT wyłącznie czterech kolumn archiwum Recorder, patrz core_settlement_grants.example.sql. Brak uprawnienia blokuje tylko kwalifikację odzysku. Dla historycznych dowodów bez pola battery_power_mode niezerowa moc baterii wymaga świadomego ustawienia recorder_legacy_battery_mode zgodnie z konwencją historyczną Core (domyślnie unknown); tryb zapisany w nowych dowodach ma pierwszeństwo. Kalibracja i sterowanie pozostają bez zmian.

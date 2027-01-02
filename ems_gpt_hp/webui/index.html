@@ -492,6 +492,7 @@
         <p id="settlementState" class="notice" role="status">Oczekiwanie.</p>
         <dl class="stats">
           <div><dt>Pokrycie ostatnich 24 h</dt><dd id="settlementCoverage">—</dd></div>
+          <div><dt>LIVE / RECOVERED (kwadranse) / odzyskane minuty</dt><dd id="settlementQuality">—</dd></div>
           <div><dt>Import / eksport (kWh)</dt><dd id="settlementEnergy">—</dd></div>
           <div><dt>Saldo pomiary / plan (PLN, tylko wspólne kwadranse)</dt><dd id="settlementCosts">—</dd></div>
           <div><dt>Odchylenie saldo pomiary minus plan (PLN)</dt><dd id="settlementDelta">—</dd></div>
@@ -503,7 +504,7 @@
           <div><dt>Odrzucone unikalne kwadranse (168 h, od restartu)</dt><dd id="settlementReasons168">—</dd></div>
           <div><dt>FORECAST_CHANGED – pola niezgodne (pierwsze wykryte)</dt><dd id="settlementForecastFields">—</dd></div>
         </dl>
-        <p class="footnote">Estymacja z 15 różnych minut, oddzielny import i eksport, ceny PSE zapisane w kwadransie. Nie jest fakturą, wyceną degradacji ani oszczędnością; plan i pomiar mogą mieć różne SOC. OFF i praca to wskazówka diagnostyczna, nie dowód naruszenia.</p>
+        <p class="footnote">Estymacja z 15 różnych kompletnych minut (LIVE lub RECOVERED z Recordera), oddzielny import i eksport, ceny PSE zapisane w kwadransie. Nie jest fakturą, wyceną degradacji ani oszczędnością; plan i pomiar mogą mieć różne SOC. OFF i praca to wskazówka diagnostyczna, nie dowód naruszenia.</p>
         <h3>Kontrola zapisanych prób optymalizacji</h3>
         <p id="coreAuditState" class="notice" role="status">Oczekiwanie na audyt.</p>
         <dl class="stats">
@@ -533,7 +534,8 @@
           <div class="kpi"><span>Zużycie CO/chłodzenia (kWh)</span><strong id="analysisHP">—</strong></div>
         </div>
         <p class="footnote" id="analysisPeriod">—</p>
-        <p class="footnote">Wyłącznie wspólne zweryfikowane kwadranse. Braki nie są zerami ani ekstrapolacją. Saldo nie oznacza faktury, oszczędności ani wyniku optymalizacji przy identycznym SOC.</p>
+        <p id="analysisQuality">—</p>
+        <p class="footnote">Wyłącznie wspólne zweryfikowane kwadranse. RECOVERED to szacunek Recorder (R w tabeli dni), nie pomiar live. Braki nie są zerami ani ekstrapolacją. Saldo nie oznacza faktury, oszczędności ani wyniku optymalizacji przy identycznym SOC.</p>
       </article>
       <div class="layout">
         <article class="card">

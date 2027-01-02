@@ -50,6 +50,57 @@ LAG = timedelta(minutes=5)
 INTERVAL = 60
 MAX_SECONDS = 12
 MONEY_METHOD = "MINUTE_SIGN_SEPARATED_PSE_TARIFF_ESTIMATE"
+RECOVERED_METHOD = "MINUTE_SIGN_SEPARATED_PSE_TARIFF_RECORDER_ESTIMATE"
+RECORDER_TABLE = "ems_gpt_core_recorder_minute_shadow"
+RECORDER_SOURCE = "RECORDER_STATE_AT_MINUTE"
+RECORDER_MAP = dict(soc="soc_pct", pv="pv_power_w", load="load_power_w", grid="grid_power_w",
+                    hp_heat_consumption="hp_heat_consumption_w", dhw_power="dhw_power_w",
+                    hp_cool_consumption="hp_cool_consumption_w")
+BATTERY_MODES = ("charge_positive", "discharge_positive")
+
+
+def sample_number(k, value):
+    return number(value, -1000000 if k=="grid_power_w" else -1000 if k.startswith("rce_") else 0,
+                  100 if k=="soc_pct" else 1000 if k.startswith("rce_") else 1000000)
+
+
+def recorder_sample(row, minute, *, legacy_battery_mode="unknown"):
+    """Validate the independent immutable Recorder evidence against its UTC key."""
+    need(read_utc(date(row["minute_start_utc"]))==minute and row["source"]==RECORDER_SOURCE,
+         "RECORDER_IDENTITY")
+    observed=minute+timedelta(seconds=3)
+    recovered=read_utc(date(row["recovered_at_utc"]))
+    need(recovered>=observed,"RECORDER_TIME")
+    raw=row["evidence_json"]
+    need(type(raw) is str and len(raw.encode())<=16384,"RECORDER_EVIDENCE")
+    try:
+        e=_strict_json(raw.encode())
+        need(e["source"]==RECORDER_SOURCE and e["estimate"] is True
+             and e["observation_utc"]==observed.isoformat()
+             and set(e["channels"])==set(RECORDER_MAP)|{"battery_direct"},"RECORDER_EVIDENCE")
+        values={}
+        for k,item in e["channels"].items():
+            stamp=datetime.fromisoformat(item["state_at_utc"])
+            need(stamp.tzinfo is not None and stamp<=observed,"RECORDER_TIME")
+            need(type(item["value"]) in (int,float),"RECORDER_EVIDENCE")
+            values[k]=number(item["value"],-1000000 if k in ("grid","battery_direct") else 0,
+                             100 if k=="soc" else 1000000)
+        mode=e.get("battery_power_mode",legacy_battery_mode)
+        direct=values["battery_direct"]
+        need(mode in BATTERY_MODES or (direct==0 and mode=="unknown"),"RECORDER_BATTERY_MODE")
+        if direct==0: charge=discharge=0.0
+        elif mode=="charge_positive": charge,discharge=max(0,direct),max(0,-direct)
+        else: charge,discharge=max(0,-direct),max(0,direct)
+        result={v:values[k] for k,v in RECORDER_MAP.items()}
+        result.update(battery_charge_power_w=charge,battery_discharge_power_w=discharge)
+        provenance=dict(source=RECORDER_SOURCE, recovered_at_utc=recovered.isoformat(),
+                        battery_power_mode=mode, battery_mode_basis="ARCHIVED" if "battery_power_mode" in e else "LEGACY_CONFIG",
+                        evidence=e)
+        return result,provenance
+    except Missing:
+        raise
+    except (ValueError,TypeError,KeyError,AttributeError,OverflowError,RecursionError):
+        raise Missing("RECORDER_EVIDENCE") from None
 
 
 class Missing(ValueError):
@@ -115,8 +166,8 @@ def verified_trace(raw, attempt, run):
                                         p["published_flow_rows"]["rows"])})
 
 
-def reconcile(header, samples, processes, trace):
-    """Gate one closed UTC quarter; omit incomplete evidence, never impute."""
+def reconcile(header, samples, processes, trace, *, recorder=None, legacy_battery_mode="unknown"):
+    """Gate one closed UTC quarter; 15 unique complete minutes, with explicit Recorder provenance."""
     s=read_utc(date(header["slot_start_utc"]))
     local=date(header["slot_start_local"])
     end=date(header["slot_end"])
@@ -186,24 +237,45 @@ def reconcile(header, samples, processes, trace):
             observed=p["observed_state"],observed_energy_kwh=measured,origin=p["control_origin"],
             published_at_local=p["published_at"].isoformat(),recorded_at_local=p["recorded_at"].isoformat())
 
-    if len(samples) != 15:
-        exc = Missing("MINUTE_COVERAGE")
-        # read_slot fetches at most 16 rows; distinguish short from excessive.
-        exc.detail = str(len(samples)) if len(samples) < 15 else "16+"
+    if len(samples)>15 or (recorder is None and len(samples)!=15):
+        exc=Missing("MINUTE_COVERAGE")
+        exc.detail=str(len(samples)) if len(samples)<15 else "16+"
         raise exc
     minute_rows={}
+    sources={}
+    partial={}
     for r in samples:
         need(r["slot_id"]==slot_id and date(r["slot_start_utc"])==sql(s),"MINUTE_SLOT_MISMATCH")
         elapsed=(date(r["captured_at"])-local).total_seconds()
         need(0<=elapsed<900,"MINUTE_SLOT_MISMATCH")
         i=int(elapsed//60)
-        need(i not in minute_rows,"DUPLICATE_MINUTE")
-        vals={k:number(r[k],-1000000 if k=="grid_power_w" else -1000 if k.startswith("rce_") else 0,
-                        100 if k=="soc_pct" else 1000 if k.startswith("rce_") else 1000000)
-              for k in NUMERIC}
+        need(i not in minute_rows and i not in partial,"DUPLICATE_MINUTE")
+        # Never recover a conflicting/invalid numeric value or an unknown tariff.
+        # An existing sample must have both original prices matching the verified slot.
+        vals={k:sample_number(k,r[k]) for k in NUMERIC if r[k] is not None or k not in RESEARCH_NUMERIC}
         need(same(vals["rce_buy_pln_kwh"],buy) and same(vals["rce_sell_pln_kwh"],sell),
              "SAMPLED_PRICE_CHANGED")
-        minute_rows[i]=dict(vals,second_in_slot=elapsed)
+        if len(vals)!=len(NUMERIC):
+            need(recorder is not None,"MISSING_NUMERIC")
+            partial[i]=dict(vals,second_in_slot=elapsed)
+        else:
+            minute_rows[i]=dict(vals,second_in_slot=elapsed)
+    if recorder is not None:
+        need(len(recorder)<=15,"RECORDER_ROWS_BOUND")
+        by_minute={}
+        for r in recorder:
+            m=read_utc(date(r["minute_start_utc"]))
+            need(s<=m<s+Q and m.second==m.microsecond==0 and m not in by_minute,"RECORDER_IDENTITY")
+            by_minute[m]=r
+        for i in range(15):
+            if i in minute_rows: continue
+            m=s+timedelta(minutes=i)
+            need(m in by_minute,"MINUTE_COVERAGE")
+            values,provenance=recorder_sample(by_minute[m],m,legacy_battery_mode=legacy_battery_mode)
+            values.update(rce_buy_pln_kwh=buy,rce_sell_pln_kwh=sell,second_in_slot=i*60+3)
+            minute_rows[i]=values
+            sources[str(i)]=dict(provenance,original_partial=partial.get(i),
+                                 tariff_basis="LIVE_SAMPLE" if i in partial else "VERIFIED_PSE_SLOT")
     need(set(minute_rows)==set(range(15)),"MINUTE_COVERAGE")
     ordered=[minute_rows[i] for i in range(15)]
     energy=lambda field: sum(r[field] for r in ordered)/60000
@@ -225,7 +297,7 @@ def reconcile(header, samples, processes, trace):
               native_load_kwh=number(original["forecast_load_kwh"]),
               hp_forecast_kwh=number(original["forecast_heat_pump_load_kwh"]),
               pv_to_cwu_kwh=cwu,pv_to_ev_kwh=ev,pv_curtail_kwh=curtail)
-    return dict(contract=CONTRACT,method=MONEY_METHOD,slot_start_utc=s.isoformat(),slot_id=slot_id,
+    result=dict(contract=CONTRACT,method=RECOVERED_METHOD if sources else MONEY_METHOD,slot_start_utc=s.isoformat(),slot_id=slot_id,
         plan_run_id=run,ppd_run_id=ppd_run,attempt_id=trace["attempt_id"],core_version=trace["core_version"],
         trace_sha256=trace["archive_sha256"],optimizer_sha256=trace["optimizer_sha256"],
         plan_published_at_local=published.isoformat(),ppd_locked_at_local=locked.isoformat(),
@@ -233,6 +305,47 @@ def reconcile(header, samples, processes, trace):
         actual=actual,plan=plan,net_delta_pln=actual_cost-planned_cost,
         ppd=evidence_ppd,minute_samples=ordered,invoice="NOT_VALIDATED",savings="NOT_VALIDATED",
         soc_basis="FIRST_LAST_MINUTE_SAMPLES",actuation=False)
+    if sources:
+        result.update(quality="RECOVERED",live_minutes=15-len(sources),recovered_minutes=len(sources),
+                      recorder_provenance=sources,eligible_for_live_settlement=False)
+    return result
+
+
+def economic_quality(e):
+    """Legacy LIVE hashes stay byte-identical; recovered evidence is explicit."""
+    if e["method"]==MONEY_METHOD:
+        need("recorder_provenance" not in e and e.get("quality","LIVE")=="LIVE","ARCHIVE_EVIDENCE")
+        return "LIVE",0
+    need(e["method"]==RECOVERED_METHOD and e["quality"]=="RECOVERED"
+         and e["eligible_for_live_settlement"] is False,"ARCHIVE_EVIDENCE")
+    sources=e["recorder_provenance"]
+    n=e["recovered_minutes"]
+    need(type(n) is int and 1<=n<=15 and e["live_minutes"]==15-n
+         and type(sources) is dict and len(sources)==n and set(sources)<={str(i) for i in range(15)},
+         "ARCHIVE_EVIDENCE")
+    start=datetime.fromisoformat(e["slot_start_utc"])
+    for key,p in sources.items():
+        i=int(key);minute=start+timedelta(minutes=i)
+        recovered=datetime.fromisoformat(p["recovered_at_utc"])
+        need(recovered.tzinfo is not None and recovered.utcoffset()==timedelta(0),"ARCHIVE_EVIDENCE")
+        mode=p["battery_power_mode"]
+        values,provenance=recorder_sample(dict(minute_start_utc=sql(minute),
+            recovered_at_utc=sql(recovered),source=p["source"],evidence_json=canonical(p["evidence"])),
+            minute,legacy_battery_mode=mode)
+        need(provenance["battery_mode_basis"]==p["battery_mode_basis"] and
+             provenance["battery_power_mode"]==mode,"ARCHIVE_EVIDENCE")
+        sample=e["minute_samples"][i]
+        need(sample["second_in_slot"]==i*60+3 and all(same(sample[k],v) for k,v in values.items()),
+             "ARCHIVE_EVIDENCE")
+        partial=p["original_partial"]
+        if partial is None:
+            need(p["tariff_basis"]=="VERIFIED_PSE_SLOT","ARCHIVE_PRICE")
+        else:
+            need(p["tariff_basis"]=="LIVE_SAMPLE" and type(partial) is dict
+                 and same(sample_number("rce_buy_pln_kwh",partial["rce_buy_pln_kwh"]),e["buy_pln_kwh"])
+                 and same(sample_number("rce_sell_pln_kwh",partial["rce_sell_pln_kwh"]),e["sell_pln_kwh"]),
+                 "ARCHIVE_PRICE")
+    return "RECOVERED",n
 
 
 def minute_source_counts(rows,start,end,zone,*,include_quality=False):
@@ -380,6 +493,15 @@ class SettlementStore(Store):
             processes=list(c.fetchall())
         return samples,processes
 
+    def read_recorder_slot(self,header):
+        start=read_utc(header["slot_start_utc"])
+        with self.connection() as conn,conn.cursor() as c:
+            c.execute(f"""SELECT minute_start_utc,recovered_at_utc,source,
+                CASE WHEN OCTET_LENGTH(evidence_json)<=16384 THEN evidence_json ELSE NULL END AS evidence_json
+                FROM {RECORDER_TABLE} WHERE minute_start_utc>=%s AND minute_start_utc<%s
+                ORDER BY minute_start_utc LIMIT 16""",(sql(start),sql(start+Q)))
+            return list(c.fetchall())
+
     def trace_for(self,run):
         need(_id(run),"PLAN_RUN_MISMATCH")
         with self.connection() as conn,conn.cursor() as c:
@@ -443,8 +565,12 @@ def summarize(rows,start,end):
     stamps=[datetime.fromisoformat(e["slot_start_utc"]) for e in rows]
     need(stamps==sorted(set(stamps)) and all(start<=s<end for s in stamps),"INVALID_WINDOW")
     complete=stamps==[start+i*Q for i in range(expected)] and expected>0
+    qualities=[economic_quality(e) for e in rows]
     metrics=dict(window_start_utc=start,window_end_utc=end,expected_slots=expected,
-                 accepted_slots=len(rows),missing_slots=expected-len(rows),complete_window=complete)
+                 accepted_slots=len(rows),missing_slots=expected-len(rows),complete_window=complete,
+                 live_slots=sum(q=="LIVE" for q,n in qualities),
+                 recovered_slots=sum(q=="RECOVERED" for q,n in qualities),
+                 recovered_minutes=sum(n for q,n in qualities))
     if not rows:return metrics
     metrics.update(observed_import_kwh=sum(e["actual"]["import_kwh"] for e in rows),
         observed_export_kwh=sum(e["actual"]["export_kwh"] for e in rows),
@@ -457,7 +583,8 @@ def summarize(rows,start,end):
         off_running_observations=sum(p["effective"]=="OFF" and p["observed"]=="RUNNING"
                                       for e in rows for p in e["ppd"].values()),
         latest=dict(slot_start_utc=rows[-1]["slot_start_utc"],actual=rows[-1]["actual"],
-                    plan=rows[-1]["plan"],ppd=rows[-1]["ppd"],net_delta_pln=rows[-1]["net_delta_pln"]))
+                    plan=rows[-1]["plan"],ppd=rows[-1]["ppd"],net_delta_pln=rows[-1]["net_delta_pln"],
+                    quality=qualities[-1][0]))
     # Even a complete day is not an equal-SOC counterfactual. Only present
     # endpoint samples when all quarters are available and consecutive.
     if complete:
@@ -508,10 +635,11 @@ def classify_daily_coverage(start, end, headers, archived, rejections, zone):
 
 class SettlementWorker:
     def __init__(self,enabled,store,status,stop,*,lookback=LOOKBACK,clock=now,monotonic=time.monotonic,
-                 zone=timezone.utc,checkpoint=None):
+                 zone=timezone.utc,checkpoint=None,legacy_battery_mode="unknown"):
         self.enabled,self.store,self.status,self.stop=enabled,store,status,stop
         self.lookback=lookback
         self.zone=zone
+        self.legacy_battery_mode=legacy_battery_mode
         self.clock,self.monotonic=clock,monotonic
         self.next=self.cursor=None
         self.next_research_coverage=None
@@ -527,7 +655,7 @@ class SettlementWorker:
 
     def publish(self,report):
         self.status.update(core_settlement=dict(contract=CONTRACT,research_only=True,actuation=False,
-            method=MONEY_METHOD,invoice="NOT_VALIDATED",savings="NOT_VALIDATED",**report))
+            method=MONEY_METHOD,recovered_method=RECOVERED_METHOD,invoice="NOT_VALIDATED",savings="NOT_VALIDATED",**report))
 
     def tick(self):
         t=utc(self.clock())
@@ -571,7 +699,22 @@ class SettlementWorker:
                         if stamp in backlog:self.cursor=stamp
                         continue
                     samples,processes=self.store.read_slot(h)
-                    self.store.archive(reconcile(h,samples,processes,trace),t)
+                    try:
+                        evidence=reconcile(h,samples,processes,trace)
+                    except Missing as exc:
+                        if str(exc) not in ("MISSING_NUMERIC","MINUTE_COVERAGE") or len(samples)>15:
+                            raise
+                        try:
+                            recorder=self.store.read_recorder_slot(h)
+                        except Exception as error:
+                            # Unavailable optional permission cannot stall live settlements.
+                            if getattr(error,"args",())[0:1] in ((1044,),(1142,),(1143,),(1146,)):
+                                raise Missing("RECORDER_READ_UNAVAILABLE") from None
+                            raise
+                        if not recorder: raise
+                        evidence=reconcile(h,samples,processes,trace,recorder=recorder,
+                                           legacy_battery_mode=self.legacy_battery_mode)
+                    self.store.archive(evidence,t)
                     self.reason_slots.pop(read_utc(h["slot_start_utc"]),None)
                 except Missing as exc:
                     self.reasons[str(exc)]+=1
