@@ -493,6 +493,11 @@
         <dl class="stats">
           <div><dt>Pokrycie ostatnich 24 h</dt><dd id="settlementCoverage">—</dd></div>
           <div><dt>LIVE / RECOVERED (kwadranse) / odzyskane minuty</dt><dd id="settlementQuality">—</dd></div>
+          <div><dt>Kolejka ponownej kwalifikacji (168 h)</dt><dd id="settlementRecoveryQueue">—</dd></div>
+          <div><dt>Odrzucone trwałe / tymczasowe (168 h)</dt><dd id="settlementRejectedKinds">—</dd></div>
+          <div><dt>Audyt zmian prognozy (sprawdzone / odrzucone; maks. różnica)</dt><dd id="settlementForecastAudit">—</dd></div>
+          <div><dt>Odzyskane minuty: zakup / przychód / saldo (PLN, 24 h)</dt><dd id="settlementRecoveredCosts">—</dd></div>
+          <div><dt>Od odzysku do zapisu (średnia / maks., 24 h)</dt><dd id="settlementRecoveryLatency">—</dd></div>
           <div><dt>Import / eksport (kWh)</dt><dd id="settlementEnergy">—</dd></div>
           <div><dt>Saldo pomiary / plan (PLN, tylko wspólne kwadranse)</dt><dd id="settlementCosts">—</dd></div>
           <div><dt>Odchylenie saldo pomiary minus plan (PLN)</dt><dd id="settlementDelta">—</dd></div>
@@ -535,6 +540,8 @@
         </div>
         <p class="footnote" id="analysisPeriod">—</p>
         <p id="analysisQuality">—</p>
+        <p>Odzyskane minuty: zakup / przychód / saldo (PLN): <span id="analysisRecoveredCosts">—</span></p>
+        <p>Czas od odzysku do zapisu (średnia / maks.): <span id="analysisRecoveryLatency">—</span></p>
         <p class="footnote">Wyłącznie wspólne zweryfikowane kwadranse. RECOVERED to szacunek Recorder (R w tabeli dni), nie pomiar live. Braki nie są zerami ani ekstrapolacją. Saldo nie oznacza faktury, oszczędności ani wyniku optymalizacji przy identycznym SOC.</p>
       </article>
       <div class="layout">

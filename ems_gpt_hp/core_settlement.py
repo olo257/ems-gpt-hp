@@ -45,6 +45,15 @@ NUMERIC = ("grid_power_w", "pv_power_w", "load_power_w", "battery_charge_power_w
 RESEARCH_NUMERIC = NUMERIC[:-2]
 RESEARCH_INCOMPLETE_SQL = "(" + " OR ".join(k+" IS NULL" for k in RESEARCH_NUMERIC) + ") AS incomplete"
 PAGE = 4
+RECOVERY_PAGE = 8
+AUDIT_PAGE = 2
+RETRY_SAME_EVIDENCE = timedelta(minutes=15)
+FULL_RECHECK = timedelta(hours=6)
+RECOVERY_REASONS = frozenset(("MISSING_NUMERIC", "MINUTE_COVERAGE", "RECORDER_BATTERY_MODE", "RECORDER_READ_UNAVAILABLE"))
+# Permanent relative to the current immutable evidence/contract, not forever.
+PERMANENT_REASONS = frozenset(("UNSUPPORTED_CORE", "FORECAST_CHANGED", "DUPLICATE_MINUTE",
+    "COMMITTED_FLOW_CHANGED", "PLAN_PRICE_CHANGED", "SAMPLED_PRICE_CHANGED", "MID_SLOT_PLAN_OR_PPD",
+    "UNVERIFIED_TARIFF", "IMMUTABLE_CONFLICT"))
 LOOKBACK = timedelta(hours=168)
 LAG = timedelta(minutes=5)
 INTERVAL = 60
@@ -197,6 +206,8 @@ def reconcile(header, samples, processes, trace, *, recorder=None, legacy_batter
         exc = Missing("FORECAST_CHANGED")
         exc.field = changed[0]  # legacy diagnostic
         exc.detail = changed
+        exc.forecast_audit = {f: dict(header_kwh=number(header[f]), plan_kwh=number(original[f]),
+            delta_kwh=number(header[f])-number(original[f])) for f in changed}
         raise exc
     # PPD may redirect the optimizer's flexible PV to CWU/EV instead of export.
     # Check conservation against the exact selected solver remainder.
@@ -348,6 +359,36 @@ def economic_quality(e):
     return "RECOVERED",n
 
 
+def recovered_economics(e,archived_at=None):
+    """Only the reconstructed minutes, not their whole quarters; signed PSE costs.
+
+    Call after economic_quality/integrity validation. Latency is measured from
+    the last required recovered minute to the actual durable archive write.
+    """
+    sources=e.get("recorder_provenance",{})
+    rows=[e["minute_samples"][int(i)] for i in sources]
+    imp=math.fsum(max(0,r["grid_power_w"]) for r in rows)/60000
+    exp=math.fsum(max(0,-r["grid_power_w"]) for r in rows)/60000
+    purchase=imp*e["buy_pln_kwh"];revenue=exp*e["sell_pln_kwh"]
+    latency=None
+    if sources and archived_at is not None:
+        ready=max(datetime.fromisoformat(v["recovered_at_utc"]) for v in sources.values())
+        delay=(read_utc(archived_at)-ready).total_seconds()
+        if delay>=0:latency=delay
+    return dict(recovered_import_kwh=imp,recovered_export_kwh=exp,recovered_purchase_pln=purchase,
+                recovered_export_revenue_pln=revenue,recovered_net_pln=purchase-revenue,
+                recovered_latency_seconds=latency)
+
+RECOVERED_SUM_FIELDS=("recovered_import_kwh","recovered_export_kwh","recovered_purchase_pln",
+                      "recovered_export_revenue_pln","recovered_net_pln")
+
+def recovered_totals(rows):
+    delays=[r["recovered_latency_seconds"] for r in rows if r.get("recovered_latency_seconds") is not None]
+    return dict({k:math.fsum(r.get(k,0) for r in rows) for k in RECOVERED_SUM_FIELDS},
+                recovered_latency_samples=len(delays),recovered_latency_mean_seconds=math.fsum(delays)/len(delays) if delays else None,
+                recovered_latency_max_seconds=max(delays) if delays else None)
+
+
 def minute_source_counts(rows,start,end,zone,*,include_quality=False):
     """Count unique original minutes on the UTC grid, not simply SQL rows."""
     counts=Counter()
@@ -417,13 +458,53 @@ def research_minute_coverage(counts,shadow,start,end,*,incomplete=()):
 
 
 class SettlementStore(Store):
-    def candidates(self,start,end,after):
+    def candidates(self,start,end,after,*,exclude=()):
+        need(len(exclude)<=672,"INVALID_WINDOW")
+        clause=" AND s.slot_start_utc NOT IN ("+",".join(["%s"]*len(exclude))+")" if exclude else ""
         with self.connection() as conn,conn.cursor() as c:
             c.execute(f"""SELECT s.* FROM {SLOTS} s LEFT JOIN {ARCHIVE} a
                 ON a.slot_start_utc=s.slot_start_utc WHERE s.slot_start_utc>=%s AND s.slot_start_utc<%s
-                AND s.slot_start_utc<%s AND a.slot_start_utc IS NULL
-                ORDER BY s.slot_start_utc DESC LIMIT %s""",(sql(start),sql(end),sql(after),PAGE))
+                AND s.slot_start_utc<%s AND a.slot_start_utc IS NULL{clause}
+                ORDER BY s.slot_start_utc DESC LIMIT %s""",(sql(start),sql(end),sql(after),*(sql(t) for t in exclude),PAGE))
             return list(c.fetchall())
+
+    def recovery_index(self,start,end):
+        """Rebuild the bounded queue from immutable Core timestamps on every tick.
+
+        Only existing read grants, never read the large JSON until qualification.
+        A count + latest timestamp identifies new append-only evidence in a quarter.
+        """
+        with self.connection() as conn,conn.cursor() as c:
+            c.execute(f"""SELECT s.slot_start_utc,COUNT(*) AS n,MAX(r.recovered_at_utc) AS last_recovered
+                FROM {SLOTS} s JOIN {RECORDER_TABLE} r
+                  ON r.minute_start_utc>=s.slot_start_utc AND r.minute_start_utc<s.slot_start_utc+INTERVAL 15 MINUTE
+                LEFT JOIN {ARCHIVE} a ON a.slot_start_utc=s.slot_start_utc
+                WHERE s.slot_start_utc>=%s AND s.slot_start_utc<%s AND a.slot_start_utc IS NULL
+                  AND r.minute_start_utc>=%s AND r.minute_start_utc<%s AND r.source=%s
+                GROUP BY s.slot_start_utc ORDER BY s.slot_start_utc DESC LIMIT 673""",
+                (sql(start),sql(end),sql(start),sql(end),RECORDER_SOURCE))
+            rows=list(c.fetchall())
+        need(len(rows)<=672,"RECOVERY_INDEX_BOUND")
+        result={}
+        for r in rows:
+            m=read_utc(r["slot_start_utc"]);n=r["n"]
+            need(start<=m<end and m.minute%15==m.second==m.microsecond==0 and m not in result
+                 and type(n) is int and 1<=n<=15,"RECOVERY_INDEX_IDENTITY")
+            result[m]=(n,read_utc(r["last_recovered"]))
+        return result
+
+    def headers_for(self,stamps):
+        if not stamps:return []
+        need(len(stamps)<=RECOVERY_PAGE+AUDIT_PAGE,"RECOVERY_PAGE_BOUND")
+        placeholders=",".join(["%s"]*len(stamps))
+        with self.connection() as conn,conn.cursor() as c:
+            c.execute(f"""SELECT s.* FROM {SLOTS} s LEFT JOIN {ARCHIVE} a ON a.slot_start_utc=s.slot_start_utc
+                WHERE s.slot_start_utc IN ({placeholders}) AND a.slot_start_utc IS NULL
+                ORDER BY s.slot_start_utc DESC LIMIT %s""",(*(sql(t) for t in stamps),len(stamps)+1))
+            rows=list(c.fetchall())
+        identities=[read_utc(r["slot_start_utc"]) for r in rows]
+        need(len(identities)==len(set(identities)) and set(identities)<=set(stamps),"RECOVERY_HEADER_IDENTITY")
+        return rows
 
     def minute_coverage(self,start,end,zone):
         # Last closed day through the established read-only view. No grants required.
@@ -553,13 +634,13 @@ class SettlementStore(Store):
             need(e["contract"]==CONTRACT and digest(e)==r["evidence_sha256"]
                  and datetime.fromisoformat(e["slot_start_utc"])==read_utc(r["slot_start_utc"]),"ARCHIVE_INTEGRITY")
             evidence.append(e)
-        result=summarize(evidence,start,end)
+        result=summarize(evidence,start,end,archived_times=[r.get("archived_at_utc") for r in rows])
         if rows and rows[-1].get("archived_at_utc") is not None:
             result["latest"]["archived_at_utc"]=read_utc(rows[-1]["archived_at_utc"])
         return result
 
 
-def summarize(rows,start,end):
+def summarize(rows,start,end,*,archived_times=None):
     expected=int((end-start)/Q)
     need(0<=expected<=96 and len(rows)<=expected,"INVALID_WINDOW")
     stamps=[datetime.fromisoformat(e["slot_start_utc"]) for e in rows]
@@ -571,6 +652,9 @@ def summarize(rows,start,end):
                  live_slots=sum(q=="LIVE" for q,n in qualities),
                  recovered_slots=sum(q=="RECOVERED" for q,n in qualities),
                  recovered_minutes=sum(n for q,n in qualities))
+    times=archived_times if archived_times is not None else [None]*len(rows)
+    need(len(times)==len(rows),"ARCHIVE_IDENTITY")
+    metrics.update(recovered_totals([recovered_economics(e,t) for e,t in zip(rows,times)]))
     if not rows:return metrics
     metrics.update(observed_import_kwh=sum(e["actual"]["import_kwh"] for e in rows),
         observed_export_kwh=sum(e["actual"]["export_kwh"] for e in rows),
@@ -611,7 +695,11 @@ def classify_coverage(start,end,headers,archived,rejections):
             versions[detail or "UNKNOWN"] += 1
         elif reason == "MINUTE_COVERAGE":
             minute_counts[detail or "UNKNOWN"] += 1
+    permanent={k for k in rejected if rejections[k][0] in PERMANENT_REASONS}
+    waiting={k for k in rejected if rejections[k][0] in RECOVERY_REASONS}
     return dict(expected_slots=len(grid),archived_slots=len(accepted),
+                permanent_rejected_slots=len(permanent),temporary_rejected_slots=len(rejected-permanent),
+                awaiting_recovery_slots=len(waiting),
                 source_header_missing_slots=len(unavailable),pending_slots=len(pending),
                 rejected_slots=len(rejected),
                 rejection_reasons=dict(Counter(rejections[k][0] for k in rejected)),
@@ -645,6 +733,10 @@ class SettlementWorker:
         self.next_research_coverage=None
         self.reasons=Counter()
         self.reason_slots={}
+        self.recovery_seen={}  # re-created safely from durable source after a restart
+        self.forecast_audits={}
+        self.next_full_recheck=None
+        self.full_recheck=False
         self.checkpoint=checkpoint
         self.checkpoint_state="DISABLED" if checkpoint is None else "OK"
         if checkpoint is not None and enabled:
@@ -664,6 +756,11 @@ class SettlementWorker:
         end=(t-LAG).replace(minute=((t-LAG).minute//15)*15,second=0,microsecond=0)
         start=end-self.lookback
         self.reason_slots={k:v for k,v in self.reason_slots.items() if start<=k<end}
+        self.recovery_seen={k:v for k,v in self.recovery_seen.items() if start<=k<end}
+        self.forecast_audits={k:v for k,v in self.forecast_audits.items() if start<=k<end}
+        if self.next_full_recheck is None:self.next_full_recheck=t+FULL_RECHECK
+        if t>=self.next_full_recheck:
+            self.full_recheck=True;self.cursor=end;self.next_full_recheck=t+FULL_RECHECK
         if self.cursor is None or not start<=self.cursor<=end:
             self.cursor=end
             self.reasons.clear()
@@ -671,18 +768,49 @@ class SettlementWorker:
         # Prioritize the established settlement work; run the extra bounded read after it.
         deadline=self.monotonic()+MAX_SECONDS
         try:
-            candidates=self.store.candidates(start,end,self.cursor)
+            exclude=() if self.full_recheck else tuple(sorted(k for k,(r,_) in self.reason_slots.items() if r in PERMANENT_REASONS))
+            candidates=self.store.candidates(start,end,self.cursor,exclude=exclude)
             if not candidates:
-                self.cursor=None
+                self.cursor=None;self.full_recheck=False
             # Reserve the latest closed quarter independently of the backfill cursor.
             # An old rejected slot cannot delay today's newly closed quarter.
             recent=self.store.candidates(max(start,end-Q),end,end)
-            backlog={read_utc(h["slot_start_utc"]) for h in candidates}
-            work=recent+[h for h in candidates if read_utc(h["slot_start_utc"]) not in
-                         {read_utc(r["slot_start_utc"]) for r in recent}]
+            # New Recorder evidence takes priority independently of the chronological cursor.
+            # A bad/missing optional read never stalls live settlement or fallback scanning.
+            recovery_index={};queue_state="OK";priority=[];selected=[];audit=[]
+            recent_ids={read_utc(h["slot_start_utc"]) for h in recent}
+            try:
+                recovery_index=self.store.recovery_index(start,end)
+                if not isinstance(recovery_index,dict):raise ValueError("bad recovery index")
+                eligible={k:v for k,v in recovery_index.items()
+                          if self.reason_slots.get(k,(None,None))[0] not in PERMANENT_REASONS}
+                priority=sorted((k for k,v in eligible.items() if k not in recent_ids and
+                    (k not in self.recovery_seen or self.recovery_seen[k][0]!=v or
+                     t-self.recovery_seen[k][1]>=RETRY_SAME_EVIDENCE)),
+                    key=lambda k:(self.recovery_seen.get(k,(None,datetime.min.replace(tzinfo=timezone.utc)))[0]==eligible[k],
+                                  -eligible[k][1].timestamp(),-k.timestamp()))
+                selected=priority[:RECOVERY_PAGE]
+            except Exception:
+                recovery_index={};queue_state="UNAVAILABLE";priority=[];selected=[]
+            audit=sorted((k for k,(r,_) in self.reason_slots.items() if r=="FORECAST_CHANGED" and
+                          k not in self.forecast_audits and k not in recent_ids),reverse=True)[:AUDIT_PAGE]
+            try:
+                priority_headers=self.store.headers_for(selected+audit) if selected or audit else []
+                if not isinstance(priority_headers,list):raise ValueError("bad recovery headers")
+            except Exception:
+                queue_state="UNAVAILABLE";priority_headers=[];priority=[];selected=[];audit=[]
+            # Reserve the recent quarter; then recovery, periodic backfill and forecast audit.
+            by_stamp={read_utc(h["slot_start_utc"]):h for h in priority_headers}
+            work=[];scheduled=set()
+            for h in recent+[by_stamp[k] for k in selected if k in by_stamp]+candidates+[by_stamp[k] for k in audit if k in by_stamp]:
+                stamp=read_utc(h["slot_start_utc"])
+                if stamp not in scheduled:work.append(h);scheduled.add(stamp)
+            attempted=set()
             trace_run=object();trace=None;failure=None
             for h in work:
                 if self.stop.is_set() or self.monotonic()>=deadline:break
+                stamp=read_utc(h["slot_start_utc"]);attempted.add(stamp)
+                if stamp in recovery_index:self.recovery_seen[stamp]=(recovery_index[stamp],t)
                 try:
                     run=h["plan_run_id"]
                     if trace_run != run:
@@ -695,8 +823,7 @@ class SettlementWorker:
                         code,detail=failure
                         self.reasons[code]+=1
                         self.reason_slots[read_utc(h["slot_start_utc"])]=(code,detail)
-                        stamp=read_utc(h["slot_start_utc"])
-                        if stamp in backlog:self.cursor=stamp
+                        if stamp in audit:self.forecast_audits[stamp]=dict(state="REJECTED",reason=code)
                         continue
                     samples,processes=self.store.read_slot(h)
                     try:
@@ -714,28 +841,43 @@ class SettlementWorker:
                         if not recorder: raise
                         evidence=reconcile(h,samples,processes,trace,recorder=recorder,
                                            legacy_battery_mode=self.legacy_battery_mode)
-                    self.store.archive(evidence,t)
-                    self.reason_slots.pop(read_utc(h["slot_start_utc"]),None)
+                    self.store.archive(evidence,utc(self.clock()))
+                    self.reason_slots.pop(stamp,None)
+                    self.forecast_audits.pop(stamp,None)
                 except Missing as exc:
                     self.reasons[str(exc)]+=1
-                    self.reason_slots[read_utc(h["slot_start_utc"])]=(str(exc),getattr(exc,"detail",getattr(exc,"field",None)))
+                    self.reason_slots[stamp]=(str(exc),getattr(exc,"detail",getattr(exc,"field",None)))
+                    if str(exc)=="FORECAST_CHANGED":self.forecast_audits[stamp]=dict(state="REJECTED",reason=str(exc),fields=getattr(exc,"forecast_audit",{}))
+                    elif stamp in audit:self.forecast_audits[stamp]=dict(state="REJECTED",reason=str(exc))
                 except (KeyError,TypeError,ValueError,OverflowError,RecursionError):
                     self.reasons["INVALID_EVIDENCE"]+=1
                     self.reason_slots[read_utc(h["slot_start_utc"])]=("INVALID_EVIDENCE",None)
+                    if stamp in audit:self.forecast_audits[stamp]=dict(state="REJECTED",reason="INVALID_EVIDENCE")
+            for h in candidates:
                 stamp=read_utc(h["slot_start_utc"])
-                if stamp in backlog:self.cursor=stamp
+                if stamp not in attempted:break
+                self.cursor=stamp
             summary=self.store.summary(end-timedelta(hours=24),end)
             headers,archived=self.store.coverage_stamps(start,end)
             # A restored SQL database/late successful insert wins over local diagnostics.
             self.reason_slots={k:v for k,v in self.reason_slots.items() if k not in archived}
             coverage=classify_coverage(start,end,headers,archived,self.reason_slots)
+            self.forecast_audits={k:v for k,v in self.forecast_audits.items() if k in self.reason_slots and self.reason_slots[k][0]=="FORECAST_CHANGED"}
+            forecast_audit={"checked_slots":len(self.forecast_audits),"rejected_slots":coverage["rejection_reasons"].get("FORECAST_CHANGED",0),
+                            "max_abs_delta_kwh":{f:max(abs(v["fields"][f]["delta_kwh"]) for v in self.forecast_audits.values() if f in v.get("fields",{}))
+                                for f in sorted({f for v in self.forecast_audits.values() for f in v.get("fields",{})})},
+                            "examples":[dict(slot_start_utc=k,**v) for k,v in sorted(self.forecast_audits.items(),reverse=True)[:5]]}
+            queue=dict(state=queue_state,evidence_slots=(len(recovery_index) if queue_state=="OK" else None),due_slots=(len(set(priority)-attempted-archived) if queue_state=="OK" else None),
+                       attempted_slots=len(attempted & set(recovery_index)),waiting_slots=coverage["awaiting_recovery_slots"],
+                       retry_same_evidence_seconds=int(RETRY_SAME_EVIDENCE.total_seconds()))
             if self.checkpoint is not None:
                 try:
                     self.checkpoint.save(self.cursor,self.reason_slots)
                     self.checkpoint_state="OK"
                 except (OSError,ValueError,TypeError,KeyError,OverflowError):
                     self.checkpoint_state="UNAVAILABLE"
-            self.publish(dict(state="IDLE" if not candidates and not recent else "SCANNING",
+            self.publish(dict(state="IDLE" if not work else "SCANNING",
+                recovery_queue=queue,forecast_audit=forecast_audit,
                 coverage_168h=coverage,
                 coverage_days=classify_daily_coverage(start,end,headers,archived,self.reason_slots,self.zone),
                 checked_at_utc=t,reasons=dict(self.reasons),checkpoint_state=self.checkpoint_state,

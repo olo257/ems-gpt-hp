@@ -223,9 +223,11 @@ def snapshot(at, s, temp=None, actuals=None, energy_end=None, forecast=None):
     reasons=ec.get("rejection_reasons") or {}
     add("settlement","Rozliczenia Core","1 min + 5 min bufora",ec.get("state"),
         checked=ec.get("checked_at_utc"),latest=t,written=el.get("archived_at_utc"),close=t+Q if t else None,
-        available=cov.get("archived_slots"),expected=cov.get("expected_slots"),pending=cov.get("pending_slots"),threshold=180,
+        available=cov.get("archived_slots"),expected=cov.get("expected_slots"),pending=(ec.get("recovery_queue") or {}).get("due_slots",cov.get("pending_slots")),threshold=180,
         error=ec.get("reason") if ec.get("state")=="RETRYING" else None,
         warning=bool(cov.get("rejected_slots")),category="HISTORY" if cov.get("pending_slots")==0 else None,detail="7 dni · odrzucone: "+str(cov.get("rejected_slots","—"))+
+        " · trwałe / tymczasowe: "+str(cov.get("permanent_rejected_slots","—"))+" / "+str(cov.get("temporary_rejected_slots","—"))+
+        " · kolejka odzysku: "+str((ec.get("recovery_queue") or {}).get("due_slots","—"))+
         (" · checkpoint: "+str(ec["checkpoint_state"]) if ec.get("checkpoint_state") else "")+
         (" · "+", ".join(str(k)+": "+str(v) for k,v in sorted(reasons.items())) if reasons else ""))
     an=s.get("core_settlement_analysis") or {}

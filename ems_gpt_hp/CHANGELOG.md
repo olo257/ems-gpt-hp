@@ -1,3 +1,7 @@
+## 0.5.58
+
+- Kolejka shadow priorytetowo kwalifikuje kwadranse z nowymi dowodami Recorder, niezależnie od kursora historii. Rozróżnienie odrzuceń dla bieżących dowodów, okresowy pełny przegląd, audyt różnic prognoz, koszt i czas rozliczenia wyłącznie odzyskanych minut. Bez nowych uprawnień, zmian progów, sterowania ani archiwum.
+
 ## 0.5.57
 
 - Rozliczenia shadow: LIVE i RECOVERED (pełne 15/15 unikalnych minut); walidacja dowodów Recorder, taryf i planu, oddzielne liczniki, niezmienne archiwum. Bez wpływu na sterowanie i kalibrację.
