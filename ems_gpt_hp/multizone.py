@@ -18,7 +18,7 @@ import numpy as np
 from .learning_data import aware, quarter_at, sqltime
 from .data import SLOT
 from .shared_temperature import TABLE, SOURCE
-from .thermal_calibration import (DT, HOUSE_TAUS, MIN_TRAIN, MIN_BLOCKS, HORIZONS,
+from .thermal_common import (DT, HOUSE_TAUS, MIN_TRAIN, MIN_BLOCKS, HORIZONS,
     ROOM_RMSE_LIMIT, ROOM_MAX_LIMIT, MIN_IMPROVEMENT, heat_input)
 from .learning_data import as_quarters
 from .weather_shadow import dump

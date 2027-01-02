@@ -5,7 +5,6 @@ from collections import Counter
 
 from .learning_data import as_quarters, quarter_at
 from .hybrid import calibrate
-from .house_pilot import pilot
 from .telemetry import quality
 from .hourly import issue
 from .forecast_inputs import A_MODEL_KIND, inputs, quality as input_quality
@@ -23,7 +22,7 @@ def evaluate_learning(raw, end, days):
     room_counts=dict(Counter(r.get("room_source",r.get("source",LIVE_SOURCE)) for r in raw if r.get("room") is not None))
     report = {"flag_bridged_quarters": counts.get(FLAG_BRIDGED_SOURCE,0), "room_history_counts": room_counts, "status": "INSUFFICIENT_HISTORY", "actuation": False, "research_only": True,
               "data_origin": origin, "history_counts": counts, "training_slots": len(rows),
-              "physical_status": "NOT_CALIBRATED_NO_IRRADIANCE",
+              "physical_status": "MULTIZONE_SEPARATE",
               "hybrid": {"status": "UNAVAILABLE"}, "house_pilot": {}, "quality": quality(rows)}
     # 7 elapsed days to match v0.3 minimum study, not seven valid training days.
     # Gating in calibrate still requires actual stable train and holdout points.
@@ -31,8 +30,7 @@ def evaluate_learning(raw, end, days):
         return report, rows
     hybrid = calibrate(rows)
     hybrid["data_origin"] = origin
-    building = pilot(rows)
-    report.update(status="RESEARCH_COMPLETE", hybrid=hybrid, house_pilot=building)
+    report.update(status="RESEARCH_COMPLETE", hybrid=hybrid)
     return report, rows
 
 

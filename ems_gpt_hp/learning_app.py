@@ -25,11 +25,11 @@ from .forecast_inputs import A_MODEL_KIND, inputs, context_gaps
 from .recorder_recovery import RecoveryWorker,RoomRecoveryWorker,RecorderReader,request_json
 from .model_shadow import ShadowWorker, ShadowStore
 from .weather_shadow import WeatherSettings, WeatherStore, WeatherWorker, read_utc
-from .thermal_worker import ThermalStore, ThermalWorker
+from .thermal_worker import ThermalStore, RadiationWorker
 from .multizone import ZoneSettings
 from .multizone_worker import MultiZoneWorker
-from .thermal_calibration import FireplaceSettings
-from .garage_worker import GarageSettings, GarageStore, GarageReader, GarageWorker
+from .thermal_common import FireplaceSettings
+from .garage_worker import GarageSettings, GarageStore, GarageReader, GarageClimateWorker
 from .core_replay_archive import ReplayArchive, ReplayWorker
 from .core_trace_audit import AuditWorker
 from .core_economic_replay import EconomicReplayWorker
@@ -138,6 +138,10 @@ class Status:
             age=aware(at)-read_utc(weather["latest"]["received_at_utc"])
             if age>timedelta(hours=weather["interval_hours"]+1):
                 s["weather_shadow"]=dict(weather,state="STALE")
+        for key in ("radiation_archive","garage_climate"):
+            collector=s.get(key)
+            if collector and collector.get("checked_at_utc") is not None and (aware(at)-aware(collector["checked_at_utc"])).total_seconds()>1800:
+                s[key]={"state":"STALE","research_only":True,"actuation":False,"checked_at_utc":collector["checked_at_utc"]}
         thermal=s.get("thermal_calibration")
         if thermal and thermal.get("checked_at_utc") is not None and (aware(at)-aware(thermal["checked_at_utc"])).total_seconds()>1800:
             s["thermal_calibration"]={"state":"STALE","research_only":True,"actuation":False,
@@ -830,15 +834,15 @@ def main():
     operation_archive=OperationArchive(store.connection)
     operation_recovery=OperationRecovery(operation_archive,request_json,os.environ.get("SUPERVISOR_TOKEN",""),opts.history_days,status,stop,now)
     thermal_history=Store(opts.database,opts.entities["room"],opts.shared_temperature_from,opts.entities["outdoor"])
-    thermal=ThermalWorker(opts,thermal_history,ThermalStore(thermal_history.connection),status,stop)
+    thermal=RadiationWorker(opts,thermal_history,ThermalStore(thermal_history.connection),status,stop)
     multizone=MultiZoneWorker(opts,thermal_history,ThermalStore(thermal_history.connection),status,stop)
-    garage=GarageWorker(opts,GarageStore(thermal_history.connection,opts.garage),
+    garage=GarageClimateWorker(opts,GarageStore(thermal_history.connection,opts.garage),
         GarageReader(os.environ.get("SUPERVISOR_TOKEN",""),opts.entities,opts.garage),thermal_history,ThermalStore(thermal_history.connection),status,stop)
     # Do not gate telemetry, SQL writer, recovery or rollups. Guard heavy research
     # ticks independently; ResearchWorker.calculate already gates just model work.
     for worker,kind in ((shadow,"WEATHER_SHADOW"),(replay,"TRACE_ARCHIVE"),(audit,"TRACE_AUDIT"),
             (economic_replay,"ECONOMIC_REPLAY"),(settlement,"SETTLEMENT"),(settlement_analysis,"SETTLEMENT_ANALYSIS"),
-            (thermal,"THERMAL_CALIBRATION"),(garage,"GARAGE_THERMAL"),(multizone,"MULTIZONE_THERMAL")):
+            (thermal,"RADIATION_ARCHIVE"),(garage,"GARAGE_CLIMATE"),(multizone,"MULTIZONE_THERMAL")):
         worker.tick=performance.serial_task(kind,worker.tick,stop)
     # Observation only: collector/recovery/writer ticks remain independent.
     for worker,kind in ((collector,"TELEMETRY"),(writer,"SQL_WRITER"),(research,"RESEARCH_WORKER"),
@@ -846,7 +850,7 @@ def main():
             (weather,"WEATHER_COLLECTOR"),(operation_recovery,"OPERATION_RECOVERY")):
         worker.tick=performance.observe_task(kind,worker.tick)
     threads=[threading.Thread(target=w.loop,daemon=True,name=name) for w,name in
-             ((collector,"hp-collector"),(writer,"hp-sql-writer"),(research,"hp-research"),(monitor,"hp-continuity"),(recovery,"hp-recorder-recovery"),(room_recovery,"hp-room-recovery"),(weather,"hp-weather-shadow"),(shadow,"hp-model-shadow"),(replay,"hp-core-replay-archive"),(audit,"hp-core-trace-audit"),(economic_replay,"hp-core-economic-replay"),(settlement,"hp-core-settlement"),(settlement_analysis,"hp-settlement-analysis"),(operation_recovery,"hp-operation-recovery"),(thermal,"hp-thermal-calibration"),(garage,"hp-garage-thermal"),(multizone,"hp-multizone-thermal"))]
+             ((collector,"hp-collector"),(writer,"hp-sql-writer"),(research,"hp-research"),(monitor,"hp-continuity"),(recovery,"hp-recorder-recovery"),(room_recovery,"hp-room-recovery"),(weather,"hp-weather-shadow"),(shadow,"hp-model-shadow"),(replay,"hp-core-replay-archive"),(audit,"hp-core-trace-audit"),(economic_replay,"hp-core-economic-replay"),(settlement,"hp-core-settlement"),(settlement_analysis,"hp-settlement-analysis"),(operation_recovery,"hp-operation-recovery"),(thermal,"hp-radiation-archive"),(garage,"hp-garage-climate"),(multizone,"hp-multizone-thermal"))]
     server=ThreadingHTTPServer(("0.0.0.0",8099),make_handler(store,status,opts.timezone,weather_store=weather_store,shadow_store=shadow_store,weather_settings=opts.weather,operation_power=OperationPower(os.environ.get("SUPERVISOR_TOKEN",""),opts.entities,archive=operation_archive,garage_temperature_entity=opts.garage.temperature_entity if opts.garage.enabled else None,multizone=opts.multizone),performance=performance))
     def shutdown(*_):
         stop.set()

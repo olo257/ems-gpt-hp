@@ -1,4 +1,4 @@
-"""Opt-in append-only garage climate and independent two-zone thermal research."""
+"""Append-only garage climate collection and offline legacy compatibility."""
 from dataclasses import dataclass
 from .thermal_calibration import retry_probe_due, retry_data_ready, usable_input_stamps
 from datetime import datetime, timedelta
@@ -147,12 +147,85 @@ class GarageStore:
         return count
 
 
-class GarageWorker:
+class GarageClimateWorker:
     def __init__(self,opts,archive,reader,history,thermal,status,stop,*,clock=now):
         self.opts,self.archive,self.reader,self.history,self.thermal,self.status,self.stop=opts,archive,reader,history,thermal,status,stop
-        self.clock=clock;self.cursor=None;self.last_attempt=None;self.last_probe=None
+        self.clock=clock;self.cursor=None
+
+    def tick(self):
+        settings=self.opts.garage
+        base={"research_only":True,"actuation":False,**self.metadata()}
+        if not settings.enabled:
+            self.publish({**base,"state":"DISABLED"});return
+        at=self.clock();end=quarter_at(at-GRACE);start=max(settings.from_utc,end-timedelta(days=self.opts.history_days))
+        base.update(checked_at_utc=at.isoformat(),garage_from_utc=settings.from_utc.isoformat(),entities=settings.entities)
+        if self.status.get()["database"]!="CONNECTED" or start>=end:
+            self.publish({**base,"state":"WAITING"});return
+        try:
+            recorded={}
+            climate=self.archive.read(start,end,recorded=recorded)
+            recovery_start=max(start,end-RECOVERY)
+            missing={}
+            for t in (recovery_start+i*Q for i in range(int((end-recovery_start)/Q))):
+                required=set(CHANNELS)-set(climate.get(t,{}))
+                if required:missing.setdefault(t.replace(minute=0),set()).update(required)
+            order=sorted(missing)
+            if order:
+                older=order[:-1]
+                if self.cursor is not None:older=[t for t in older if t>self.cursor]+[t for t in older if t<=self.cursor]
+                order=[order[-1],*older[:5]]
+                units=self.reader.units()
+                for hour in order:
+                    if self.stop.is_set():return
+                    if hour!=order[0]:self.cursor=hour
+                    a,b=max(recovery_start,hour),min(end,hour+timedelta(hours=1))
+                    rows=self.reader.read(a,b,missing[hour]&units)
+                    if self.stop.is_set():return
+                    self.archive.append(rows,self.clock())
+                recorded.clear()
+                climate=self.archive.read(start,end,recorded=recorded)
+            latest_values={k:next(({"slot_start_utc":t.isoformat(),"value":climate[t][k],"recorded_at_utc":recorded.get((t,k))} for t in sorted(climate,reverse=True) if k in climate[t]),None) for k in CHANNELS}
+            state={**base,"state":"COLLECTING","expected_quarters":int((end-start)/Q),
+                   "temperature_quarters":sum("temperature" in v for v in climate.values()),
+                   "humidity_quarters":sum("humidity" in v for v in climate.values()),"latest_values":latest_values}
+        except Exception:
+            self.publish({**base,"state":"UNAVAILABLE","error_code":"GARAGE_ARCHIVE_OR_RECORDER_ERROR"});return
+        self.publish(state)
+        self.after_collection(at,settings,climate,state)
+    def loop(self):
+        while not self.stop.is_set():
+            began=self.clock()
+            self.tick()
+            # Anchor to UTC quarter boundaries, not process start or duration.
+            # If a check crossed the next deadline, catch up immediately once.
+            due=next_garage_check(began)
+            self.stop.wait(max(0,(due-aware(self.clock())).total_seconds()))
+
+    def metadata(self):
+        return {}
+
+    def publish(self,state):
+        self.status.update(garage_climate=state)
+
+    def after_collection(self,at,settings,climate,state):
+        pass
+
+
+class GarageWorker(GarageClimateWorker):
+    """Legacy offline compatibility only; never scheduled by the add-on."""
+    def __init__(self,*args,**kwargs):
+        super().__init__(*args,**kwargs)
+        self.last_attempt=None;self.last_probe=None
         self.reference_attempt=None;self.reference_latest=None;self.reference_scope=None
         self.preview_end=None;self.preview_cache=None
+
+    def metadata(self):
+        return AREAS
+
+    def publish(self,state):
+        self.status.update(garage_thermal=state)
+        if state["state"] in ("DISABLED","WAITING","UNAVAILABLE"):
+            self.status.update(thermal_reference_v2={**reference_metadata(),**{k:v for k,v in state.items() if k in ("state","checked_at_utc","error_code")}})
 
     def reference_tick(self,at,end,settings,climate):
         # Independent from automatic calibration and its schedule/acceptance.
@@ -205,45 +278,7 @@ class GarageWorker:
             # A visualisation failure does not alter automatic or reference evaluation.
             return {"state":"UNAVAILABLE","points":[],"checked_at_utc":at.isoformat(),"error_code":"REFERENCE_PREVIEW_INPUT_ERROR"}
 
-    def tick(self):
-        settings=self.opts.garage
-        base={"research_only":True,"actuation":False,**AREAS}
-        if not settings.enabled:
-            self.status.update(garage_thermal={**base,"state":"DISABLED"},thermal_reference_v2={**reference_metadata(),"state":"DISABLED"});return
-        at=self.clock();end=quarter_at(at-GRACE);start=max(settings.from_utc,end-timedelta(days=self.opts.history_days))
-        base.update(checked_at_utc=at.isoformat(),garage_from_utc=settings.from_utc.isoformat(),entities=settings.entities)
-        if self.status.get()["database"]!="CONNECTED" or start>=end:
-            self.status.update(garage_thermal={**base,"state":"WAITING"},thermal_reference_v2={**reference_metadata(),"state":"WAITING","checked_at_utc":at.isoformat()});return
-        try:
-            recorded={}
-            climate=self.archive.read(start,end,recorded=recorded)
-            recovery_start=max(start,end-RECOVERY)
-            missing={}
-            for t in (recovery_start+i*Q for i in range(int((end-recovery_start)/Q))):
-                required=set(CHANNELS)-set(climate.get(t,{}))
-                if required:missing.setdefault(t.replace(minute=0),set()).update(required)
-            order=sorted(missing)
-            if order:
-                older=order[:-1]
-                if self.cursor is not None:older=[t for t in older if t>self.cursor]+[t for t in older if t<=self.cursor]
-                order=[order[-1],*older[:5]]
-                units=self.reader.units()
-                for hour in order:
-                    if self.stop.is_set():return
-                    if hour!=order[0]:self.cursor=hour
-                    a,b=max(recovery_start,hour),min(end,hour+timedelta(hours=1))
-                    rows=self.reader.read(a,b,missing[hour]&units)
-                    if self.stop.is_set():return
-                    self.archive.append(rows,self.clock())
-                recorded.clear()
-                climate=self.archive.read(start,end,recorded=recorded)
-            latest_values={k:next(({"slot_start_utc":t.isoformat(),"value":climate[t][k],"recorded_at_utc":recorded.get((t,k))} for t in sorted(climate,reverse=True) if k in climate[t]),None) for k in CHANNELS}
-            state={**base,"state":"COLLECTING","expected_quarters":int((end-start)/Q),
-                   "temperature_quarters":sum("temperature" in v for v in climate.values()),
-                   "humidity_quarters":sum("humidity" in v for v in climate.values()),"latest_values":latest_values}
-        except Exception:
-            self.status.update(garage_thermal={**base,"state":"UNAVAILABLE","error_code":"GARAGE_ARCHIVE_OR_RECORDER_ERROR"},thermal_reference_v2={**reference_metadata(),"state":"UNAVAILABLE","checked_at_utc":at.isoformat(),"error_code":"GARAGE_ARCHIVE_OR_RECORDER_ERROR"});return
-        self.status.update(garage_thermal=state)
+    def after_collection(self,at,settings,climate,state):
         if not self.opts.thermal_calibration_enabled or not self.opts.weather.enabled:
             self.status.update(thermal_reference_v2={**reference_metadata(),"state":"DISABLED"});return
         thermal_end=quarter_at(at-RADIATION_GRACE)
@@ -279,11 +314,3 @@ class GarageWorker:
 
         if not self.stop.is_set():self.reference_tick(at,thermal_end,settings,climate)
 
-    def loop(self):
-        while not self.stop.is_set():
-            began=self.clock()
-            self.tick()
-            # Anchor to UTC quarter boundaries, not process start or duration.
-            # If a check crossed the next deadline, catch up immediately once.
-            due=next_garage_check(began)
-            self.stop.wait(max(0,(due-aware(self.clock())).total_seconds()))
