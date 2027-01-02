@@ -41,6 +41,9 @@ PROCESSES = frozenset(("BATTERY_IMPORT", "SELL_BAT", "SELL_PV", "PV_CWU", "PV_EV
 NUMERIC = ("grid_power_w", "pv_power_w", "load_power_w", "battery_charge_power_w",
            "battery_discharge_power_w", "soc_pct", "hp_heat_consumption_w",
            "dhw_power_w", "hp_cool_consumption_w", "rce_buy_pln_kwh", "rce_sell_pln_kwh")
+# The separate Recorder research archive does not recover tariff fields.
+RESEARCH_NUMERIC = NUMERIC[:-2]
+RESEARCH_INCOMPLETE_SQL = "(" + " OR ".join(k+" IS NULL" for k in RESEARCH_NUMERIC) + ") AS incomplete"
 PAGE = 4
 LOOKBACK = timedelta(hours=168)
 LAG = timedelta(minutes=5)
@@ -232,10 +235,11 @@ def reconcile(header, samples, processes, trace):
         soc_basis="FIRST_LAST_MINUTE_SAMPLES",actuation=False)
 
 
-def minute_source_counts(rows,start,end,zone):
+def minute_source_counts(rows,start,end,zone,*,include_quality=False):
     """Count unique original minutes on the UTC grid, not simply SQL rows."""
     counts=Counter()
     invalid=0
+    incomplete=set()
     for r in rows:
         try:
             q=read_utc(r["slot_start_utc"])
@@ -243,9 +247,14 @@ def minute_source_counts(rows,start,end,zone):
             elapsed=(date(r["captured_at"])-local).total_seconds()
             if not start<=q<end or not 0<=elapsed<900 or q.minute%15 or q.second or q.microsecond:
                 raise ValueError("outside slot")
-            counts[q+timedelta(minutes=int(elapsed//60))]+=1
+            m=q+timedelta(minutes=int(elapsed//60))
+            counts[m]+=1
+            if include_quality and r["incomplete"]:
+                incomplete.add(m)
         except (Missing,ValueError,TypeError,KeyError,AttributeError):
             invalid+=1
+    if include_quality:
+        return counts,invalid,{m for m in incomplete if counts[m]==1}
     return counts,invalid
 
 
@@ -260,26 +269,33 @@ def minute_source_coverage(rows,start,end,zone):
                 missing_minute_utc=missing)
 
 
-def research_minute_coverage(counts,shadow,start,end):
+def research_minute_coverage(counts,shadow,start,end,*,incomplete=()):
     """Coverage only, not a financial result or a settlement acceptance gate."""
     expected=int((end-start)/timedelta(minutes=1))
     need(0<=expected<=10080 and start.minute%15==end.minute%15==0
          and start.second==end.second==start.microsecond==end.microsecond==0 and expected%15==0,
          "INVALID_WINDOW")
-    originals=estimates=duplicates=full_original=full_shadow=0
+    originals=estimates=duplicates=full_original=full_shadow=partial=partial_recovered=0
+    incomplete=set(incomplete)
     for i in range(0,expected,15):
         good=filled=0
         for j in range(15):
             m=start+timedelta(minutes=i+j)
             count=counts.get(m,0)
-            if count==1:originals+=1;good+=1
-            elif count>1:duplicates+=1
-            elif m in shadow:estimates+=1;filled+=1
+            if count>1:duplicates+=1
+            elif count==1 and m not in incomplete:originals+=1;good+=1
+            else:
+                if count==1:partial+=1
+                if m in shadow:
+                    estimates+=1;filled+=1
+                    if count==1:partial_recovered+=1
         if good==15:full_original+=1
         elif good+filled==15:full_shadow+=1
     return dict(window_start_utc=start,window_end_utc=end,expected_minutes=expected,
                 original_unique_minutes=originals,recovered_minutes=estimates,
-                duplicate_minutes=duplicates,unresolved_minutes=expected-originals-estimates,
+                duplicate_minutes=duplicates,incomplete_live_minutes=partial,
+                recovered_incomplete_live_minutes=partial_recovered,
+                unresolved_minutes=expected-originals-estimates,
                 expected_quarters=expected//15,original_complete_quarters=full_original,
                 shadow_completed_quarters=full_shadow,
                 research_complete_quarters=full_original+full_shadow,
@@ -310,18 +326,19 @@ class SettlementStore(Store):
         # Only timestamp/source access to the Core shadow archive; never read values.
         start=end-timedelta(days=7)
         counts=Counter()
+        incomplete=set()
         invalid=0
         with self.connection() as conn,conn.cursor() as c:
             c.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
             for day in range(7):
                 left=start+timedelta(days=day);right=left+timedelta(days=1)
-                c.execute(f"""SELECT slot_start_utc,captured_at FROM {SAMPLES}
+                c.execute(f"""SELECT slot_start_utc,captured_at,{RESEARCH_INCOMPLETE_SQL} FROM {SAMPLES}
                     WHERE slot_start_utc>=%s AND slot_start_utc<%s
                     ORDER BY slot_start_utc,captured_at LIMIT 3001""",(sql(left),sql(right)))
                 rows=list(c.fetchall())
                 need(len(rows)<=3000,"MINUTE_ROWS_BOUND")
-                day_counts,bad=minute_source_counts(rows,left,right,zone)
-                counts.update(day_counts);invalid+=bad
+                day_counts,bad,partial=minute_source_counts(rows,left,right,zone,include_quality=True)
+                counts.update(day_counts);invalid+=bad;incomplete.update(partial)
             c.execute("""SELECT minute_start_utc,source FROM ems_gpt_core_recorder_minute_shadow
                 WHERE minute_start_utc>=%s AND minute_start_utc<%s
                 ORDER BY minute_start_utc LIMIT 10081""",(sql(start),sql(end)))
@@ -332,8 +349,8 @@ class SettlementStore(Store):
             m=read_utc(row["minute_start_utc"])
             if row["source"]=="RECORDER_STATE_AT_MINUTE" and start<=m<end and m.second==m.microsecond==0:
                 shadow.add(m)
-        return dict(coverage_24h=research_minute_coverage(counts,shadow,end-timedelta(days=1),end),
-                    coverage_7d=research_minute_coverage(counts,shadow,start,end),invalid_rows=invalid)
+        return dict(coverage_24h=research_minute_coverage(counts,shadow,end-timedelta(days=1),end,incomplete=incomplete),
+                    coverage_7d=research_minute_coverage(counts,shadow,start,end,incomplete=incomplete),invalid_rows=invalid)
 
     def coverage_stamps(self,start,end):
         """One bounded read of available source headers and archived identities."""

@@ -1014,3 +1014,7 @@ załadowanej z konfiguracji (lub rozpoznaje jej nazwę). Zachowane są czasy UTC
 kwalifikacja garażu od cutover, źródła danych, minimum 672 par i walidacja.
 Brak pełnego raportu nie oznacza zera; raport z niewystarczającą liczbą
 par nie publikuje parametrów i pozostaje badaniem shadow.
+
+### Pokrycie badawcze niepełnych minut (0.5.56)
+
+Monitoring Core rozróżnia istniejące minuty z NULL w dziewięciu kanałach telemetrycznych od pełnych danych live. Kompletna estymacja Recorder może uzupełnić brakującą lub pojedynczą niepełną minutę tylko w liczniku badawczym. Duplikat nie jest uzupełniany. Taryfy i oryginalne dowody ścisłego rozliczenia pozostają bez zmian, a 15/15 oznacza pełne oryginalne pomiary. Bez nowych uprawnień SQL.

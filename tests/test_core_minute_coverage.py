@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 import unittest
 from zoneinfo import ZoneInfo
-from ems_gpt_hp.core_settlement import minute_source_coverage, research_minute_coverage
+from ems_gpt_hp.core_settlement import minute_source_coverage, research_minute_coverage, minute_source_counts
 from ems_gpt_hp.collector_monitor import snapshot
 
 UTC=timezone.utc
@@ -82,3 +82,26 @@ class CoreMinuteCoverageTests(unittest.TestCase):
         self.assertEqual(rows["core_minute"]["available"],1440)
         self.assertEqual(rows["core_recorder_coverage_7d"]["health"],"ERROR")
         self.assertIsNone(rows["core_recorder_coverage_7d"]["available"])
+
+    def test_partial_live_requires_separate_shadow_recovery(self):
+        end=START+timedelta(minutes=15)
+        target=START+timedelta(minutes=14)
+        rows=[dict(row(START,m),incomplete=m==14) for m in range(15)]
+        counts, invalid, partial=minute_source_counts(rows,START,end,ZONE,include_quality=True)
+        self.assertEqual(partial,{target})
+        self.assertEqual(invalid,0)
+        self.assertEqual(minute_source_coverage(rows,START,end,ZONE)["written_minutes"],15)
+        before=research_minute_coverage(counts,set(),START,end,incomplete=partial)
+        self.assertEqual(before["original_complete_quarters"],0)
+        self.assertEqual(before["unresolved_minutes"],1)
+        after=research_minute_coverage(counts,{target},START,end,incomplete=partial)
+        self.assertEqual(after["original_unique_minutes"],14)
+        self.assertEqual(after["recovered_incomplete_live_minutes"],1)
+        self.assertEqual(after["shadow_completed_quarters"],1)
+        self.assertFalse(after["eligible_for_live_settlement"])
+        rows.append(dict(row(START,14),incomplete=False))
+        counts, _, partial=minute_source_counts(rows,START,end,ZONE,include_quality=True)
+        self.assertFalse(partial)
+        dup=research_minute_coverage(counts,{target},START,end,incomplete=partial)
+        self.assertEqual(dup["research_complete_quarters"],0)
+        self.assertEqual(dup["duplicate_minutes"],1)

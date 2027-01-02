@@ -1,3 +1,7 @@
+## 0.5.56
+
+- Pokrycie badawcze Core rozróżnia pełne minuty live, minuty z NULL i kompletne szacunki Recorder; próg 15/15 dla ścisłego rozliczenia bez zmian.
+
 ## 0.5.55
 
 - Naprawa kalibracji czterostrefowej: dzienne pokrycie używa strefy ZoneInfo przekazanej przez Options.load, bez ponownego konstruowania. Test pełnego przebiegu workera z rzeczywistą konfiguracją, kwalifikacją danych, raportem i ochroną przed ponownym zapisem. Bez zmiany progów, źródeł, SQL, prognoz ani sterowania.
