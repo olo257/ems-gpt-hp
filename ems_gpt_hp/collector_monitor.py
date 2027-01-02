@@ -96,6 +96,8 @@ def snapshot(at, s, temp=None, actuals=None, energy_end=None, forecast=None):
         detail=("Kwadranse z pełnym pokryciem minut: live "+str(v.get("original_complete_quarters","—"))+
                 " · uzupełnione Recorder "+str(v.get("shadow_completed_quarters","—"))+
                 " · odzyskane minuty "+str(v.get("recovered_minutes","—"))+
+                " · minuty live z NULL "+str(v.get("incomplete_live_minutes","—"))+
+                " (odzyskane "+str(v.get("recovered_incomplete_live_minutes","—"))+")"+
                 " · niejednoznaczne minuty "+str(v.get("duplicate_minutes","—"))+
                 " · nie są zatwierdzonymi rozliczeniami")
         add("core_recorder_"+period,title,"5 min · shadow",rec.get("state"),

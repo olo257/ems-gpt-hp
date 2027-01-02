@@ -47,6 +47,13 @@ def fixture(case=None, index=0):
     return h,samples,processes,trace
 
 class SettlementTests(unittest.TestCase):
+    def test_partial_original_minute_still_rejected(self):
+        h,s,ppd,trace=fixture()
+        s[-1]["grid_power_w"]=None
+        with self.assertRaisesRegex(Missing,"MISSING_NUMERIC"):
+            reconcile(h,s,ppd,trace)
+
+
     def test_settlement_minimum_core_version_and_strict_stable_format(self):
         for version in ("0.41.8","0.41.9","0.41.10","0.41.11","0.41.12","0.41.13","0.41.14","0.41.15","0.41.16","0.41.17","0.41.99","0.42.0","1.0.0"):
             p=payload()
