@@ -99,7 +99,7 @@ def snapshot(at, s, temp=None, actuals=None, energy_end=None, forecast=None):
                 " · minuty live z NULL "+str(v.get("incomplete_live_minutes","—"))+
                 " (odzyskane "+str(v.get("recovered_incomplete_live_minutes","—"))+")"+
                 " · niejednoznaczne minuty "+str(v.get("duplicate_minutes","—"))+
-                " · nie są zatwierdzonymi rozliczeniami")
+                " · pokrycie źródła, kwalifikacja ekonomiczna osobno")
         add("core_recorder_"+period,title,"5 min · shadow",rec.get("state"),
             checked=rec.get("checked_at_utc"),available=v.get("research_complete_quarters"),
             expected=v.get("expected_quarters"),pending=v.get("unresolved_quarters"),

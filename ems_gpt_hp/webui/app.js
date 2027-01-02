@@ -335,6 +335,7 @@ function renderAnalysis(a){
   put("analysisCoverage",cov(a));
   put("analysisCoveragePct",fmt(a.coverage_pct,1,"%"));
   put("analysisCosts",pair(a.observed_net_pln,a.planned_net_pln,3));
+  put("analysisQuality",fmt(a.live_slots,0)+" LIVE · "+fmt(a.recovered_slots,0)+" RECOVERED · "+fmt(a.recovered_minutes,0)+" min");
   put("analysisDelta",fmt(a.net_delta_pln,3));
   put("analysisHP",fmt(a.conditioning_actual_kwh,2));
   put("analysisPeriod",a.window_start_utc?date(a.window_start_utc)+" – "+date(a.window_end_utc)+" · raport "+date(a.checked_at_utc)+" · "+fmt(a.elapsed_ms,0,"ms"):"—");
@@ -357,7 +358,7 @@ function renderAnalysis(a){
       const tr=document.createElement("tr");for(const value of cells){const td=document.createElement("td");td.textContent=value;tr.appendChild(td)}body.appendChild(tr);
     }
   }
-  rows("analysisDays",[...(a.days||[])].sort((a,b)=>b.local_day.localeCompare(a.local_day)).map(d=>[d.local_day+(d.partial_local_day?" *":""),cov(d),fmt(d.observed_net_pln,3),fmt(d.planned_net_pln,3),fmt(d.net_delta_pln,3),pair(d.conditioning_actual_kwh,d.conditioning_forecast_kwh),fmt(d.dhw_actual_kwh,3),pair(d.observed_import_kwh,d.planned_import_kwh),pair(d.observed_export_kwh,d.planned_export_kwh),fmt(d.missing_slots,0)]));
+  rows("analysisDays",[...(a.days||[])].sort((a,b)=>b.local_day.localeCompare(a.local_day)).map(d=>[d.local_day+(d.partial_local_day?" *":""),cov(d)+(d.recovered_slots?" · R: "+d.recovered_slots:""),fmt(d.observed_net_pln,3),fmt(d.planned_net_pln,3),fmt(d.net_delta_pln,3),pair(d.conditioning_actual_kwh,d.conditioning_forecast_kwh),fmt(d.dhw_actual_kwh,3),pair(d.observed_import_kwh,d.planned_import_kwh),pair(d.observed_export_kwh,d.planned_export_kwh),fmt(d.missing_slots,0)]));
   rows("analysisProcesses",Object.entries(a.ppd_processes||{}).map(([name,d])=>[name,fmt(d.manual_observations,0),fmt(d.effective_changes,0),fmt(d.unknown_observations,0),fmt(d.off_running_observations,0)]));
 }
 Object.assign(labels,{HOLDOUT_REJECTED:"Walidacja odrzucona",INSUFFICIENT_HOLDOUT:"Za mało bloków walidacyjnych",UNIDENTIFIABLE_PARAMETERS:"Nieidentyfikowalne parametry",UNSTABLE_HOLDOUT:"Niestabilna walidacja",CALIBRATION_DISABLED:"Kalibracja wyłączona",CALIBRATING:"Trwa kalibracja",STALE:"Dane nieświeże",SQL_CONFIGURATION:"Konfiguracja SQL",SQL_LOCK_WAIT:"Oczekiwanie na blokadę SQL",SQL_TIMEOUT:"Limit czasu SQL",SQL_CONNECTION_INTERRUPTED:"Przerwane połączenie SQL",SQL_SCHEMA_OR_PERMISSION:"Schemat lub uprawnienia SQL",SQL_UNCLASSIFIED:"Przyczyna niepotwierdzona",LOCAL_SPOOL:"Kolejka lokalna",TRANSIENT:"Przejściowy — ponawianie",PERSISTENT:"Utrzymujący się / wymagający interwencji",UNCONFIRMED:"Niepotwierdzony — ponawianie"});
@@ -637,6 +638,7 @@ function renderStatus(s){
   sn.className="notice "+(se.state==="RETRYING"||se.missing_slots>0?"warn":se.complete_window?"ok":"");
   sn.textContent=(seLabels[se.state]||"Oczekiwanie")+(se.reason?" · "+se.reason:"");
   put("settlementCoverage",se.expected_slots==null?"—":fmt(se.accepted_slots,0)+" / "+fmt(se.expected_slots,0));
+  put("settlementQuality",fmt(se.live_slots,0)+" / "+fmt(se.recovered_slots,0)+" / "+fmt(se.recovered_minutes,0));
   put("settlementEnergy",fmt(se.observed_import_kwh,3)+" / "+fmt(se.observed_export_kwh,3));
   put("settlementCosts",fmt(se.observed_net_pln,4)+" / "+fmt(se.planned_net_pln,4));
   put("settlementDelta",fmt(se.net_delta_pln,4));
@@ -717,10 +719,10 @@ function renderCollectors(d){
   const kind=r=>collectorHealth[r.category]?r.category:r.health;
   const cmp=d.settlement_coverage||{},strict=cmp.strict||{},research=cmp.research||{};
   const ratio=(n,total)=>Number.isInteger(n)&&Number.isInteger(total)?n+" / "+total:"—";
-  put("collectorCoverageComparison","Rozliczenia ścisłe: "+ratio(strict.available,strict.expected)+" (kontrola "+collectorTime(strict.checked_at_utc)+
+  put("collectorCoverageComparison","Rozliczenia ekonomiczne (LIVE + RECOVERED): "+ratio(strict.available,strict.expected)+" (kontrola "+collectorTime(strict.checked_at_utc)+
     ") · pełne minuty live: "+ratio(research.original_complete_quarters,research.expected_quarters)+
     " · po odzysku badawczym: "+ratio(research.research_complete_quarters,research.expected_quarters)+
-    " (kontrola "+collectorTime(cmp.research_checked_at_utc)+"). Okna mogą się różnić; odzysk nie zatwierdza rozliczeń.");
+    " (kontrola "+collectorTime(cmp.research_checked_at_utc)+"). Okna mogą się różnić; odzysk wymaga niezależnej kwalifikacji ekonomicznej.");
   for(const [key,name] of Object.entries(collectorHealth)){
     const chip=document.createElement("span");chip.className="collector-chip "+key.toLowerCase();chip.textContent=name+": "+rows.filter(r=>kind(r)===key).length;summary.append(chip);
   }

@@ -66,6 +66,7 @@ class Options:
     fireplace:FireplaceSettings=FireplaceSettings()
     garage:GarageSettings=GarageSettings()
     multizone:ZoneSettings=ZoneSettings()
+    recorder_legacy_battery_mode:str="unknown"
     @classmethod
     def load(cls,raw):
         if raw.get("mode")!="learning":
@@ -83,6 +84,8 @@ class Options:
         if type(replay) is not bool:raise ValueError("Core replay flag must be boolean")
         settlement=raw.get("core_settlement_enabled",False)
         if type(settlement) is not bool:raise ValueError("Core settlement flag must be boolean")
+        legacy_battery_mode=raw.get("recorder_legacy_battery_mode","unknown")
+        if legacy_battery_mode not in ("unknown","charge_positive","discharge_positive"):raise ValueError("invalid legacy Recorder battery mode")
         thermal=raw.get("thermal_calibration_enabled",False)
         if type(thermal) is not bool:raise ValueError("thermal calibration flag must be boolean")
         if settlement and not replay:raise ValueError("Settlement requires Core trace archive")
@@ -97,7 +100,7 @@ class Options:
                      raw["db_name"],raw["db_user"],raw["db_password"],cal),
                    ZoneInfo(raw["timezone"]),bounded_int("history_days",14,90),
                    bounded_int("learning_interval_hours",6,168),bounded_int("forecast_interval_hours",1,24),
-                   entities,recovery,bounded_int("recorder_recovery_hours",12,168),WeatherSettings.load(raw),replay,settlement,temperature_activation(raw.get("shared_temperature_from_utc")),thermal,FireplaceSettings.load(raw),garage,multizone)
+                   entities,recovery,bounded_int("recorder_recovery_hours",12,168),WeatherSettings.load(raw),replay,settlement,temperature_activation(raw.get("shared_temperature_from_utc")),thermal,FireplaceSettings.load(raw),garage,multizone,legacy_battery_mode)
 
 class Status:
     def __init__(self,spool=None):
@@ -822,7 +825,7 @@ def main():
     audit=AuditWorker(opts.core_replay_enabled,ReplayArchive(opts.database),status,stop)
     economic_replay=EconomicReplayWorker(opts.core_replay_enabled,ReplayArchive(opts.database),status,stop)
     from .settlement_checkpoint import SettlementCheckpoint
-    settlement=SettlementWorker(opts.core_settlement_enabled,SettlementStore(opts.database),status,stop,zone=opts.timezone,checkpoint=SettlementCheckpoint())
+    settlement=SettlementWorker(opts.core_settlement_enabled,SettlementStore(opts.database),status,stop,zone=opts.timezone,checkpoint=SettlementCheckpoint(),legacy_battery_mode=opts.recorder_legacy_battery_mode)
     settlement_analysis=SettlementAnalysisWorker(opts.core_settlement_enabled,SettlementAnalysisStore(opts.database),status,stop,opts.timezone)
     operation_archive=OperationArchive(store.connection)
     operation_recovery=OperationRecovery(operation_archive,request_json,os.environ.get("SUPERVISOR_TOKEN",""),opts.history_days,status,stop,now)
