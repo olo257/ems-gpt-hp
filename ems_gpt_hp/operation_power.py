@@ -98,13 +98,12 @@ def instant_power(states,mapping,at):
                 research_only=True,actuation=False)
 
 
-def house_observation(states,mapping,garage_entity,instant,at):
+def house_observation(states,mapping,garage_entity,instant,at,*,legacy_losses=True):
     """Read-only current HA states, independent of the lagged shadow preview.
 
     An unchanged Zigbee temperature is valid while HA reports a numeric state;
     unavailable/unknown values are not held, and the HA read time is explicit.
     """
-    from .thermal_reference import reference_losses
     by_id={s.get('entity_id'):s for s in states}
     def reading(entity,unit,low,high):
         state=by_id.get(entity,{})
@@ -125,9 +124,12 @@ def house_observation(states,mapping,garage_entity,instant,at):
     elif mode in ('DHW','IDLE') or (mode=='DEFROST' and instant['defrost_heat_source']=='CWU'):
         circuit=0.;source='CONFIRMED_NO_ROOM_CIRCUIT'
     else:circuit=None
-    return {'checked_at_utc':at,'home_c':home,'garage_c':garage,'outdoor_c':outdoor,'wind_kmh':wind,'outdoor_rh_pct':rh,
-            'circuit_kw':circuit,'circuit_source':source if circuit is not None else None,
-            'losses':reference_losses(home,garage,outdoor,wind)}
+    result={'checked_at_utc':at,'home_c':home,'garage_c':garage,'outdoor_c':outdoor,'wind_kmh':wind,'outdoor_rh_pct':rh,
+            'circuit_kw':circuit,'circuit_source':source if circuit is not None else None}
+    if legacy_losses:  # offline compatibility; the runtime never uses obsolete geometry
+        from .thermal_reference import reference_losses
+        result['losses']=reference_losses(home,garage,outdoor,wind)
+    return result
 
 
 def numeric(value):
@@ -211,7 +213,7 @@ class OperationPower:
                     instant=instant_power([],self.mapping,at)
                 else:
                     if self.garage_temperature_entity:
-                        try:instant["house"]=house_observation(states,self.mapping,self.garage_temperature_entity,instant,at)
+                        try:instant["house"]=house_observation(states,self.mapping,self.garage_temperature_entity,instant,at,legacy_losses=False)
                         except Exception:pass  # visualisation failure does not invalidate HP power
                     if self.multizone and self.multizone.enabled:
                         try:

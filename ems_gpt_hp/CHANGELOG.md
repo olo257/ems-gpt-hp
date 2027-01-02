@@ -1,3 +1,8 @@
+## 0.5.59
+
+- Wycofano aktywne kalibracje jedno- i dwustrefowe, podgląd referencyjny V2 i dawny pilot domu. Dom i Uczenie pokazują wyłącznie model czterostrefowy; modele A/B/C/C+ pozostają bez zmian.
+- Kolektory irradiancji i klimatu garażu działają niezależnie od wycofanych modeli, z dotychczasowym odzyskiem i INSERT-only. Historyczne raporty pozostają w bazie; bez migracji i nowych grantów. Zachowano wszystkie progi i shadow.
+
 ## 0.5.58
 
 - Kolejka shadow priorytetowo kwalifikuje kwadranse z nowymi dowodami Recorder, niezależnie od kursora historii. Rozróżnienie odrzuceń dla bieżących dowodów, okresowy pełny przegląd, audyt różnic prognoz, koszt i czas rozliczenia wyłącznie odzyskanych minut. Bez nowych uprawnień, zmian progów, sterowania ani archiwum.

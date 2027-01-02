@@ -1,4 +1,4 @@
-"""Independent, opt-in and INSERT-only thermal research worker."""
+"""INSERT-only thermal archive and satellite collector; offline legacy compatibility."""
 from datetime import timedelta
 from hashlib import sha256
 import json
@@ -104,33 +104,23 @@ class ThermalStore:
         return ident
 
 
-class ThermalWorker:
-    """Does not share a SQL connection/thread with polling, rollups or forecasts."""
+class RadiationWorker:
+    """Collect satellite irradiance; no model evaluation or calibration writes."""
     def __init__(self,opts,history,store,status,stop,*,provider=None,clock=now):
         self.opts=opts;self.history=history;self.store=store;self.status=status;self.stop=stop
-        self.provider=provider or Satellite();self.clock=clock;self.last_fetch=None;self.last_attempt=None
-        self.last_imported=0;self.archive_error=None;self.last_probe=None
+        self.provider=provider or Satellite();self.clock=clock;self.last_fetch=None
+        self.last_imported=0;self.archive_error=None
         self.radiation_retry_done=False;self.radiation_retry_result=None
 
     def tick(self):
         if not self.opts.thermal_calibration_enabled:
-            self.status.update(thermal_calibration={"state":"DISABLED","research_only":True,"actuation":False});return
+            self.publish({"state":"DISABLED","research_only":True,"actuation":False});return
         at=self.clock();state={"state":"WAITING","research_only":True,"actuation":False,"source":SOURCE}
         if not self.opts.weather.enabled:
-            self.status.update(thermal_calibration={**state,"state":"LOCATION_NOT_ENABLED"});return
+            self.publish({**state,"state":"LOCATION_NOT_ENABLED"});return
         if self.status.get()["database"]!="CONNECTED":
-            self.status.update(thermal_calibration=state);return
+            self.publish(state);return
         site=site_key(self.opts.weather)
-        # Do not present an accepted model from another temperature mapping.
-        scope_data=[site,HOUSE_ALGORITHM_REVISION,"HISTORICAL_TEMPERATURE_V1",sorted(self.opts.entities.items()),
-            self.opts.shared_temperature_from.isoformat() if self.opts.shared_temperature_from is not None else None]
-        fireplace=getattr(self.opts,"fireplace",None)
-        enabled=fireplace is not None and fireplace.enabled
-        contract=FIREPLACE_CONTRACT if enabled else CONTRACT
-        if enabled:
-            scope_data.extend([contract,fireplace.metadata()])
-            state["fireplace"]=fireplace.metadata()
-        scope=sha256(dump(scope_data).encode()).hexdigest()
         end=quarter_at(at-GRACE);start=quarter_at(at)-timedelta(days=self.opts.history_days)
         try:
             recorded={}
@@ -165,36 +155,68 @@ class ThermalWorker:
                     self.last_imported=len(missing)
                     if retry_gaps:self.radiation_retry_result="RECOVERED "+str(len(gaps)-len(gaps-radiation.keys()))+" / "+str(len(gaps))
             gaps=older_gaps()
-            latest=self.store.latest(scope,contract=contract)
-            accepted=self.store.latest(scope,accepted=True,contract=contract)
-            # Run immediately on first enable, then at the configured learning cadence.
-            # A new backfill allows a retry after 6h without replaying on each quarter.
-            due=(latest is None or latest.get("algorithm_revision")!=HOUSE_ALGORITHM_REVISION or
-                 at-aware(latest["finished_at_utc"])>=timedelta(hours=self.opts.learning_interval_hours))
-            retry=(self.last_imported>0 and (self.last_attempt is None or at-self.last_attempt>=timedelta(hours=6)))
-            probe=retry_probe_due(latest,at,self.last_probe)
-            if (due or retry or probe) and (self.last_attempt is None or at-self.last_attempt>=timedelta(minutes=15)):
-                self.last_probe=at
-                raw=self.history.quarters(end,self.opts.history_days,historical_temperature=True)
-                # Cut to the explicit radiation window; a stale future row cannot be used.
-                raw=[r for r in raw if start<=aware(r["slot_start_utc"])<end]
-                inputs={t:(v,sha256(dump([seconds,digest]).encode()).hexdigest()) for t,(v,seconds,digest) in radiation.items()}
-                minute_heat=self.store.minute_circuit(start,end)
-                if due or retry or retry_data_ready(latest,usable_input_stamps(raw,inputs,end,self.opts.history_days,minute_heat)):
-                    self.last_attempt=at
-                    report=evaluate(raw,inputs,end,self.opts.history_days,minute_heat,fireplace=fireplace)
-                    if self.stop.is_set():return
-                    self.store.append_run(scope,report,self.clock());self.last_imported=0
-                    latest=self.store.latest(scope,contract=contract);accepted=self.store.latest(scope,accepted=True,contract=contract)
-            self.status.update(thermal_calibration={**state,"state":"IDLE","archive_error":self.archive_error,
+            extra=self.after_collection(at,site,start,end,radiation,state)
+            self.publish({**state,"state":"IDLE","archive_error":self.archive_error,
                 "radiation_last_slot_utc":max(radiation,default=None),"radiation_last_write_utc":recorded.get(max(radiation,default=None)),"radiation_quarters":len(radiation),"expected_quarters":int((end-start)/timedelta(minutes=15)),
                 "radiation_historical_missing":len(gaps),"radiation_retry_result":self.radiation_retry_result,
-                "window_start_utc":start.isoformat(),"window_end_utc":end.isoformat(),"latest":latest,"accepted":accepted,
+                "window_start_utc":start.isoformat(),"window_end_utc":end.isoformat(),**extra,
                 "checked_at_utc":at.isoformat()})
         except Exception:
             # Optional schema/grants or inconsistent data never stop core learning.
-            self.status.update(thermal_calibration={**state,"state":"UNAVAILABLE","error_code":"THERMAL_SQL_OR_INPUT_ERROR","checked_at_utc":at.isoformat()})
+            self.publish({**state,"state":"UNAVAILABLE","error_code":"RADIATION_SQL_OR_INPUT_ERROR","checked_at_utc":at.isoformat()})
 
     def loop(self):
         while not self.stop.is_set():
             self.tick();self.stop.wait(15*60)
+
+    def publish(self,state):
+        self.status.update(radiation_archive=state)
+
+    def after_collection(self,at,site,start,end,radiation,state):
+        return {}
+
+
+class ThermalWorker(RadiationWorker):
+    """Legacy offline compatibility only; never scheduled by the add-on."""
+    def __init__(self,*args,**kwargs):
+        super().__init__(*args,**kwargs)
+        self.last_attempt=None;self.last_probe=None
+
+    def publish(self,state):
+        self.status.update(thermal_calibration=state)
+
+    def after_collection(self,at,site,start,end,radiation,state):
+        site=site_key(self.opts.weather)
+        # Do not present an accepted model from another temperature mapping.
+        scope_data=[site,HOUSE_ALGORITHM_REVISION,"HISTORICAL_TEMPERATURE_V1",sorted(self.opts.entities.items()),
+            self.opts.shared_temperature_from.isoformat() if self.opts.shared_temperature_from is not None else None]
+        fireplace=getattr(self.opts,"fireplace",None)
+        enabled=fireplace is not None and fireplace.enabled
+        contract=FIREPLACE_CONTRACT if enabled else CONTRACT
+        if enabled:
+            scope_data.extend([contract,fireplace.metadata()])
+            state["fireplace"]=fireplace.metadata()
+        scope=sha256(dump(scope_data).encode()).hexdigest()
+
+        latest=self.store.latest(scope,contract=contract)
+        accepted=self.store.latest(scope,accepted=True,contract=contract)
+        # Run immediately on first enable, then at the configured learning cadence.
+        # A new backfill allows a retry after 6h without replaying on each quarter.
+        due=(latest is None or latest.get("algorithm_revision")!=HOUSE_ALGORITHM_REVISION or
+             at-aware(latest["finished_at_utc"])>=timedelta(hours=self.opts.learning_interval_hours))
+        retry=(self.last_imported>0 and (self.last_attempt is None or at-self.last_attempt>=timedelta(hours=6)))
+        probe=retry_probe_due(latest,at,self.last_probe)
+        if (due or retry or probe) and (self.last_attempt is None or at-self.last_attempt>=timedelta(minutes=15)):
+            self.last_probe=at
+            raw=self.history.quarters(end,self.opts.history_days,historical_temperature=True)
+            # Cut to the explicit radiation window; a stale future row cannot be used.
+            raw=[r for r in raw if start<=aware(r["slot_start_utc"])<end]
+            inputs={t:(v,sha256(dump([seconds,digest]).encode()).hexdigest()) for t,(v,seconds,digest) in radiation.items()}
+            minute_heat=self.store.minute_circuit(start,end)
+            if due or retry or retry_data_ready(latest,usable_input_stamps(raw,inputs,end,self.opts.history_days,minute_heat)):
+                self.last_attempt=at
+                report=evaluate(raw,inputs,end,self.opts.history_days,minute_heat,fireplace=fireplace)
+                if self.stop.is_set():return
+                self.store.append_run(scope,report,self.clock());self.last_imported=0
+                latest=self.store.latest(scope,contract=contract);accepted=self.store.latest(scope,accepted=True,contract=contract)
+        return {"latest":latest,"accepted":accepted}

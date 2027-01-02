@@ -158,7 +158,7 @@ def snapshot(at, s, temp=None, actuals=None, energy_end=None, forecast=None):
     add("operation_recovery","Odzysk CWU / chłodzenia","1 min",opstate.get("state"),
         checked=opstate.get("checked_at_utc"),threshold=180,
         detail="Zapisane od startu: "+str(opstate.get("inserted_quarters","—"))+" kw. / "+str(opstate.get("inserted_hours","—"))+" godz.")
-    g=s.get("garage_thermal") or {}
+    g=s.get("garage_climate") or s.get("garage_thermal") or {}
     for key,title in (("temperature","Garaż · temperatura"),("humidity","Garaż · wilgotność")):
         last=(g.get("latest_values") or {}).get(key) or {}
         add("garage_"+key,title,"15 min + 5 min",g.get("state"),checked=g.get("checked_at_utc"),
@@ -171,25 +171,20 @@ def snapshot(at, s, temp=None, actuals=None, energy_end=None, forecast=None):
         written=last.get("archived_at_utc"),close=last.get("received_at_utc"),error=w.get("error_code"),
         data_age=(wh+1)*3600 if type(wh) is int else None,
         detail="Partie: "+str(w.get("snapshots","—")))
-    th=s.get("thermal_calibration") or {}; tr=th.get("latest") or {}
+    th=s.get("radiation_archive") or s.get("thermal_calibration") or {}
     add("radiation","Promieniowanie · satelita","6 h + 3 h dostępności",th.get("state"),
         checked=th.get("checked_at_utc"),latest=th.get("radiation_last_slot_utc"),written=th.get("radiation_last_write_utc"),
         close=stamp(th.get("radiation_last_slot_utc"),at)+Q if stamp(th.get("radiation_last_slot_utc"),at) else None,available=th.get("radiation_quarters"),expected=th.get("expected_quarters"),threshold=1800,
         error=th.get("archive_error") or th.get("error_code"),category="HISTORY",
         detail="Archiwum · zwłoka dostawcy jest oczekiwana · luki historyczne: "+str(th.get("radiation_historical_missing","—"))+
         " · ostatnia próba odzysku: "+str(th.get("radiation_retry_result","—")))
-    add("thermal","Kalibracja termiczna","cykl uczenia",th.get("state"),checked=th.get("checked_at_utc"),
-        written=tr.get("finished_at_utc"),threshold=1800,error=th.get("error_code"),
+    mz=s.get("multizone") or {}; tr=mz.get("latest") or {}
+    add("thermal","Kalibracja wielostrefowa","cykl uczenia",mz.get("state"),checked=mz.get("checked_at_utc"),
+        written=tr.get("finished_at_utc"),threshold=1800,error=mz.get("error_code"),
         warning=tr.get("accepted") is False,category="RESEARCH",
         detail=" · ".join(filter(None,[tr.get("status"),
             ("Pary: "+str(tr["training_pairs"])+" / "+str((tr.get("thresholds") or {}).get("training_pairs","—"))) if type(tr.get("training_pairs")) is int else None,
             ", ".join(str(k)+": "+str(v) for k,v in sorted((tr.get("fit_diagnostics") or {}).items()))])))
-    ref=s.get("thermal_reference_v2") or {}; rr=ref.get("latest") or {}
-    if ref:
-        add("thermal_reference_v2","Model referencyjny domu V2","cykl uczenia · shadow",ref.get("state"),
-            checked=ref.get("checked_at_utc"),written=rr.get("finished_at_utc"),threshold=1800,
-            error=ref.get("error_code"),category="RESEARCH",warning=not rr.get("thresholds_met",False),
-            detail=" · ".join(filter(None,[rr.get("status"),"Pary oceny: "+str(rr.get("evaluation_pairs","—"))+" / "+str((ref.get("thresholds") or {}).get("evaluation_pairs","—"))])))
     run=data.get("latest_run") or {}; fb=(forecast or {}).get("batch") or {}
     add("learning","Uczenie i COP","cykl uczenia",s.get("learning"),checked=s.get("research_checked_utc"),
         written=run.get("finished_at_utc"),error=s.get("research_error_code"),detail=run.get("status"))

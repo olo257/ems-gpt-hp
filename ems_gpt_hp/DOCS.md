@@ -1,3 +1,5 @@
+> **0.5.59:** jedyną aktywną kalibracją budynku jest model czterostrefowy. Starsze opisy jedno-/dwustrefowe i V2 poniżej są dokumentacją archiwalną; ich wyniki pozostają w `ems_gpt_hp_thermal_runs`. `thermal_calibration_enabled` nadal włącza archiwum promieniowania i kalibrację wielostrefową; kolektor garażu nadal zapisuje temperaturę i RH. API stanu kolektorów: `radiation_archive`, `garage_climate`; aktywny model: `multizone`. Brak zmian SQL, progów, trybu shadow i prognoz A/B/C/C+.
+
 # EMS-GPT HP 0.5.7 — Home Assistant, tryb uczenia
 
 **Wyłącznie odczyt i badania.** Inwerterowa pompa ciepła z telemetrią Home Assistant. Raspberry Pi 5 (aarch64) oraz amd64.

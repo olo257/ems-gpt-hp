@@ -6,7 +6,7 @@ const ids=new Map();for(const m of html.matchAll(/id="([^"]+)"/g)){
 }
 const $=id=>ids.get(id),put=(id,v)=>{assert($(id),id);$(id).textContent=v};
 const sandbox={label:v=>v,$,put,fmt:(v,n,u)=>Number.isFinite(v)?v.toFixed(n)+(u?' '+u:''):'—',date:v=>v,tableRows:(id,r)=>{assert($(id),id);$(id).rows=r}};
-vm.createContext(sandbox);vm.runInContext(app.slice(app.indexOf('function housePower'),app.indexOf('function renderReferencePreview')),sandbox);
+vm.createContext(sandbox);vm.runInContext(app.slice(app.indexOf('function housePower'),app.indexOf('function draw(){')),sandbox);
 vm.runInContext('zoneReport={state:"IDLE",geometry:{day:{area_m2:36,volume_m3:144}},latest:{status:"RESEARCH_ACCEPTED",accepted:true,latest:{model_c:[22.1,22,23,17],loss_kw:[3.6,0,1,-.1],heat_kw:[2.7,1,.5,-.3]}}};renderHouseLive({house:{checked_at_utc:"live-time",circuit_kw:4,outdoor_c:2,outdoor_rh_pct:82.5,wind_kmh:0},zone_temperatures:{zones:[23.8,22,23,18.56],sensors:{salon:23.8}}})',sandbox);
 assert.equal($('zoneOutdoorRh').textContent,'82.5 %');
 assert.equal($('zoneWind').textContent,'0.0 km/h');
