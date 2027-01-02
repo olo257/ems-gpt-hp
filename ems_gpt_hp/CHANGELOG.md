@@ -1,3 +1,7 @@
+## 0.5.62
+
+- Rozliczenia shadow stosują odstęp 15 minut dla tej samej sygnatury Recorder w kolejce priorytetowej, ostatnim zamkniętym kwadransie i przeglądzie historii. Nowe dowody są kwalifikowane w najbliższym cyklu. Zachowano kompletność 15/15, pełny przegląd co sześć godzin i archiwum INSERT-only.
+
 ## 0.5.61
 
 - Kalibracja czterostrefowa może ponowić próbę po odzyskaniu co najmniej 24 kompletnych kwadransów we wspólnej części okna pomiarów. Uwzględnia temperatury, irradiancję i udokumentowaną moc obiegu CO.
