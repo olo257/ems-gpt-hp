@@ -1007,3 +1007,10 @@ Otoczenie na schemacie Dom pokazuje również wilgotność zewnętrzną
 (konfigurowany kanał rh, %) i prędkość wiatru (wind, km/h), z tego samego
 bieżącego odczytu HA. Brak lub nieprawidłowa jednostka daje lukę; bez zmian
 uczenia, prognoz, zapisu SQL i sterowania.
+
+### Kalibracja czterostrefowa — strefa czasowa (0.5.55)
+Agregacja pokrycia według lokalnej daty używa strefy ZoneInfo już
+załadowanej z konfiguracji (lub rozpoznaje jej nazwę). Zachowane są czasy UTC,
+kwalifikacja garażu od cutover, źródła danych, minimum 672 par i walidacja.
+Brak pełnego raportu nie oznacza zera; raport z niewystarczającą liczbą
+par nie publikuje parametrów i pozostaje badaniem shadow.

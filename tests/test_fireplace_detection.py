@@ -123,3 +123,68 @@ class DetectionWorkerTests(unittest.TestCase):
         self.assertEqual(out["sensor_labels"],{"room1":"Study"})
         self.assertEqual(sum(out["daily_complete_temperatures"].values()),2)
         self.assertIsNotNone(out["fireplace_detection"])
+
+    def test_production_options_full_worker_tick_and_report(self):
+        """Use real Options, Status, Recorder row decoding, model and report boundary."""
+        from types import SimpleNamespace
+        from threading import Event
+        from unittest.mock import Mock, MagicMock
+        from zoneinfo import ZoneInfo
+        from test_learning_app import options
+        from ems_gpt_hp.learning_app import Status
+        from ems_gpt_hp.multizone_worker import MultiZoneWorker
+        from ems_gpt_hp.multizone import CONTRACT
+        from ems_gpt_hp.shared_temperature import SOURCE
+        from ems_gpt_hp.thermal_radiation import GRACE
+        from ems_gpt_hp.thermal_calibration import MIN_TRAIN, MIN_BLOCKS, ROOM_RMSE_LIMIT, ROOM_MAX_LIMIT, MIN_IMPROVEMENT
+        from ems_gpt_hp.learning_data import sqltime
+        now=datetime(2027,1,2,3,20,tzinfo=timezone.utc)
+        first=datetime(2027,1,1,22,30,tzinfo=timezone.utc)
+        cutover=first+2*SLOT  # midnight local
+        opts=options(shared_temperature_from_utc="2027-01-01T00:00:00Z",
+            thermal_garage_enabled=True,thermal_garage_temperature_entity="sensor.garage_t",
+            thermal_garage_humidity_entity="sensor.garage_rh",thermal_garage_from_utc=cutover.isoformat(),
+            thermal_multizone_enabled=True,thermal_calibration_enabled=True,
+            **{"thermal_zone_"+k+"_entity":"sensor.zone_"+k for k in ("dining","room1","room2","room3","bath")})
+        self.assertIsInstance(opts.timezone,ZoneInfo)
+        ids=opts.multizone.ids(opts.entities["room"],opts.garage.temperature_entity)
+        stamps=[first+i*SLOT for i in range(7)]
+        source_rows=[dict(entity_id=e,slot_start_utc=sqltime(t),temperature_c=21.,
+            source=("NEIGHBOR_MEAN_15M_V1" if t==stamps[4] and e==ids[-1] else SOURCE),
+            recorded_at_utc=sqltime(t+SLOT)) for t in stamps for e in ids]
+        # Real shared-temperature decoding, including explicit exclusion of estimates.
+        connection=MagicMock()
+        cur=connection.return_value.__enter__.return_value.cursor.return_value.__enter__.return_value
+        cur.fetchall.return_value=source_rows
+        raw=[dict(slot_start_utc=t,room=21.,outdoor=2.,wind=3.,mode="HEAT",signed_water_proxy_kw=2.) for t in stamps]
+        history=SimpleNamespace(connection=connection,quarters=Mock(return_value=raw))
+        archived={}
+        store=Mock()
+        store.radiation.return_value={t:(0.,900,"a"*64) for t in stamps}
+        store.minute_circuit.return_value={}
+        store.latest.side_effect=lambda scope,contract: archived.get((scope,contract))
+        def append(scope,report,finished):
+            archived[(scope,report["contract"])]={**report,"finished_at_utc":finished.isoformat()}
+        store.append_run.side_effect=append
+        status=Status();status.update(database="CONNECTED")
+        worker=MultiZoneWorker(opts,history,store,status,Event(),clock=lambda:now)
+        worker.tick()
+        result=status.get()["multizone"]
+        self.assertEqual(result["state"],"IDLE",result.get("error_code"))
+        self.assertEqual(result["complete_temperature_quarters"],4)
+        self.assertEqual(result["coverage"]["garage"],4)
+        self.assertEqual(result["daily_complete_temperatures"],{"2027-01-01":0,"2027-01-02":4})
+        report=result["latest"]
+        self.assertEqual(report["contract"],CONTRACT)
+        self.assertEqual(report["status"],"INSUFFICIENT_HISTORY")
+        self.assertFalse(report["accepted"]);self.assertFalse(report["actuation"])
+        self.assertEqual(report["training_pairs"],0)
+        self.assertEqual(report["daily_local"]["2027-01-02"]["all_inputs"],4)
+        self.assertEqual(report["thresholds"],dict(training_pairs=MIN_TRAIN,blocks_per_horizon=MIN_BLOCKS,
+            rmse_c=ROOM_RMSE_LIMIT,max_abs_c=ROOM_MAX_LIMIT,minimum_improvement_pct=MIN_IMPROVEMENT*100))
+        self.assertEqual(report["complete_temperature_quarters"],4)
+        store.append_run.assert_called_once()
+        history.quarters.assert_called_once_with(stamps[-1]+SLOT,opts.history_days,historical_temperature=True)
+        worker.tick()
+        store.append_run.assert_called_once()
+        self.assertEqual(status.get()["multizone"]["latest"]["status"],"INSUFFICIENT_HISTORY")
