@@ -37,13 +37,17 @@ def rows_in_window(e,n):
     return [read_metric(archived(e,START+i*Q)) for i in range(n)]
 
 class FakeCursor:
-    def __init__(self, data):
+    def __init__(self, data, headers):
         self.data=data
+        self.headers=headers
         self.calls=[]
         self.page=[]
     def execute(self, query, params=()):
         self.calls.append((query,params))
-        if query.startswith("SELECT"):
+        if query.startswith("SELECT DISTINCT"):
+            start,end=params
+            self.page=[{"slot_start_utc":s} for s in self.headers if start<=s<end]
+        elif query.startswith("SELECT"):
             _,start,end,after,limit=params
             self.page=[r for r in self.data if start<=r["slot_start_utc"]<end and
                        r["slot_start_utc"]>after][:limit]
@@ -52,8 +56,8 @@ class FakeCursor:
     def __exit__(self,*args):pass
 
 class FakeStore(SettlementAnalysisStore):
-    def __init__(self,data):
-        self.cursor=FakeCursor(data)
+    def __init__(self,data,headers=()):
+        self.cursor=FakeCursor(data,headers)
         self.connections=0
     @contextmanager
     def connection(self):
@@ -182,16 +186,45 @@ class AnalysisTests(unittest.TestCase):
             store.read_window(START,END,ZONE,threading.Event(),monotonic=lambda:next(clock))
         self.assertEqual(len(store.cursor.calls),1)
 
+    def test_collector_coverage_uses_the_same_archive_snapshot_as_costs(self):
+        stamps=[START+i*Q for i in range(3)]
+        headers=[stamp.replace(tzinfo=None) for stamp in stamps]
+        store=FakeStore([archived(evidence(),stamps[0])],headers)
+        # A previous collector attempt rejected the now-archived quarter.
+        rejections={stamps[0]:("MINUTE_COVERAGE",14),stamps[1]:("FORECAST_CHANGED","forecast_load_kwh")}
+        report=store.read_window(START,END,ZONE,threading.Event(),rejections=rejections)
+        coverage=report["collector_coverage"]
+        self.assertEqual(coverage["archived_slots"],report["accepted_slots"])
+        self.assertEqual(coverage["rejection_reasons"],{"FORECAST_CHANGED":1})
+        self.assertEqual(coverage["pending_slots"],1)
+        self.assertEqual(sum(d["archived_slots"] for d in report["collector_coverage_days"]),report["accepted_slots"])
+        self.assertEqual(store.connections,1)
+        self.assertEqual(sum(q.startswith("SELECT DISTINCT") for q,_ in store.cursor.calls),1)
+
     def test_worker_disabled_does_not_read_and_timing(self):
         store=Mock();s=Status();stop=threading.Event()
-        SettlementAnalysisWorker(False,store,s,stop,ZONE,clock=lambda:END).tick()
+        SettlementAnalysisWorker(False,store,s,stop,ZONE,settlement_snapshot=lambda:None,clock=lambda:END).tick()
         self.assertFalse(store.mock_calls)
         self.assertEqual(s.get()["core_settlement_analysis"]["state"],"DISABLED")
-        end=end_at(END)
-        store.read_window.return_value=summarize_window([],end-WINDOW,end,ZONE)
-        worker=SettlementAnalysisWorker(True,store,s,stop,ZONE,clock=lambda:END)
+        at=[END];snapshot=[None]
+        worker=SettlementAnalysisWorker(True,store,s,stop,ZONE,
+            settlement_snapshot=lambda:snapshot[0],clock=lambda:at[0])
         worker.tick();worker.tick()
+        store.read_window.assert_not_called()
+        end=end_at(at[0])
+        snapshot[0]=(end-WINDOW,end,at[0],{})
+        store.read_window.return_value=summarize_window([],end-WINDOW,end,ZONE)
+        worker.tick()
+        at[0]+=timedelta(minutes=6)
+        worker.tick()  # The quarter rolled over, but the collector has not finished it.
         self.assertEqual(store.read_window.call_count,1)
+        end=end_at(at[0])
+        snapshot[0]=(end-WINDOW,end,at[0],{})
+        store.read_window.return_value=summarize_window([],end-WINDOW,end,ZONE)
+        worker.tick();worker.tick()
+        self.assertEqual(store.read_window.call_count,2)
+        self.assertEqual(tuple(store.read_window.call_args.args[:2]),(end-WINDOW,end))
+        self.assertEqual(s.get()["core_settlement_analysis"]["window_end_utc"],end)
         self.assertEqual(s.get()["core_settlement_analysis"]["state"],"NO_DATA")
         self.assertFalse(s.get()["core_settlement_analysis"]["actuation"])
 
@@ -199,7 +232,11 @@ class AnalysisTests(unittest.TestCase):
         store=Mock();s=Status();s.update(core_settlement={"state":"SCANNING"})
         at=[END];end=end_at(END)
         store.read_window.return_value=summarize_window([],end-WINDOW,end,ZONE)
-        worker=SettlementAnalysisWorker(True,store,s,threading.Event(),ZONE,clock=lambda:at[0])
+        def collector_snapshot():
+            end=end_at(at[0])
+            return end-WINDOW,end,at[0],{}
+        worker=SettlementAnalysisWorker(True,store,s,threading.Event(),ZONE,
+            settlement_snapshot=collector_snapshot,clock=lambda:at[0])
         worker.tick()
         stale=s.view(END+timedelta(minutes=31))["core_settlement_analysis"]
         self.assertEqual(stale["state"],"STALE")

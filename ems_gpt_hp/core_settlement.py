@@ -457,6 +457,13 @@ def research_minute_coverage(counts,shadow,start,end,*,incomplete=()):
                 eligible_for_live_settlement=False)
 
 
+def coverage_stamps(cursor, table, start, end):
+    cursor.execute(f"""SELECT DISTINCT slot_start_utc FROM {table}
+        WHERE slot_start_utc>=%s AND slot_start_utc<%s
+        ORDER BY slot_start_utc LIMIT 673""",(sql(start),sql(end)))
+    return {read_utc(row["slot_start_utc"]) for row in cursor.fetchall()}
+
+
 class SettlementStore(Store):
     def candidates(self,start,end,after,*,exclude=()):
         need(len(exclude)<=672,"INVALID_WINDOW")
@@ -550,13 +557,7 @@ class SettlementStore(Store):
         """One bounded read of available source headers and archived identities."""
         with self.connection() as conn,conn.cursor() as c:
             c.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
-            result=[]
-            for table in (SLOTS,ARCHIVE):
-                c.execute(f"""SELECT DISTINCT slot_start_utc FROM {table}
-                    WHERE slot_start_utc>=%s AND slot_start_utc<%s
-                    ORDER BY slot_start_utc LIMIT 673""",(sql(start),sql(end)))
-                result.append({read_utc(r["slot_start_utc"]) for r in c.fetchall()})
-        return tuple(result)
+            return coverage_stamps(c,SLOTS,start,end),coverage_stamps(c,ARCHIVE,start,end)
 
     def read_slot(self,header):
         with self.connection() as conn,conn.cursor() as c:
@@ -737,6 +738,7 @@ class SettlementWorker:
         self.forecast_audits={}
         self.next_full_recheck=None
         self.full_recheck=False
+        self.analysis_snapshot=None
         self.checkpoint=checkpoint
         self.checkpoint_state="DISABLED" if checkpoint is None else "OK"
         if checkpoint is not None and enabled:
@@ -884,7 +886,9 @@ class SettlementWorker:
                 rejection_reasons=coverage["rejection_reasons"],
                 forecast_changed_fields=coverage["forecast_changed_fields"],
                 **summary))
+            self.analysis_snapshot=(start,end,t,self.reason_slots.copy())
         except Exception as exc:
+            self.analysis_snapshot=None
             code=getattr(exc,"args",())[0] if getattr(exc,"args",()) else None
             self.publish(dict(state="RETRYING",reason="SCHEMA_OR_GRANTS" if code in (1044,1142,1146,1356,1449) else "SQL_OR_INTEGRITY",
                               checked_at_utc=t))

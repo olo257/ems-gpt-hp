@@ -307,6 +307,14 @@ function draw(){drawOperationChart(operationChartRows(history,operationHistory))
   if(!$("forecast")?.classList.contains("hidden"))drawComparison();drawHouseCharts()}
 function clearData(){zoneReport={};renderCollectors(null);history=[];operationHistory=[];shadowForecast=[];previewRows=[];renderForecastBatch(null,true);renderShadowForecast(null);renderCoreForecast(null);renderDailyBalance(null);renderExecution(null);renderInstantPower(null,true);renderHouseLive(null);window.hpShowTemperatures?.(null);put("operationPowerStatus","Historia niedostępna");draw();put("historyEmpty","Brak dostępnej historii.")}
 // Installation-specific entity mappings remain in local HA options, not in this UI.
+const PPD_PROCESSES=[
+  ["BATTERY_IMPORT","Ładowanie baterii z sieci"],
+  ["SELL_BAT","Sprzedaż energii z baterii"],
+  ["SELL_PV","Sprzedaż energii z PV"],
+  ["PV_CWU","CWU z nadwyżki PV"],
+  ["PV_EV","Ładowanie EV z nadwyżki PV"],
+  ["HP_HEAT_DHW","Pompa ciepła — CO i CWU"],
+];
 function renderAnalysis(a){
   const n=$("settlementAnalysisState"),states={DISABLED:"Wyłączony — włącz kolektor rozliczeń shadow",WAITING:"Oczekiwanie na pierwszy raport",PARTIAL:"Raport częściowy — wyłącznie dostępne kwadranse",COMPLETE:"Pełne pokrycie okna",NO_DATA:"Brak rozliczonych kwadransów",UNAVAILABLE:"Raport niedostępny",RETRYING:"Ponawianie odczytu",STALE:"Raport nieaktualny"};
   n.className="notice "+(a.state==="COMPLETE"?"ok":["PARTIAL","NO_DATA","UNAVAILABLE","RETRYING","STALE"].includes(a.state)?"warn":"");
@@ -315,13 +323,16 @@ function renderAnalysis(a){
   const cov=d=>d.expected_slots==null?"—":pair(d.accepted_slots,d.expected_slots,0);
   put("analysisCoverage",cov(a));
   put("analysisCoveragePct",fmt(a.coverage_pct,1,"%"));
-  put("analysisCosts",pair(a.observed_net_pln,a.planned_net_pln,3));
+  put("analysisCosts",fmt(a.observed_net_pln,3,"zł"));
+  put("analysisPlannedCost",fmt(a.planned_net_pln,3,"zł"));
   put("analysisQuality",fmt(a.live_slots,0)+" LIVE · "+fmt(a.recovered_slots,0)+" RECOVERED · "+fmt(a.recovered_minutes,0)+" min");
   put("analysisRecoveredCosts",fmt(a.recovered_purchase_pln,4)+" / "+fmt(a.recovered_export_revenue_pln,4)+" / "+fmt(a.recovered_net_pln,4));
   put("analysisRecoveryLatency",fmt(a.recovered_latency_mean_seconds,0,"s")+" / "+fmt(a.recovered_latency_max_seconds,0,"s")+" · n="+fmt(a.recovered_latency_samples,0));
-  put("analysisDelta",fmt(a.net_delta_pln,3));
-  put("analysisHP",fmt(a.conditioning_actual_kwh,2));
-  put("analysisPeriod",a.window_start_utc?date(a.window_start_utc)+" – "+date(a.window_end_utc)+" · raport "+date(a.checked_at_utc)+" · "+fmt(a.elapsed_ms,0,"ms"):"—");
+  put("analysisDelta",fmt(a.net_delta_pln,3,"zł"));
+  put("analysisHP",fmt(a.conditioning_actual_kwh,3,"kWh"));
+  const windowRange=a.window_start_utc&&a.window_end_utc?
+    date(a.window_start_utc)+" – "+date(a.window_end_utc):null;
+  put("analysisPeriod",windowRange?"Okno raportu "+windowRange+" · obliczono "+date(a.checked_at_utc):"—");
   put("analysisImportDelta",fmt(a.import_delta_pln,3));put("analysisExportEffect",fmt(a.export_effect_pln,3));
   put("analysisImport",pair(a.observed_import_kwh,a.planned_import_kwh));
   put("analysisExport",pair(a.observed_export_kwh,a.planned_export_kwh));
@@ -342,7 +353,28 @@ function renderAnalysis(a){
     }
   }
   rows("analysisDays",[...(a.days||[])].sort((a,b)=>b.local_day.localeCompare(a.local_day)).map(d=>[d.local_day+(d.partial_local_day?" *":""),cov(d)+(d.recovered_slots?" · R: "+d.recovered_slots:""),fmt(d.observed_net_pln,3),fmt(d.planned_net_pln,3),fmt(d.net_delta_pln,3),pair(d.conditioning_actual_kwh,d.conditioning_forecast_kwh),fmt(d.dhw_actual_kwh,3),pair(d.observed_import_kwh,d.planned_import_kwh),pair(d.observed_export_kwh,d.planned_export_kwh),fmt(d.missing_slots,0)]));
-  rows("analysisProcesses",Object.entries(a.ppd_processes||{}).map(([name,d])=>[name,fmt(d.manual_observations,0),fmt(d.effective_changes,0),fmt(d.unknown_observations,0),fmt(d.off_running_observations,0)]));
+  const processes=a.ppd_processes||{};
+  rows("analysisProcesses",PPD_PROCESSES.filter(([code])=>Object.hasOwn(processes,code)).map(([code,name])=>{
+    const process=processes[code];
+    return [name+" ("+code+")",fmt(process.manual_observations,0),fmt(process.effective_changes,0),
+      fmt(process.unknown_observations,0),fmt(process.off_running_observations,0)];
+  }));
+  const coverage=a.collector_coverage;
+  const breakdown=o=>Object.entries(o||{}).map(([k,v])=>k+": "+v).join(" · ")||"—";
+  put("analysisRejectionWindow",coverage&&windowRange?
+    "Okno raportu "+windowRange+" · ostatni cykl kolektora "+date(a.collector_checked_at_utc):"—");
+  put("analysisSourceCoverage",coverage?pair(coverage.archived_slots,coverage.expected_slots,0):"—");
+  put("analysisMissingHeaders",fmt(coverage?.source_header_missing_slots,0));
+  put("analysisPending",fmt(coverage?.pending_slots,0));
+  put("analysisRejected",fmt(coverage?.rejected_slots,0));
+  put("analysisRejectionReasons",coverage?breakdown(coverage.rejection_reasons):"—");
+  put("analysisRejectedVersions",breakdown(coverage?.unsupported_core_versions));
+  put("analysisChangedForecastFields",breakdown(coverage?.forecast_changed_fields));
+  put("analysisMinuteCounts",breakdown(coverage?.minute_sample_counts));
+  rows("analysisCoverageDays",[...(a.collector_coverage_days||[])].sort((a,b)=>b.local_day.localeCompare(a.local_day))
+    .map(d=>[d.local_day,pair(d.archived_slots,d.expected_slots,0),fmt(d.source_header_missing_slots,0),
+      fmt(d.pending_slots,0),fmt(d.rejected_slots,0),breakdown(d.rejection_reasons),
+      breakdown(d.unsupported_core_versions),breakdown(d.forecast_changed_fields),breakdown(d.minute_sample_counts)]));
 }
 Object.assign(labels,{HOLDOUT_REJECTED:"Walidacja odrzucona",INSUFFICIENT_HOLDOUT:"Za mało bloków walidacyjnych",UNIDENTIFIABLE_PARAMETERS:"Nieidentyfikowalne parametry",UNSTABLE_HOLDOUT:"Niestabilna walidacja",CALIBRATION_DISABLED:"Kalibracja wyłączona",CALIBRATING:"Trwa kalibracja",STALE:"Dane nieświeże",SQL_CONFIGURATION:"Konfiguracja SQL",SQL_LOCK_WAIT:"Oczekiwanie na blokadę SQL",SQL_TIMEOUT:"Limit czasu SQL",SQL_CONNECTION_INTERRUPTED:"Przerwane połączenie SQL",SQL_SCHEMA_OR_PERMISSION:"Schemat lub uprawnienia SQL",SQL_UNCLASSIFIED:"Przyczyna niepotwierdzona",LOCAL_SPOOL:"Kolejka lokalna",TRANSIENT:"Przejściowy — ponawianie",PERSISTENT:"Utrzymujący się / wymagający interwencji",UNCONFIRMED:"Niepotwierdzony — ponawianie"});
 function renderStatus(s){
@@ -568,30 +600,6 @@ function renderStatus(s){
   put("settlementForecastAudit",fmt(fa.checked_slots,0)+" / "+fmt(fa.rejected_slots,0)+" · "+(Object.entries(fa.max_abs_delta_kwh||{}).map(([k,v])=>k+": "+fmt(v,5,"kWh")).join(" · ")||"—"));
   put("settlementRecoveredCosts",fmt(se.recovered_purchase_pln,4)+" / "+fmt(se.recovered_export_revenue_pln,4)+" / "+fmt(se.recovered_net_pln,4));
   put("settlementRecoveryLatency",fmt(se.recovered_latency_mean_seconds,0,"s")+" / "+fmt(se.recovered_latency_max_seconds,0,"s")+" · n="+fmt(se.recovered_latency_samples,0));
-  put("analysisSourceCoverage",sc?fmt(sc.archived_slots,0)+" / "+fmt(sc.expected_slots,0):"—");
-  put("analysisMissingHeaders",fmt(sc?.source_header_missing_slots,0));
-  put("analysisPending",fmt(sc?.pending_slots,0));
-  put("analysisRejected",fmt(sc?.rejected_slots,0));
-  put("analysisRejectionReasons",sc?Object.entries(sc.rejection_reasons||{}).map(([k,v])=>k+": "+v).join(" · ")||"Brak":"—");
-  put("analysisRejectionWindow",sc?date(se.rejection_window_start_utc)+" – "+date(se.rejection_window_end_utc)+" · kontrola "+date(se.checked_at_utc):"—");
-  const breakdown=o=>Object.entries(o||{}).map(([k,v])=>k+": "+v).join(" · ")||"—";
-  put("analysisRejectedVersions",breakdown(sc?.unsupported_core_versions));
-  put("analysisChangedForecastFields",breakdown(sc?.forecast_changed_fields));
-  put("analysisMinuteCounts",breakdown(sc?.minute_sample_counts));
-  const diagnosticBody=$("analysisCoverageDays");
-  if(diagnosticBody){
-    diagnosticBody.replaceChildren();
-    for(const d of [...(se.coverage_days||[])].sort((a,b)=>b.local_day.localeCompare(a.local_day))){
-      const tr=document.createElement("tr");
-      for(const value of [d.local_day,fmt(d.archived_slots,0)+" / "+fmt(d.expected_slots,0),
-          fmt(d.source_header_missing_slots,0),fmt(d.pending_slots,0),fmt(d.rejected_slots,0),
-          breakdown(d.rejection_reasons),breakdown(d.unsupported_core_versions),
-          breakdown(d.forecast_changed_fields),breakdown(d.minute_sample_counts)]){
-        const td=document.createElement("td");td.textContent=value;tr.appendChild(td);
-      }
-      diagnosticBody.appendChild(tr);
-    }
-  }
   renderAnalysis(s.core_settlement_analysis||{});
 
 }

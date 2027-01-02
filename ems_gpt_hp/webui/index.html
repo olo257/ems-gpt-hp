@@ -193,7 +193,7 @@
           <text x="54" y="166" text-anchor="middle" class="diagram-small" id="zoneResidual0">—</text>
           <path d="M54 195V178" class="flow co-flow" id="zoneCoPath0"/>
           <rect x="4" y="195" width="100" height="34" rx="6" class="zone-floor"/>
-          <text x="54" y="208" text-anchor="middle" class="diagram-small">Posadzka</text>
+          <text x="54" y="208" text-anchor="middle" class="diagram-small">Podłoga</text>
           <text x="54" y="222" text-anchor="middle" class="diagram-power co" id="zoneCo0">—</text>
           <path d="M54 256V230" class="flow co-flow"/>
 
@@ -208,7 +208,7 @@
           <text x="158" y="166" text-anchor="middle" class="diagram-small" id="zoneResidual1">—</text>
           <path d="M158 195V178" class="flow co-flow" id="zoneCoPath1"/>
           <rect x="108" y="195" width="100" height="34" rx="6" class="zone-floor"/>
-          <text x="158" y="208" text-anchor="middle" class="diagram-small">Posadzka</text>
+          <text x="158" y="208" text-anchor="middle" class="diagram-small">Podłoga</text>
           <text x="158" y="222" text-anchor="middle" class="diagram-power co" id="zoneCo1">—</text>
           <path d="M158 256V230" class="flow co-flow"/>
 
@@ -223,7 +223,7 @@
           <text x="262" y="166" text-anchor="middle" class="diagram-small" id="zoneResidual2">—</text>
           <path d="M262 195V178" class="flow co-flow" id="zoneCoPath2"/>
           <rect x="212" y="195" width="100" height="34" rx="6" class="zone-floor"/>
-          <text x="262" y="208" text-anchor="middle" class="diagram-small">Posadzka</text>
+          <text x="262" y="208" text-anchor="middle" class="diagram-small">Podłoga</text>
           <text x="262" y="222" text-anchor="middle" class="diagram-power co" id="zoneCo2">—</text>
           <path d="M262 256V230" class="flow co-flow"/>
 
@@ -238,7 +238,7 @@
           <text x="366" y="166" text-anchor="middle" class="diagram-small" id="zoneResidual3">—</text>
           <path d="M366 195V178" class="flow co-flow" id="zoneCoPath3"/>
           <rect x="316" y="195" width="100" height="34" rx="6" class="zone-floor"/>
-          <text x="366" y="208" text-anchor="middle" class="diagram-small">Posadzka</text>
+          <text x="366" y="208" text-anchor="middle" class="diagram-small">Podłoga</text>
           <text x="366" y="222" text-anchor="middle" class="diagram-power co" id="zoneCo3">—</text>
           <path d="M366 256V230" class="flow co-flow"/>
 
@@ -248,7 +248,7 @@
           <text x="210" y="293" class="diagram-title" text-anchor="middle">Panasonic Aquarea · 7 kW</text>
           <text x="210" y="310" class="diagram-temp" text-anchor="middle" id="zoneCircuit">—</text>
         </svg>
-        <p class="footnote">Temperatura HA i moc obiegu są bieżące. Szacunki modelu, strat, posadzki i reszty bilansu dotyczą wyłącznie kwadransa wskazanego przy kalibracji, nie chwili bieżącej; rysunek pokazuje je tylko dla zaakceptowanego modelu. Reszta bilansu nie jest pomiarem kominka ani okna. Strefę dzienną reprezentują salon i jadalnia; pozostałe pomieszczenia – czujnik łazienki. Pokoje są ważone powierzchnią.</p>
+        <p class="footnote">Temperatura HA i moc obiegu są bieżące. Szacunki modelu, strat, podłogi i reszty bilansu dotyczą wyłącznie kwadransa wskazanego przy kalibracji, nie chwili bieżącej; rysunek pokazuje je tylko dla zaakceptowanego modelu. Reszta bilansu nie jest pomiarem kominka ani okna. Strefę dzienną reprezentują salon i jadalnia; pozostałe pomieszczenia – czujnik łazienki. Pokoje są ważone powierzchnią.</p>
         <div class="analysis-table-wrap"><table class="analysis-table"><thead><tr><th>Strefa / czujnik</th><th>Temperatura HA</th><th>Bezpośrednie kwadranse (okno kalibracji)</th></tr></thead><tbody id="zoneSensorRows"></tbody></table></div>
         <h3>Kominek i lokalne zmiany temperatury</h3>
         <p id="fireSignatureState" role="status">Oczekiwanie na zamknięte kwadranse z pięciu czujników.</p>
@@ -430,35 +430,20 @@
     <section id="economics" class="page hidden">
       <article class="card analysis-head">
         <h2>Rozliczenia shadow — ostatnie 7 × 24 h</h2>
+        <p id="analysisPeriod">—</p>
         <p id="settlementAnalysisState" class="notice" role="status">Oczekiwanie na archiwum.</p>
         <div class="metrics analysis-metrics">
           <div class="kpi"><span>Zweryfikowane kwadranse</span><strong id="analysisCoverage">—</strong><small id="analysisCoveragePct">—</small></div>
-          <div class="kpi"><span>Saldo pomiary / plan (zł)</span><strong id="analysisCosts">—</strong></div>
-          <div class="kpi"><span>Różnica saldo (zł)</span><strong id="analysisDelta">—</strong></div>
-          <div class="kpi"><span>Zużycie CO/chłodzenia (kWh)</span><strong id="analysisHP">—</strong></div>
+          <div class="kpi"><span>Saldo według pomiarów</span><strong id="analysisCosts">—</strong><small>Plan <span id="analysisPlannedCost">—</span></small></div>
+          <div class="kpi"><span>Różnica salda</span><strong id="analysisDelta">—</strong><small>Pomiary minus plan</small></div>
+          <div class="kpi"><span>CO i chłodzenie</span><strong id="analysisHP">—</strong><small>Energia elektryczna</small></div>
         </div>
-        <p class="footnote" id="analysisPeriod">—</p>
         <p id="analysisQuality">—</p>
-        <p>Odzyskane minuty: zakup / przychód / saldo (PLN): <span id="analysisRecoveredCosts">—</span></p>
+        <p>Odzyskane minuty — zakup / przychód / saldo (zł) <span id="analysisRecoveredCosts">—</span></p>
         <p>Czas od odzysku do zapisu (średnia / maks.): <span id="analysisRecoveryLatency">—</span></p>
         <p class="footnote">Wyłącznie wspólne zweryfikowane kwadranse. RECOVERED to szacunek Recorder (R w tabeli dni), nie pomiar live. Braki nie są zerami ani ekstrapolacją. Saldo nie oznacza faktury, oszczędności ani wyniku optymalizacji przy identycznym SOC.</p>
       </article>
       <div class="layout">
-        <article class="card">
-          <h2>Diagnostyka kompletności 168 h</h2>
-          <p id="analysisRejectionWindow">—</p>
-          <dl class="stats">
-            <div><dt>Zapisane / oczekiwane kwadranse</dt><dd id="analysisSourceCoverage">—</dd></div>
-            <div><dt>Brak nagłówka w widoku źródłowym Core</dt><dd id="analysisMissingHeaders">—</dd></div>
-            <div><dt>Oczekujące na sprawdzenie (od restartu)</dt><dd id="analysisPending">—</dd></div>
-            <div><dt>Odrzucone po sprawdzeniu</dt><dd id="analysisRejected">—</dd></div>
-            <div><dt>Powody odrzuceń (unikalne kwadranse)</dt><dd id="analysisRejectionReasons">—</dd></div>
-            <div><dt>Nieobsługiwane wersje Core (kwadranse)</dt><dd id="analysisRejectedVersions">—</dd></div>
-            <div><dt>Zmodyfikowane pola prognozy (kwadranse / pole)</dt><dd id="analysisChangedForecastFields">—</dd></div>
-            <div><dt>Liczba próbek zamiast 15 (liczba kwadransów)</dt><dd id="analysisMinuteCounts">—</dd></div>
-          </dl>
-          <p class="footnote">Stan kolektora, może mieć inną granicę czasu niż raport ekonomiczny. Brak nagłówka nie przesądza o trwałej utracie danych. Odrzucenia są ponawiane; bez zmiany dowodów i reguł kwalifikacji.</p>
-        </article>
         <article class="card">
           <h2>Odchylenia kosztu i pomiarów</h2>
           <dl class="stats">
@@ -485,16 +470,6 @@
         </article>
       </div>
       <article class="card analysis-table-card">
-        <h2>Braki rozliczeń według dnia</h2>
-        <div class="analysis-table-wrap" tabindex="0" aria-label="Dzienne przyczyny braków rozliczeń">
-          <table class="analysis-table">
-            <thead><tr><th>Dzień</th><th>Zapisane / oczekiwane</th><th>Brak źródła</th><th>Oczekujące</th><th>Odrzucone</th><th>Przyczyny</th><th>Wersje Core</th><th>Pola prognozy</th><th>Liczby próbek</th></tr></thead>
-            <tbody id="analysisCoverageDays"></tbody>
-          </table>
-        </div>
-        <p class="footnote">To stan bieżącej kontroli 168 h (okno powyżej), nie snapshot raportu kosztów. Po restarcie powody są odtwarzane podczas kolejnych prób. Jeden kwadrans może mieć kilka zmienionych pól.</p>
-      </article>
-      <article class="card analysis-table-card">
         <h2>Dni lokalne</h2>
         <div class="analysis-table-wrap" tabindex="0" aria-label="Tabela rozliczeń dni lokalnych">
           <table class="analysis-table">
@@ -512,11 +487,33 @@
         </dl>
         <div class="analysis-table-wrap" tabindex="0" aria-label="Tabela obserwacji PPD">
           <table class="analysis-table">
-            <thead><tr><th>Proces</th><th>Ręczne</th><th>Zmiana decyzji</th><th>Brak obserwacji</th><th>OFF i praca</th></tr></thead>
+            <thead><tr><th>Proces PPD</th><th>Ręczne</th><th>Zmiana decyzji</th><th>Brak obserwacji</th><th>OFF i praca</th></tr></thead>
             <tbody id="analysisProcesses"></tbody>
           </table>
         </div>
         <p class="footnote">Grupy opisowe, nie dowód wpływu ręcznych blokad na koszt. Ręczne pochodzenie może nie zmieniać pierwotnej decyzji ON/OFF.</p>
+      </article>
+      <article class="card analysis-table-card" aria-labelledby="analysisCollectorTitle">
+        <h2 id="analysisCollectorTitle">Kompletność rozliczeń w oknie raportu</h2>
+        <p id="analysisRejectionWindow">—</p>
+        <dl class="stats">
+          <div><dt>Kwadranse w archiwum / oczekiwane</dt><dd id="analysisSourceCoverage">—</dd></div>
+          <div><dt>Brak nagłówka w widoku źródłowym Core</dt><dd id="analysisMissingHeaders">—</dd></div>
+          <div><dt>Oczekujące na sprawdzenie (od restartu)</dt><dd id="analysisPending">—</dd></div>
+          <div><dt>Odrzucone po sprawdzeniu</dt><dd id="analysisRejected">—</dd></div>
+          <div><dt>Powody odrzuceń (unikalne kwadranse)</dt><dd id="analysisRejectionReasons">—</dd></div>
+          <div><dt>Nieobsługiwane wersje Core (kwadranse)</dt><dd id="analysisRejectedVersions">—</dd></div>
+          <div><dt>Zmodyfikowane pola prognozy (kwadranse / pole)</dt><dd id="analysisChangedForecastFields">—</dd></div>
+          <div><dt>Liczba próbek zamiast 15 (liczba kwadransów)</dt><dd id="analysisMinuteCounts">—</dd></div>
+        </dl>
+        <h3>Braki według dnia</h3>
+        <div class="analysis-table-wrap" tabindex="0" aria-label="Dzienne przyczyny braków rozliczeń">
+          <table class="analysis-table">
+            <thead><tr><th>Dzień</th><th>Zapisane / oczekiwane</th><th>Brak źródła</th><th>Oczekujące</th><th>Odrzucone</th><th>Przyczyny</th><th>Wersje Core</th><th>Pola prognozy</th><th>Liczby próbek</th></tr></thead>
+            <tbody id="analysisCoverageDays"></tbody>
+          </table>
+        </div>
+        <p class="footnote">Po restarcie powody odrzuceń są odtwarzane podczas kolejnych prób. Jeden kwadrans może mieć kilka zmienionych pól.</p>
       </article>
     </section>
 

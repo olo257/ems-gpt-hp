@@ -45,8 +45,11 @@ class BrowserSmoke(unittest.TestCase):
                 observed_import_kwh=12.,observed_export_kwh=2.,observed_net_pln=8.40,
                 planned_net_pln=8.0,net_delta_pln=.4,observed_hp_kwh=5.0,
                 override_observations=2,unknown_observations=1,off_running_observations=0,
-                coverage_168h={"expected_slots":672,"archived_slots":88,"source_header_missing_slots":0,
-                    "pending_slots":583,"rejected_slots":1,"rejection_reasons":{"UNSUPPORTED_CORE":1},
+                checked_at_utc=START+timedelta(minutes=20),
+                rejection_window_start_utc=START-timedelta(days=7)+timedelta(minutes=15),
+                rejection_window_end_utc=START+timedelta(minutes=15),
+                coverage_168h={"expected_slots":672,"archived_slots":89,"source_header_missing_slots":0,
+                    "pending_slots":582,"rejected_slots":1,"rejection_reasons":{"UNSUPPORTED_CORE":1},
                     "unsupported_core_versions":{"0.41.99":1}},
                 coverage_days=[{"local_day":"2026-01-01","expected_slots":90,"archived_slots":88,
                     "source_header_missing_slots":0,"pending_slots":1,"rejected_slots":1,
@@ -55,6 +58,13 @@ class BrowserSmoke(unittest.TestCase):
                     "actual":{"first_soc_pct":50,"last_soc_pct":49},"plan":{"first_soc_pct":50,"last_soc_pct":50}}),
             core_settlement_analysis=dict(state="PARTIAL",checked_at_utc=START,window_start_utc=START-timedelta(days=7),
                 window_end_utc=START,elapsed_ms=120,expected_slots=672,accepted_slots=88,coverage_pct=88*100/672,
+                collector_checked_at_utc=START-timedelta(seconds=10),
+                collector_coverage={"expected_slots":672,"archived_slots":88,"source_header_missing_slots":0,
+                    "pending_slots":583,"rejected_slots":1,"rejection_reasons":{"UNSUPPORTED_CORE":1},
+                    "unsupported_core_versions":{"0.41.99":1}},
+                collector_coverage_days=[{"local_day":"2026-01-01","expected_slots":90,"archived_slots":88,
+                    "source_header_missing_slots":0,"pending_slots":1,"rejected_slots":1,
+                    "rejection_reasons":{"UNSUPPORTED_CORE":1},"unsupported_core_versions":{"0.41.99":1}}],
                 observed_net_pln=8.4,planned_net_pln=8.0,net_delta_pln=.4,conditioning_actual_kwh=4.2,
                 conditioning_forecast_kwh=4.0,dhw_actual_kwh=.8,import_delta_pln=.5,export_effect_pln=-.1,
                 observed_import_kwh=12,planned_import_kwh=10,observed_export_kwh=2,planned_export_kwh=1,
@@ -66,8 +76,9 @@ class BrowserSmoke(unittest.TestCase):
                 days=[{"local_day":"2026-01-01","partial_local_day":True,"accepted_slots":88,"expected_slots":90,
                        "observed_net_pln":8.4,"planned_net_pln":8.0,"net_delta_pln":.4,
                        "conditioning_actual_kwh":4.2,"conditioning_forecast_kwh":4.0}],
-                ppd_processes={"PV_EV":{"manual_observations":4,"effective_changes":1,
-                                       "unknown_observations":1,"off_running_observations":0}}),
+                ppd_processes={code:dict(manual_observations=4,effective_changes=1,
+                    unknown_observations=1,off_running_observations=0) for code in
+                    ("HP_HEAT_DHW","PV_EV","PV_CWU","SELL_PV","SELL_BAT","BATTERY_IMPORT")}),
             core_trace_audit=dict(state="SCANNING",checked=4,expected=7,
                 outcomes={"CHECKS_PASSED":2,"VIOLATION":1,"INCOMPLETE_EVIDENCE":1},
                 calls={"CHECKS_PASSED":6,"VIOLATION":2,"INCOMPLETE_EVIDENCE":1},
@@ -165,6 +176,7 @@ class BrowserSmoke(unittest.TestCase):
                     page.locator("[data-tab='houseReference']").click()
                     self.assertEqual(page.locator("[data-tab='houseReference']").inner_text(),"Dom")
                     self.assertTrue(page.locator("#houseDiagram").is_visible())
+                    self.assertEqual(page.locator("#houseDiagram").get_by_text("Podłoga",exact=True).count(),4)
                     self.assertNotIn("V2",page.locator("#houseReference").inner_text())
                     self.assertEqual(page.locator("#zoneActual0").text_content(),"—")
                     page.evaluate("""() => {
@@ -223,11 +235,26 @@ class BrowserSmoke(unittest.TestCase):
                     page.locator("[data-tab='economics']").click()
                     self.assertIn("Raport częściowy",page.locator("#settlementAnalysisState").inner_text())
                     self.assertEqual(page.locator("#analysisCoverage").inner_text(),"88 / 672")
+                    self.assertEqual(page.locator("#analysisSourceCoverage").inner_text(),"88 / 672")
+                    self.assertIn("Okno raportu",page.locator("#analysisPeriod").inner_text())
+                    report_window=page.locator("#analysisPeriod").inner_text().split(" · ")[0]
+                    self.assertIn(report_window,page.locator("#analysisRejectionWindow").inner_text())
+                    self.assertEqual(page.locator("#analysisCosts").inner_text(),"8,400 zł")
+                    self.assertEqual(page.locator("#analysisPlannedCost").inner_text(),"8,000 zł")
+                    self.assertEqual(page.locator("#analysisDelta").inner_text(),"0,400 zł")
+                    self.assertEqual(page.locator("#analysisHP").inner_text(),"4,200 kWh")
                     self.assertEqual(page.locator("#analysisDays tr").count(),1)
                     self.assertIn("2026-01-01 *",page.locator("#analysisDays").inner_text())
                     self.assertEqual(page.locator("#analysisCoverageDays tr").count(),1)
                     self.assertIn("0.41.99: 1",page.locator("#analysisCoverageDays").inner_text())
-                    self.assertIn("PV_EV",page.locator("#analysisProcesses").inner_text())
+                    self.assertEqual(page.locator("#analysisProcesses tr td:first-child").all_text_contents(),[
+                        "Ładowanie baterii z sieci (BATTERY_IMPORT)",
+                        "Sprzedaż energii z baterii (SELL_BAT)",
+                        "Sprzedaż energii z PV (SELL_PV)",
+                        "CWU z nadwyżki PV (PV_CWU)",
+                        "Ładowanie EV z nadwyżki PV (PV_EV)",
+                        "Pompa ciepła — CO i CWU (HP_HEAT_DHW)",
+                    ])
                     self.assertIn("0,800",page.locator("#analysisDhw").inner_text())
                     self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
                     page.locator("[data-tab='data']").click()
