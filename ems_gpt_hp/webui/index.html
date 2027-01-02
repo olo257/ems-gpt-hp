@@ -233,6 +233,7 @@
         <div class="card-head"><div><h2>Bilans cieplny czterech stref</h2></div><span class="pill learning">Shadow · bez sterowania</span></div>
         <p id="zoneLiveStamp" class="house-stamp">Odczyt HA: —</p>
         <p id="zoneModelStamp" class="house-stamp model">Kalibracja: —</p>
+        <p id="zoneGeometryTotal" class="house-stamp">Geometria: —</p>
         <svg id="houseDiagram" class="house-diagram multizone-diagram" viewBox="0 0 420 340" role="img" aria-labelledby="zoneDiagramTitle">
           <title id="zoneDiagramTitle">Czterostrefowy model fizyczny domu i garażu</title>
           <defs><marker id="zoneArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" class="fill-loss"/></marker></defs>
@@ -245,8 +246,8 @@
           <text x="54" y="80" text-anchor="middle" class="diagram-title">Dzienna</text>
           <text x="54" y="96" text-anchor="middle" class="diagram-small" id="zoneGeometry0">—</text>
           <text x="54" y="118" text-anchor="middle" class="diagram-temp" id="zoneActual0">—</text>
-          <text x="54" y="135" text-anchor="middle" class="diagram-small">Model: <tspan id="zonePred0">—</tspan></text>
-          <text x="54" y="152" text-anchor="middle" class="diagram-small">Reszta bilansu</text>
+          <text x="54" y="135" text-anchor="middle" class="diagram-small">Model kw.: <tspan id="zonePred0">—</tspan></text>
+          <text x="54" y="152" text-anchor="middle" class="diagram-small">Reszta kw.</text>
           <text x="54" y="166" text-anchor="middle" class="diagram-small" id="zoneResidual0">—</text>
           <path d="M54 195V178" class="flow co-flow" id="zoneCoPath0"/>
           <rect x="4" y="195" width="100" height="34" rx="6" class="zone-floor"/>
@@ -260,8 +261,8 @@
           <text x="158" y="80" text-anchor="middle" class="diagram-title">Pokoje</text>
           <text x="158" y="96" text-anchor="middle" class="diagram-small" id="zoneGeometry1">—</text>
           <text x="158" y="118" text-anchor="middle" class="diagram-temp" id="zoneActual1">—</text>
-          <text x="158" y="135" text-anchor="middle" class="diagram-small">Model: <tspan id="zonePred1">—</tspan></text>
-          <text x="158" y="152" text-anchor="middle" class="diagram-small">Reszta bilansu</text>
+          <text x="158" y="135" text-anchor="middle" class="diagram-small">Model kw.: <tspan id="zonePred1">—</tspan></text>
+          <text x="158" y="152" text-anchor="middle" class="diagram-small">Reszta kw.</text>
           <text x="158" y="166" text-anchor="middle" class="diagram-small" id="zoneResidual1">—</text>
           <path d="M158 195V178" class="flow co-flow" id="zoneCoPath1"/>
           <rect x="108" y="195" width="100" height="34" rx="6" class="zone-floor"/>
@@ -275,8 +276,8 @@
           <text x="262" y="80" text-anchor="middle" class="diagram-title">Pozostałe</text>
           <text x="262" y="96" text-anchor="middle" class="diagram-small" id="zoneGeometry2">—</text>
           <text x="262" y="118" text-anchor="middle" class="diagram-temp" id="zoneActual2">—</text>
-          <text x="262" y="135" text-anchor="middle" class="diagram-small">Model: <tspan id="zonePred2">—</tspan></text>
-          <text x="262" y="152" text-anchor="middle" class="diagram-small">Reszta bilansu</text>
+          <text x="262" y="135" text-anchor="middle" class="diagram-small">Model kw.: <tspan id="zonePred2">—</tspan></text>
+          <text x="262" y="152" text-anchor="middle" class="diagram-small">Reszta kw.</text>
           <text x="262" y="166" text-anchor="middle" class="diagram-small" id="zoneResidual2">—</text>
           <path d="M262 195V178" class="flow co-flow" id="zoneCoPath2"/>
           <rect x="212" y="195" width="100" height="34" rx="6" class="zone-floor"/>
@@ -290,8 +291,8 @@
           <text x="366" y="80" text-anchor="middle" class="diagram-title">Garaż</text>
           <text x="366" y="96" text-anchor="middle" class="diagram-small" id="zoneGeometry3">—</text>
           <text x="366" y="118" text-anchor="middle" class="diagram-temp" id="zoneActual3">—</text>
-          <text x="366" y="135" text-anchor="middle" class="diagram-small">Model: <tspan id="zonePred3">—</tspan></text>
-          <text x="366" y="152" text-anchor="middle" class="diagram-small">Reszta bilansu</text>
+          <text x="366" y="135" text-anchor="middle" class="diagram-small">Model kw.: <tspan id="zonePred3">—</tspan></text>
+          <text x="366" y="152" text-anchor="middle" class="diagram-small">Reszta kw.</text>
           <text x="366" y="166" text-anchor="middle" class="diagram-small" id="zoneResidual3">—</text>
           <path d="M366 195V178" class="flow co-flow" id="zoneCoPath3"/>
           <rect x="316" y="195" width="100" height="34" rx="6" class="zone-floor"/>
@@ -305,22 +306,38 @@
           <text x="210" y="293" class="diagram-title" text-anchor="middle">Panasonic Aquarea · 7 kW</text>
           <text x="210" y="310" class="diagram-temp" text-anchor="middle" id="zoneCircuit">—</text>
         </svg>
-        <p class="footnote">Temperatura HA jest bieżąca; model, straty i moc posadzki pochodzą z ostatniego porównanego kwadransa. Reszta bilansu to estymacja dodatkowych zysków/strat, nie pomiar kominka ani okna. Strefę dzienną reprezentują salon i jadalnia; pozostałe pomieszczenia – czujnik łazienki. Pokoje są ważone powierzchnią.</p>
-        <div class="analysis-table-wrap"><table class="analysis-table"><thead><tr><th>Strefa / czujnik</th><th>Temperatura HA</th><th>Bezpośrednie kwadranse</th></tr></thead><tbody id="zoneSensorRows"></tbody></table></div>
+        <p class="footnote">Temperatura HA i moc obiegu są bieżące. Szacunki modelu, strat, posadzki i reszty bilansu dotyczą wyłącznie kwadransa wskazanego przy kalibracji, nie chwili bieżącej; rysunek pokazuje je tylko dla zaakceptowanego modelu. Reszta bilansu nie jest pomiarem kominka ani okna. Strefę dzienną reprezentują salon i jadalnia; pozostałe pomieszczenia – czujnik łazienki. Pokoje są ważone powierzchnią.</p>
+        <div class="analysis-table-wrap"><table class="analysis-table"><thead><tr><th>Strefa / czujnik</th><th>Temperatura HA</th><th>Bezpośrednie kwadranse (okno kalibracji)</th></tr></thead><tbody id="zoneSensorRows"></tbody></table></div>
+        <h3>Kominek i lokalne zmiany temperatury</h3>
+        <p id="fireSignatureState" role="status">Oczekiwanie na zamknięte kwadranse z pięciu czujników.</p>
+        <dl class="stats">
+          <div><dt>Strefa dzienna − pokoje</dt><dd id="fireGap">—</dd></div>
+          <div><dt>Zmiana dziennej / pokoi w 1 h</dt><dd id="fireChanges">—</dd></div>
+          <div><dt>Wzrost różnicy w 1 h</dt><dd id="fireRelative">—</dd></div>
+          <div><dt>Komplet kwadransów (48 h)</dt><dd id="fireCoverage">—</dd></div>
+        </dl>
+        <div class="legend"><span><i class="amber"></i> Dzienna</span><span><i class="teal"></i> Pokoje (ważone)</span></div>
+        <canvas id="fireTempChart" aria-label="Temperatura strefy dziennej i pokojowej przez 48 godzin"></canvas>
+        <div class="legend"><span><i class="blue"></i> Różnica temperatur</span><span><i class="amber"></i> Zysk lokalny lub utrzymane ciepło</span><span><i class="teal"></i> Lokalny spadek</span></div>
+        <canvas id="fireGapChart" aria-label="Różnica temperatur z wyróżnieniem lokalnych zysków i strat"></canvas>
+        <p class="footnote">Detekcja obserwacyjna, bez harmonogramu: oba czujniki dzienne muszą zgodnie zmieniać temperaturę względem trzech pokoi. Sygnał może wskazywać kominek, słońce lub inne zyski; ujemny sygnał może oznaczać wietrzenie. Brak sygnału nie oznacza zgaszonego kominka. Luki pozostają widoczne. Nie jest to dowód spalania ani pomiar mocy.</p>
+        <details><summary>Ostatnie rozpoznane kwadranse</summary><div class="analysis-table-wrap"><table class="analysis-table"><thead><tr><th>Kwadrans</th><th>Δ stref (°C)</th><th>Zmiana Δ w 1 h (°C)</th><th>Sygnał</th></tr></thead><tbody id="fireEventRows"></tbody></table></div></details>
         <h3>Kalibracja czterostrefowa</h3>
         <p id="zoneTraining">—</p><p id="zoneEvent">—</p>
+        <p id="zoneMatchedStamp" class="footnote">Porównanie tego samego kwadransa: —</p>
+        <div class="analysis-table-wrap"><table class="analysis-table"><thead><tr><th>Strefa</th><th>Pomiar (°C)</th><th>Model (°C)</th><th>Pomiar − model (°C)</th></tr></thead><tbody id="zoneMatchedRows"></tbody></table></div>
         <div class="analysis-table-wrap"><table class="analysis-table"><thead><tr><th>Horyzont</th><th>Strefa</th><th>Bloki</th><th>RMSE (°C)</th><th>Max (°C)</th><th>RMSE persistence</th></tr></thead><tbody id="zoneValidationRows"></tbody></table></div>
         <details><summary>Geometria, parametry i odzysk danych</summary>
           <div class="analysis-table-wrap"><table class="analysis-table"><thead><tr><th>Strefa</th><th>Pojemność kWh/K</th><th>Straty kW/K</th><th>Udział CO</th></tr></thead><tbody id="zoneParameterRows"></tbody></table></div>
           <p id="zoneFireComparison">—</p>
           <div class="analysis-table-wrap"><table class="analysis-table"><thead><tr><th>Dzień lokalny</th><th>Komplet temperatur</th><th>Komplet wejść</th></tr></thead><tbody id="zoneDayRows"></tbody></table></div>
         </details>
-        <details open><summary>Dotychczasowy model referencyjny domu i garażu</summary><p id="refV2PreviewStatus" role="status">Oczekiwanie na porównywalne pomiary.</p>
+        <details id="legacyHousePreview"><summary>Archiwalny model dwustrefowy — porównanie (nieaktualna geometria)</summary><p id="refV2PreviewStatus" role="status">Oczekiwanie na porównywalne pomiary.</p>
         <h3>Porównanie temperatur w tym samym kwadransie</h3>
         <div class="ref-v2-zones">
-          <div class="ref-v2-zone home"><h3>Dom · 90 m²</h3><div class="ref-v2-readings"><div><span>Pomiar</span><strong id="refHomeActual">—</strong></div><div><span>Model</span><strong id="refHomeModel">—</strong></div></div><div class="ref-v2-delta"><span>Pomiar − model</span><strong id="refHomeDelta">—</strong></div></div>
+          <div class="ref-v2-zone home"><h3>Dom (dawna geometria)</h3><div class="ref-v2-readings"><div><span>Pomiar</span><strong id="refHomeActual">—</strong></div><div><span>Model</span><strong id="refHomeModel">—</strong></div></div><div class="ref-v2-delta"><span>Pomiar − model</span><strong id="refHomeDelta">—</strong></div></div>
           <div class="ref-v2-exchange"><span>Współczynnik wymiany</span><strong id="refLink">—</strong><span>↔</span></div>
-          <div class="ref-v2-zone garage"><h3>Garaż · 30 m²</h3><div class="ref-v2-readings"><div><span>Pomiar</span><strong id="refGarageActual">—</strong></div><div><span>Model</span><strong id="refGarageModel">—</strong></div></div><div class="ref-v2-delta"><span>Pomiar − model</span><strong id="refGarageDelta">—</strong></div></div>
+          <div class="ref-v2-zone garage"><h3>Garaż (dawna geometria)</h3><div class="ref-v2-readings"><div><span>Pomiar</span><strong id="refGarageActual">—</strong></div><div><span>Model</span><strong id="refGarageModel">—</strong></div></div><div class="ref-v2-delta"><span>Pomiar − model</span><strong id="refGarageDelta">—</strong></div></div>
         </div>
         <p id="refV2LatestContext" class="footnote">Czas wspólnego kwadransa: —</p>
         <div class="legend"><span><i class="teal"></i> Pomiar</span><span><i class="blue ref-dashed"></i> Model</span></div>
@@ -330,8 +347,8 @@
         <details><summary>Ostatnie porównania kwadransów</summary><div class="analysis-table-wrap" tabindex="0"><table class="analysis-table"><thead><tr><th>Kwadrans</th><th>Dom pom. / model (°C)</th><th>Δ domu (°C)</th><th>Garaż pom. / model (°C)</th><th>Δ garażu (°C)</th></tr></thead><tbody id="refPreviewRows"></tbody></table></div></details>
         </details>
       </article>
-      <article class="card"><h2>Model referencyjny domu · shadow</h2>
-        <p>Stała hipoteza dwustrefowa, nie zaakceptowana kalibracja. Porównanie na nowych pomiarach po 01.01.2027, niezależnie od automatycznych modeli domu i garażu.</p>
+      <article class="card"><details id="legacyHouseParameters"><summary>Archiwalne parametry i walidacja modelu dwustrefowego</summary>
+        <p>Dawna hipoteza 90 m² domu / 30 m² garażu. Zachowana wyłącznie jako historyczne odniesienie, nie opisuje aktualnej geometrii i nie jest zaakceptowaną kalibracją.</p>
         <dl class="stats">
           <div><dt>Wynik referencyjny</dt><dd id="refV2State">—</dd></div>
           <div><dt>Ostatni raport</dt><dd id="refV2Last">—</dd></div>
@@ -353,6 +370,7 @@
           <tr><td>24 h</td><td id="refV2Blocks24">—</td><td id="refV2Rmse24">—</td><td id="refV2Base24">—</td><td id="refV2Max24">—</td></tr>
         </tbody></table></div>
         <p class="footnote">Ocena warunkowa na znanej pogodzie i mocy CO, nie prognoza wyprzedzająca. Przed pełnym pokryciem wyniki są wstępne. Nawet spełnienie progów nie powoduje akceptacji automatycznego modelu ani sterowania.</p>
+        </details>
       </article>
     </section>
 

@@ -1,3 +1,8 @@
+## 0.5.52
+
+- Dom: aktualna geometria, stare dane dwustrefowe schowane jako archiwalne; osobne bieżące pomiary i wspólny kwadrans walidacji. Odrzucony kandydat nie zasila schematu mocy.
+- Obserwacyjna detekcja lokalnych zysków/strat z pięciu czujników (salon, jadalnia, trzy pokoje), bez harmonogramu i bez oczekiwania na promieniowanie. Wykresy 48 h z lukami. Sygnał kominka/okna jest hipotezą; bez zmian kalibracji, progów, SQL, prognoz i sterowania.
+
 ## 0.5.51
 
 - Czterostrefowy model cieplny shadow, wyłącznie bezpośrednia historia temperatur Core; geometria konfigurowalna, wspólne opóźnienie podłogi, symetryczne straty wymiany, szacowany podział CO. Dotychczasowy model pozostaje niezależny.

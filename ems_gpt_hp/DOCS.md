@@ -959,3 +959,23 @@ Ustaw `thermal_multizone_enabled: true`, pięć encji `thermal_zone_dining_entit
 Ścisła kwalifikacja tylko kompletnych, bezpośrednich kwadransów Core. Raport archiwalny append-only w dotychczasowej tabeli thermal_runs, osobny kontrakt i hash. Podział chronologiczny, dopasowanie opóźnienia i wariantu harmonogramu kominka wyłącznie na treningu; wszystkie cztery strefy muszą spełnić identyczne progi. Reszta bilansu to hipoteza lokalnych zysków/strat, nie pomiar kominka/wietrzenia, nigdy wejście walidacji. Stary model jest zachowany jako odrębna referencja z inną temperaturą docelową (wyniki nie są wprost porównywalne). Brak nowego SQL, uprawnień i sterowania.
 
 Opcja `thermal_zone_room_areas_json` określa trzy powierzchnie pokoi w kolejności encji room1/room2/room3. Suma musi odpowiadać powierzchni strefy pokoi. Temperatura strefy jest ważona powierzchnią; wagi te nie są pomiarami przepływów CO.
+
+
+### Rozpoznawanie lokalnego zysku ciepła (0.5.52)
+
+Detektor obserwacyjny shadow czyta bezpośrednio zarejestrowane kwadranse temperatur Core z pięciu
+czujników (dwa dzienne i trzy pokojowe); nie wymaga garażu,
+łazienki, promieniowania ani zaakceptowanej kalibracji. Historia 48 h, 1 h
+ciągłej historii do porównania, dwie kolejne detekcje. Próg początkowy: wzrost
+średniej dziennej ≥ 0,30°C/h, obu czujników ≥ 0,10°C/h, wzrost różnicy
+względem pokojów ≥ 0,35°C/h i względem każdego pokoju ≥ 0,30°C/h
+(w tym względem mediany). Gdy którykolwiek pokój nagrzewa się podobnie,
+sygnał mieszany nie jest przypisywany kominkowi.
+Analogicznie dla lokalnego chłodzenia. Utrzymane ciepło jest oddzielną
+hipotezą (do 8 h od ostatniego sygnału wzrostu, różnica ≥ 0,25°C powyżej
+punktu odniesienia). Luki zerują pamięć detektora, brak stałej zmiany jest
+poprawnym pomiarem. Odczyt najpóźniejszego zamkniętego kwadransa z minutą
+marginesu zapisu, niezależnie od 3 h opóźnienia promieniowania.
+Sygnały nie są dowodem spalania ani pomiarem otwarcia okna: słońce, gotowanie
+i niewspółmierne ogrzewanie mogą dać podobny przebieg. Nie używa się ich jako
+przyszłych wejść prognozy lub walidacji; nie zmieniają progów akceptacji.

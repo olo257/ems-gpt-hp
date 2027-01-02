@@ -4,6 +4,8 @@ from hashlib import sha256
 from .learning_data import aware,quarter_at
 from .multizone import CONTRACT,REVISION,read_temperatures,evaluate_zones,SENSORS
 from .thermal_radiation import GRACE,site_key
+from .fireplace_detection import detect_fireplace,HISTORY_HOURS,LOOKBACK
+from .data import SLOT
 from .weather_shadow import dump,now
 
 class MultiZoneWorker:
@@ -14,21 +16,30 @@ class MultiZoneWorker:
     def tick(self):
         opts=self.opts;settings=opts.multizone
         state={"research_only":True,"actuation":False,"geometry":settings.metadata(),"checked_at_utc":self.clock()}
-        if not (settings.enabled and opts.thermal_calibration_enabled and opts.weather.enabled and opts.shared_temperature_from and opts.garage.enabled):
+        if not (settings.enabled and opts.shared_temperature_from and opts.garage.enabled):
             self.status.update(multizone={**state,"state":"DISABLED"});return
         if self.status.get()["database"]!="CONNECTED":
             self.status.update(multizone={**state,"state":"WAITING_DATABASE"});return
         at=self.clock();end=quarter_at(at-GRACE);start=end-timedelta(days=opts.history_days)
         try:
             ids=settings.ids(opts.entities["room"],opts.garage.temperature_entity)
+            # Thermal calibration waits for the satellite feed. Observational
+            # detection needs no irradiance and uses newly closed quarters.
+            detector_end=quarter_at(at-timedelta(minutes=1))
+            detector_start=detector_end-timedelta(hours=HISTORY_HOURS)-LOOKBACK*SLOT
+            all_measurements=read_temperatures(self.history.connection,ids,min(start,detector_start),max(end,detector_end))
+            state["fireplace_detection"]=detect_fireplace(all_measurements,ids,settings,detector_end)
+            measurements={t:r for t,r in all_measurements.items() if start<=t<end}
+            complete=sum(all(e in x for e in ids) for x in measurements.values())
+            coverage={k:sum(e in x for x in measurements.values()) for k,e in zip(SENSORS,ids)}
+            state.update(complete_temperature_quarters=complete,coverage=coverage)
+            if not (opts.thermal_calibration_enabled and opts.weather.enabled):
+                self.status.update(multizone={**state,"state":"CALIBRATION_DISABLED"});return
             site=site_key(opts.weather)
             scope=sha256(dump([site,REVISION,ids,settings.geometry,settings.room_areas,opts.fireplace.metadata() if opts.fireplace.enabled else None,
                     opts.shared_temperature_from.isoformat(),opts.entities["outdoor"]]).encode()).hexdigest()
             latest=self.store.latest(scope,contract=CONTRACT)
-            measurements=read_temperatures(self.history.connection,ids,start,end)
-            complete=sum(all(e in x for e in ids) for x in measurements.values())
-            coverage={k:sum(e in x for x in measurements.values()) for k,e in zip(SENSORS,ids)}
-            state.update(complete_temperature_quarters=complete,coverage=coverage)
+            self.status.update(multizone={**state,"state":"CALIBRATING","latest":latest})
             # Backfill retries: new complete data, or six hours after a rejected
             # attempt; regular accepted refresh keeps the existing learning cadence.
             due=latest is None or at-aware(latest["finished_at_utc"])>=timedelta(hours=opts.learning_interval_hours if latest.get("accepted") else 6)

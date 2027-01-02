@@ -160,7 +160,7 @@ class BrowserSmoke(unittest.TestCase):
                     self.assertNotIn("V2",page.locator("#houseReference").inner_text())
                     self.assertEqual(page.locator("#zoneActual0").text_content(),"—")
                     page.evaluate("""() => {
-                      zoneReport={state:"IDLE",geometry:{day:{area_m2:36,volume_m3:144}},latest:{status:"HOLDOUT_REJECTED",latest:{slot_utc:"2027-01-02T08:00:00Z",model_c:[22.1,22,23,17],loss_kw:[3.6,1,1,-.1],heat_kw:[2.7,1,.5,-.3]}}};
+                      zoneReport={state:"IDLE",geometry:{day:{area_m2:36,volume_m3:144}},latest:{status:"RESEARCH_ACCEPTED",accepted:true,latest:{slot_utc:"2027-01-02T08:00:00Z",model_c:[22.1,22,23,17],loss_kw:[3.6,1,1,-.1],heat_kw:[2.7,1,.5,-.3]}}};
                       renderHouseLive({house:{checked_at_utc:"2027-01-02T08:05:00Z",circuit_kw:4,outdoor_c:2},zone_temperatures:{zones:[23.8,22,23,18.56],sensors:{salon:23.8}}});
                     }""")
                     self.assertIn("23,80",page.locator("#zoneActual0").text_content())
@@ -172,6 +172,11 @@ class BrowserSmoke(unittest.TestCase):
                     self.assertEqual(page.locator("#zoneActual0").text_content(),"—")
                     self.assertEqual(page.locator("#zoneCo0").text_content(),"—")
                     self.assertIsNone(page.locator("#zoneCoPath3").get_attribute("marker-start"))
+                    self.assertTrue(page.locator("#fireTempChart").is_visible())
+                    self.assertTrue(page.locator("#fireGapChart").is_visible())
+                    self.assertFalse(page.locator("#refHomeChart").is_visible())
+                    page.locator("#legacyHousePreview summary").first.click()
+                    page.locator("#legacyHouseParameters summary").first.click()
                     self.assertTrue(page.locator("#refHomeChart").is_visible())
                     self.assertTrue(page.locator("#refGarageChart").is_visible())
                     self.assertTrue(page.locator("#refDeltaChart").is_visible())

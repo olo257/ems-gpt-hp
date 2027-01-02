@@ -148,7 +148,7 @@ class Status:
             s["thermal_reference_v2"]["state"]="STALE"
         multizone=s.get("multizone")
         if multizone and multizone.get("checked_at_utc") is not None and aware(at)-aware(multizone["checked_at_utc"])>timedelta(minutes=30):
-            s["multizone"]={k:v for k,v in multizone.items() if k!="latest"}
+            s["multizone"]={k:v for k,v in multizone.items() if k not in ("latest","fireplace_detection")}
             s["multizone"]["state"]="STALE"
         analysis=s.get("core_settlement_analysis")
         if analysis and analysis.get("checked_at_utc") is not None:
