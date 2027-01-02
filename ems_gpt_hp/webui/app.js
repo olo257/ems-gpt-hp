@@ -274,8 +274,8 @@ function renderZones(){
     houseArrow("zoneLossPath"+i,shown.loss_kw?.[i],"zoneArrow");houseArrow("zoneCoPath"+i,shown.heat_kw?.[i],"zoneArrow");
   });
   const sensors=[["salon","Salon"],["dining","Jadalnia"],["room1","Pokój 1"],["room2","Pokój 2"],["room3","Pokój 3"],["bath","Łazienka"],["garage","Garaż"]];
-  tableRows("zoneSensorRows",sensors.map(([k,n])=>[zoneLive.zone_temperatures?.sensor_names?.[k]||n,fmt(zoneLive.zone_temperatures?.sensors?.[k],2,"°C"),fmt(zoneReport.coverage?.[k],0)]));
-  put("zoneTraining","Pary uczące: "+fmt(r.training_pairs,0)+" / 672 · komplet temperatur: "+fmt(zoneReport.complete_temperature_quarters,0)+" · "+(r.accepted?"zaakceptowany badawczo":"bez zatwierdzonych parametrów")+" · shadow");
+  tableRows("zoneSensorRows",sensors.map(([k,n])=>[zoneReport.sensor_labels?.[k]||zoneLive.zone_temperatures?.sensor_names?.[k]||n,fmt(zoneLive.zone_temperatures?.sensors?.[k],2,"°C"),fmt(zoneReport.coverage?.[k],0)]));
+  put("zoneTraining","Pary uczące: "+fmt(r.training_pairs,0)+" / 672 (ostatni raport "+date(r.finished_at_utc)+") · komplet temperatur: "+fmt(zoneReport.complete_temperature_quarters,0)+" · "+(r.accepted?"zaakceptowany badawczo":"bez zatwierdzonych parametrów")+" · shadow");
   tableRows("zoneValidationRows",["6","12","24"].flatMap(h=>keys.map((k,i)=>{const v=r.validation?.[h],m=v?.zones?.[k];return [h+" h",names[i],fmt(v?.blocks,0),fmt(m?.rmse_c,3),fmt(m?.max_abs_c,3),fmt(m?.persistence_rmse_c,3)]})));
   tableRows("zoneParameterRows",keys.map((k,i)=>[names[i],fmt(p.capacity_kwh_per_k?.[i],2),fmt(p.loss_kw_per_k?.[i],3),fmt(Number.isFinite(p.heat_shares?.[i])?100*p.heat_shares[i]:null,1,"%")]));
   put("zoneMatchedStamp",latest.slot_utc?"Wspólny kwadrans: "+date(latest.slot_utc)+" · "+(r.accepted?"model zaakceptowany":"kandydat niezaakceptowany — diagnostyka"):"Brak porównania w tym samym kwadransie.");
@@ -284,7 +284,9 @@ function renderZones(){
   const c=r.fireplace_comparison||{};
   put("zoneEvent",({POSSIBLE_LOCAL_HEAT_GAIN:"Możliwy lokalny zysk ciepła",POSSIBLE_LOCAL_HEAT_LOSS:"Możliwa lokalna strata ciepła",UNCLASSIFIED:"Brak rozpoznanego zdarzenia"})[latest.day_event_hint]||"—");
   put("zoneFireComparison","Błąd uczący bez / z harmonogramem kominka: "+fmt(c.false?.training_rmse_c_per_h,3)+" / "+fmt(c.true?.training_rmse_c_per_h,3)+" °C/h. Parametry kandydata, nie pomiary.");
-  tableRows("zoneDayRows",Object.entries(r.daily_local||{}).reverse().map(([d,v])=>[d,fmt(v.direct_temperatures,0),fmt(v.all_inputs,0)]));
+  put("zoneQualification",zoneReport.garage_from_utc?"Garaż kwalifikowany od "+date(zoneReport.garage_from_utc)+" · aktualne okno kwalifikacji do "+date(zoneReport.qualification_end_utc)+". Wejścia z ostatniego przebiegu: "+date(r.finished_at_utc)+".":"Brak aktualnego okna kwalifikacji.");
+  const days=zoneReport.daily_complete_temperatures||{};
+  tableRows("zoneDayRows",[...new Set([...Object.keys(days),...Object.keys(r.daily_local||{})])].sort().reverse().map(d=>[d,fmt(days[d],0),fmt(r.daily_local?.[d]?.all_inputs,0)]));
 }
 function renderFireSignature(d){
   const last=d?.latest||{};

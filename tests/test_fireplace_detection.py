@@ -68,7 +68,7 @@ class DetectionWorkerTests(unittest.TestCase):
         ids=tuple("sensor."+str(i) for i in range(7))
         settings=ZoneSettings(True,ids[1:6],room_areas=(13.8,11.5,11.5))
         opts=SimpleNamespace(multizone=settings,shared_temperature_from=now-timedelta(days=1),
-            garage=SimpleNamespace(enabled=True,temperature_entity=ids[-1]),entities={"room":ids[0]},
+            garage=SimpleNamespace(enabled=True,temperature_entity=ids[-1],from_utc=now-timedelta(days=1,minutes=5)),entities={"room":ids[0]},timezone="Europe/Warsaw",
             thermal_calibration_enabled=False,weather=SimpleNamespace(enabled=False),history_days=7)
         status={"database":"CONNECTED"}
         history=SimpleNamespace(connection=Mock())
@@ -88,3 +88,38 @@ class DetectionWorkerTests(unittest.TestCase):
         self.assertEqual(result["fireplace_detection"]["latest"]["state"],"LOCAL_HEATING")
         store.latest.assert_not_called()
         store.append_run.assert_not_called()
+
+    def test_pre_activation_garage_excluded_from_calibration_but_not_others(self):
+        from types import SimpleNamespace
+        from threading import Event
+        from unittest.mock import patch, Mock
+        from ems_gpt_hp.multizone_worker import MultiZoneWorker
+        now=datetime(2027,1,2,12,5,tzinfo=timezone.utc)
+        end=now.replace(minute=0)-timedelta(hours=3)
+        cutover=end-2*SLOT
+        ids=tuple("sensor."+str(i) for i in range(7))
+        settings=ZoneSettings(True,ids[1:6],labels=(("room1","Study"),))
+        opts=SimpleNamespace(multizone=settings,shared_temperature_from=end-timedelta(days=2),
+            garage=SimpleNamespace(enabled=True,temperature_entity=ids[-1],from_utc=cutover),
+            entities={"room":ids[0],"outdoor":"sensor.out"},timezone="Europe/Warsaw",
+            thermal_calibration_enabled=True,weather=SimpleNamespace(enabled=True),history_days=7,
+            fireplace=SimpleNamespace(enabled=False),learning_interval_hours=24)
+        class Status(dict):
+            def get(self):return self
+        status=Status(database="CONNECTED")
+        history=SimpleNamespace(connection=Mock(),quarters=Mock(return_value=[]))
+        store=Mock();store.latest.return_value=None;store.radiation.return_value={}
+        worker=MultiZoneWorker(opts,history,store,status,Event(),clock=lambda:now)
+        data={end-i*SLOT:{e:20. for e in ids} for i in (1,2,3,4)}
+        with patch("ems_gpt_hp.multizone_worker.read_temperatures",return_value=data),patch("ems_gpt_hp.multizone_worker.site_key",return_value="test"),patch("ems_gpt_hp.multizone_worker.evaluate_zones",return_value={}) as evaluate:
+            worker.tick()
+            measurements=evaluate.call_args.args[5]
+            self.assertNotIn(ids[-1],measurements[end-3*SLOT])
+            self.assertIn(ids[0],measurements[end-3*SLOT])
+            self.assertIn(ids[-1],measurements[cutover])
+        out=status["multizone"]
+        self.assertEqual(out["complete_temperature_quarters"],2)
+        self.assertEqual(out["coverage"]["garage"],2)
+        self.assertEqual(out["sensor_labels"],{"room1":"Study"})
+        self.assertEqual(sum(out["daily_complete_temperatures"].values()),2)
+        self.assertIsNotNone(out["fireplace_detection"])

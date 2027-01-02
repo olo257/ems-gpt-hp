@@ -979,3 +979,18 @@ marginesu zapisu, niezależnie od 3 h opóźnienia promieniowania.
 Sygnały nie są dowodem spalania ani pomiarem otwarcia okna: słońce, gotowanie
 i niewspółmierne ogrzewanie mogą dać podobny przebieg. Nie używa się ich jako
 przyszłych wejść prognozy lub walidacji; nie zmieniają progów akceptacji.
+
+
+### Etykiety i kwalifikacja czterech stref (0.5.53)
+
+Opcjonalne `thermal_zone_labels_json` jest obiektem JSON, którego klucze
+to salon, dining, room1, room2, room3, bath, garage. Nazwy konfiguruje się
+lokalnie (do 80 znaków), niezależnie od identyfikatorów encji i powierzchni;
+bez konfiguracji używana jest friendly_name z HA lub ogólna etykieta.
+Nie wchodzą w fingerprint kalibracji. Model czterostrefowy wyklucza rekordy
+garażu sprzed `thermal_garage_from_utc`, także gdy Core już zapisał starsze
+wartości tego sensora. Pozostają w SQL jako historyczne pomiary urządzenia,
+ale nie stanowią dowodu temperatury garażu. Detektor kominka nadal używa
+tylko pięciu czujników niezależnych od garażu. Widok pokazuje pokrycie
+bieżącego okna i osobno wejścia ostatniego przebiegu (grace promieniowania
+3 h oraz ponowienie po 24 nowych pełnych kwadransach lub 6 h).

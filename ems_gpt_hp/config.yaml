@@ -1,5 +1,5 @@
 name: EMS-GPT HP
-version: "0.5.52"
+version: "0.5.53"
 slug: ems_gpt_hp
 description: Uczenie offline/shadow pompy ciepła bez sterowania
 url: https://github.com/olo257/ems-gpt-hp
@@ -41,6 +41,7 @@ options:
   thermal_zone_bath_entity: ""
   thermal_zone_geometry_json: '[[36,4],[36,2.6],[18,2.6],[30,2.6]]'
   thermal_zone_room_areas_json: '[12,12,12]'
+  thermal_zone_labels_json: '{}'
   thermal_garage_enabled: false
   thermal_garage_temperature_entity: ""
   thermal_garage_humidity_entity: ""
@@ -100,6 +101,7 @@ schema:
   thermal_zone_bath_entity: str
   thermal_zone_geometry_json: str
   thermal_zone_room_areas_json: str
+  thermal_zone_labels_json: str
   thermal_garage_enabled: bool
   thermal_garage_temperature_entity: str
   thermal_garage_humidity_entity: str
