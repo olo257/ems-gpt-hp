@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo
 from . import __version__
 from .performance_monitor import PerformanceMonitor
 from .learning_data import (get_states, decode_snapshot, validate_entities, aware,
-                            minute_at, quarter_at, hour_at, UTC, MINUTE, NUMERIC, FLAGS, HP_CHANNELS)
+                            minute_at, quarter_at, hour_at, UTC, MINUTE, SLOT, NUMERIC, FLAGS, HP_CHANNELS)
 from .learning_store import DBConfig, Store
 from .shared_temperature import activation as temperature_activation, active as temperature_active, CHANNELS as TEMPERATURE_CHANNELS
 from .learning_spool import FileSpool, SpoolFull
@@ -436,9 +436,40 @@ class ResearchWorker(MinuteLoop):
         self.clock=clock;self.seed_learning_checked=False;self.seed_forecast_checked=False;self.recovery_quarters=0;self.room_recovery_quarters=0;self.forecast_recovery_quarters=0
         self.shared_counts={"room":0,"outdoor":0};self.shared_learning_count=0;self.shared_forecast_count=0;self.shared_checked=None
         self.context_blocked=None;self.context_probe=None
+        self.context_values=None;self.context_origin=None;self.shared_waited_origin=None
 
     def calculate(self,kind,fn):
         return self.performance.calculate(kind,fn) if self.performance is not None else fn()
+
+    def read_context(self,origin,at):
+        # Share the bounded probe between recovery and the scheduled Core gate.
+        # A new minute (or origin) re-reads committed rows, not a stale snapshot.
+        if self.context_probe!=minute_at(at) or self.context_origin!=origin:
+            rows=self.store.forecast_quarters(origin,1)
+            self.context_values=inputs(rows,origin)
+            self.context_probe=minute_at(at);self.context_origin=origin
+        return self.context_values
+
+    def shared_context_ready(self,origin,at):
+        # Core publishes temperature independently after HP rolls up CO. Do not
+        # run the 40-day fit or append a rejected issue solely due to that lag.
+        # A requires 96 physical pairs; the newest pair must also be causally
+        # available (including the existing one-minute commit safety margin).
+        # Other historical availability is still B's independent qualification.
+        values=self.read_context(origin,at)
+        gaps=context_gaps(values,origin)
+        physical_pairs=96-len(gaps)
+        if not any(g["slot_start_utc"]==(origin-SLOT).isoformat() for g in gaps):
+            gaps.extend(g for g in context_gaps(values,origin,at)
+                        if g["slot_start_utc"]==(origin-SLOT).isoformat())
+        if gaps:
+            self.shared_waited_origin=origin
+            self.status.update(forecast_context_retry={"state":"WAITING_SHARED_CONTEXT",
+                "checked_at_utc":at.isoformat(),"origin_utc":origin.isoformat(),
+                "paired_slots":96-len(gaps),"physical_paired_slots":physical_pairs,
+                "gaps":gaps,"causal":True},
+                research="WAITING_SHARED_CONTEXT")
+        return not gaps
 
     def context_retry_due(self,batch,origin,at,status):
         # A rejected for missing recent context may retry before the 6h cadence.
@@ -455,9 +486,7 @@ class ResearchWorker(MinuteLoop):
         # At most one bounded 24h probe per minute; no 40-day fit until ready.
         if self.context_probe==minute_at(at):
             return False
-        self.context_probe=minute_at(at)
-        rows=self.store.forecast_quarters(origin,1)
-        values=inputs(rows,origin)
+        values=self.read_context(origin,at)
         gaps=context_gaps(values,origin,at if b_blocked else None)
         self.status.update(forecast_context_retry={"state":"WAITING_CONTEXT" if gaps else "READY",
              "checked_at_utc":at.isoformat(),"origin_utc":origin.isoformat(),
@@ -522,6 +551,16 @@ class ResearchWorker(MinuteLoop):
             ordinary_due=retry_forecast or retry_recovery_forecast or due(batch,"issued_at_utc",origin,self.options.forecast_interval_hours)
             retry_context=not ordinary_due and self.context_retry_due(batch,origin,self.clock(),s)
             if ordinary_due or retry_context:
+                # The canonical Core temperatures apply to the last CLOSED
+                # quarter, not simply the current origin at cutover.
+                if temperature_active(origin-SLOT,getattr(self.options,"shared_temperature_from",None)):
+                    if not self.shared_context_ready(origin,self.clock()):
+                        if batch:self.status.update(forecast=batch["status"])
+                        return
+                # A probe may itself have crossed a quarter boundary. Re-evaluate
+                # on the next tick; never issue or consume the recovery trigger.
+                if quarter_at(self.clock())!=origin:
+                    self.status.update(research="WAITING_ROLLUP");return
                 self.status.update(research="FORECASTING")
                 r=self.calculate("FORECAST_CO",lambda: evaluate_quarterly(self.store.forecast_quarters(origin,self.options.history_days),origin,self.options.history_days))
                 # Origin is a UTC quarter; never issue a now-stale batch after
@@ -533,8 +572,10 @@ class ResearchWorker(MinuteLoop):
                 context=r.get("input_quality",{}).get("a",{}).get("context_paired_slots")
                 self.context_blocked=context is not None and context<96
                 self.status.update(forecast_context_retry={"state":"ISSUED","origin_utc":origin.isoformat(),
-                    "trigger":"CONTEXT_READY" if retry_context else "SCHEDULE_OR_RECOVERY",
+                    "trigger":("SHARED_CONTEXT_READY" if self.shared_waited_origin==origin else
+                               "CONTEXT_READY" if retry_context else "SCHEDULE_OR_RECOVERY"),
                     "paired_slots":context})
+                self.shared_waited_origin=None
                 self.forecast_recovery_quarters=received
                 self.shared_forecast_count=shared_outdoor
                 self.status.update(forecast=r["status"],forecast_write_utc=self.clock().isoformat(),forecast_write_origin_utc=origin.isoformat(),forecast_input_quality=r.get("input_quality"),forecast_input_quality_batch_id=forecast_id)

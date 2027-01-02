@@ -1,3 +1,8 @@
+## 0.5.47
+
+- Wszystkie wyzwalacze prognozy A przy aktywnej wspólnej temperaturze Core czekają na 96/96 par i przyczynową dostępność ostatniej zamkniętej pary (istniejący margines zapisu 1 min). Brak danych nie uruchamia pełnego dopasowania ani nie tworzy odrzuconej emisji. Ponowienie co minutę, bez emisji dla przedawnionego origin.
+- Wspólny lekki odczyt 24 h dla planowych emisji i ponowień, jawny status oczekiwania na Core. Bez zmiany kontraktu prognoz, kalibracji, progów, SQL ani sterowania.
+
 ## 0.5.46
 
 - Ponowna emisja A po odzyskaniu pełnego kontekstu 96/96 (również po restarcie), niezależnie od progu czterech odzyskanych kwadransów; analogicznie dla odrzuconego kontekstu przyczynowego B. Ograniczony odczyt 24 h, bez ponawiania pełnego uczenia przy brakujących danych; nowe origin UTC, INSERT-only.
