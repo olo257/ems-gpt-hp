@@ -1,3 +1,9 @@
+## 0.5.46
+
+- Ponowna emisja A po odzyskaniu pełnego kontekstu 96/96 (również po restarcie), niezależnie od progu czterech odzyskanych kwadransów; analogicznie dla odrzuconego kontekstu przyczynowego B. Ograniczony odczyt 24 h, bez ponawiania pełnego uczenia przy brakujących danych; nowe origin UTC, INSERT-only.
+- Dokładny czas brakujących kwadransów, kanał/kwalifikacja oraz dostępność przy decyzji A/B; diagnostyka dopasowania termicznego z rzędem macierzy, uwarunkowaniem, niedoborem par i odległością od granic fizycznych. Bez zmiany progów i parametrów modelu.
+- Domyślny odzysk Recorder 168 h; dla istniejącej instalacji należy zmienić opcję. Bez zmian SQL, uprawnień, Core i sterowania.
+
 ## 0.5.45
 
 - Zakładka Dom (bez oznaczenia V2) pokazuje schemat domu i garażu: aktualne stany HA, bieżącą moc obiegu HP i estymowane straty/wymianę w kW oraz temperatury i moce w ostatnim zgodnym kwadransie modelu.

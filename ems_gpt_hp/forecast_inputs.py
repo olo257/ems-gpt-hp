@@ -124,6 +124,34 @@ def inputs(rows, origin):
     return [values[t] for t in sorted(values)]
 
 
+def context_gaps(values, origin, decision_at=None):
+    """Describe only missing/invalid CO or outdoor values and causal availability."""
+    origin = quarter_at(origin)
+    decision = aware(decision_at) if decision_at is not None else None
+    by_time = {n.quarter.start:n for n in values}
+    gaps = []
+    for i in range(96,0,-1):
+        t = origin-i*SLOT
+        n = by_time.get(t)
+        reasons = []
+        if n is None:
+            reasons = ["MISSING_ROW"]
+        else:
+            if n.quarter.electric_kw is None:
+                reasons.append("CO_"+n.co_quality)
+            if n.quarter.outdoor_c is None:
+                reasons.append("OUTDOOR_MISSING_OR_INVALID")
+            if not reasons and decision is not None:
+                if n.available_at is None:
+                    reasons.append("AVAILABILITY_UNKNOWN")
+                elif n.available_at > decision:
+                    reasons.append("NOT_AVAILABLE_AT_DECISION")
+        if reasons:
+            gaps.append({"slot_start_utc":t.isoformat(),"reasons":reasons,
+                         "available_at_utc":n.available_at.isoformat() if n is not None and n.available_at is not None else None})
+    return gaps
+
+
 def quality(values, origin, decision_at=None, days=None):
     origin = quarter_at(origin)
     decision_at = aware(decision_at) if decision_at is not None else origin
@@ -144,13 +172,15 @@ def quality(values, origin, decision_at=None, days=None):
             "co_quality":dict(Counter(n.co_quality for n in values)),
             "paired_by_source":dict(Counter(n.source for n in paired)),
             "a":{"minimum_paired_slots":14*96,
-                 "context_paired_slots":sum(n is not None and n.paired for n in context)},
+                 "context_paired_slots":sum(n is not None and n.paired for n in context),
+                 "context_gaps":context_gaps(values,origin)},
             "b":{"causal_paired_slots":len(causal),
                  "causal_co_label_slots":sum(n.quarter.electric_kw is not None and n.available_at is not None
                                              and n.available_at<=decision_at for n in values),
                  "context_paired_slots":sum(n is not None and n.paired and n.available_at is not None
                                             and n.available_at<=decision_at for n in context),
-                 "unknown_availability_slots":sum(n.available_at is None for n in paired)},
+                 "unknown_availability_slots":sum(n.available_at is None for n in paired),
+                 "context_gaps":context_gaps(values,origin,decision_at)},
             "c":{"known_humidity_slots":sum(n.humidity_pct is not None for n in causal),
                  "known_humidity_and_duty_slots":len(known_duty),
                  "known_zero_duty_slots":sum(n.defrost_minutes==0 for n in known_duty)},

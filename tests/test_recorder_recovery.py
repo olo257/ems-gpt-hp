@@ -137,12 +137,12 @@ class Scheduler(unittest.TestCase):
         self.worker.tick();self.assertEqual(self.r.window.call_count,1)
         self.clock[0]+=Q;self.store.recovery_targets.return_value={}
         self.worker.tick();self.assertEqual(self.r.window.call_count,1)
-    def test_default_24_hour_window_and_configurable_bounds(self):
+    def test_default_168_hour_window_and_configurable_bounds(self):
         self.worker.tick()
         start,end=self.store.recovery_targets.call_args.args
-        self.assertEqual(start,NOW-timedelta(hours=24))
+        self.assertEqual(start,NOW-timedelta(hours=168))
         self.assertEqual(end,NOW-H)
-        self.assertEqual(self.s.get()["recovery_lookback_hours"],24)
+        self.assertEqual(self.s.get()["recovery_lookback_hours"],168)
         for hours in (12,48,168):
             self.make(options(recorder_recovery_hours=hours)).tick()
             self.assertEqual(self.store.recovery_targets.call_args.args[0],NOW-timedelta(hours=hours))

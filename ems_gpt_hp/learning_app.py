@@ -21,7 +21,7 @@ from .learning_store import DBConfig, Store
 from .shared_temperature import activation as temperature_activation, active as temperature_active, CHANNELS as TEMPERATURE_CHANNELS
 from .learning_spool import FileSpool, SpoolFull
 from .learning_service import evaluate_learning,evaluate_quarterly
-from .forecast_inputs import A_MODEL_KIND
+from .forecast_inputs import A_MODEL_KIND, inputs, context_gaps
 from .recorder_recovery import RecoveryWorker,RoomRecoveryWorker,RecorderReader,request_json
 from .model_shadow import ShadowWorker, ShadowStore
 from .weather_shadow import WeatherSettings, WeatherStore, WeatherWorker, read_utc
@@ -55,7 +55,7 @@ class Options:
     forecast_interval_hours:int
     entities:dict
     recorder_recovery_enabled:bool=True
-    recorder_recovery_hours:int=24
+    recorder_recovery_hours:int=168
     weather:WeatherSettings=WeatherSettings()
     core_replay_enabled:bool=False
     core_settlement_enabled:bool=False
@@ -68,7 +68,7 @@ class Options:
         if raw.get("mode")!="learning":
             raise ValueError("only learning mode exists")
         def bounded_int(key,a,b):
-            v=raw.get(key,24) if key=="recorder_recovery_hours" else raw[key]
+            v=raw.get(key,168) if key=="recorder_recovery_hours" else raw[key]
             if isinstance(v,bool) or not isinstance(v,int) or not a<=v<=b:
                 raise ValueError("invalid bounded integer option")
             return v
@@ -435,9 +435,34 @@ class ResearchWorker(MinuteLoop):
         self.performance=performance
         self.clock=clock;self.seed_learning_checked=False;self.seed_forecast_checked=False;self.recovery_quarters=0;self.room_recovery_quarters=0;self.forecast_recovery_quarters=0
         self.shared_counts={"room":0,"outdoor":0};self.shared_learning_count=0;self.shared_forecast_count=0;self.shared_checked=None
+        self.context_blocked=None;self.context_probe=None
 
     def calculate(self,kind,fn):
         return self.performance.calculate(kind,fn) if self.performance is not None else fn()
+
+    def context_retry_due(self,batch,origin,at,status):
+        # A rejected for missing recent context may retry before the 6h cadence.
+        # On restart the persisted status permits one probe; after a full-context
+        # rejection for another reason, wait for the ordinary cadence.
+        if not batch or aware(batch["issued_at_utc"])>=origin:
+            return False
+        a_blocked=batch["status"]=="INSUFFICIENT_VALID_HISTORY" and self.context_blocked is not False
+        shadow=status.get("model_shadow",{}).get("latest",{})
+        b_blocked=(shadow.get("forecast_id")==batch.get("forecast_id") and
+                   shadow.get("reason")=="MISSING_CAUSAL_24H_CONTEXT")
+        if not (a_blocked or b_blocked):
+            return False
+        # At most one bounded 24h probe per minute; no 40-day fit until ready.
+        if self.context_probe==minute_at(at):
+            return False
+        self.context_probe=minute_at(at)
+        rows=self.store.forecast_quarters(origin,1)
+        values=inputs(rows,origin)
+        gaps=context_gaps(values,origin,at if b_blocked else None)
+        self.status.update(forecast_context_retry={"state":"WAITING_CONTEXT" if gaps else "READY",
+             "checked_at_utc":at.isoformat(),"origin_utc":origin.isoformat(),
+             "paired_slots":96-len(gaps),"gaps":gaps,"causal":b_blocked})
+        return not gaps
 
     def tick(self):
         s=self.status.get()
@@ -494,7 +519,9 @@ class ResearchWorker(MinuteLoop):
                 or not self.seed_forecast_checked and seed.get("quarters") and batch["status"]!="RESEARCH_COMPLETE"))
             retry_recovery_forecast=(recovery_forecast_due(received,self.forecast_recovery_quarters) or
                 recovery_forecast_due(shared_outdoor,self.shared_forecast_count))
-            if retry_forecast or retry_recovery_forecast or due(batch,"issued_at_utc",origin,self.options.forecast_interval_hours):
+            ordinary_due=retry_forecast or retry_recovery_forecast or due(batch,"issued_at_utc",origin,self.options.forecast_interval_hours)
+            retry_context=not ordinary_due and self.context_retry_due(batch,origin,self.clock(),s)
+            if ordinary_due or retry_context:
                 self.status.update(research="FORECASTING")
                 r=self.calculate("FORECAST_CO",lambda: evaluate_quarterly(self.store.forecast_quarters(origin,self.options.history_days),origin,self.options.history_days))
                 # Origin is a UTC quarter; never issue a now-stale batch after
@@ -503,6 +530,11 @@ class ResearchWorker(MinuteLoop):
                 if quarter_at(self.clock())!=origin:
                     self.status.update(research="WAITING_ROLLUP");return
                 forecast_id=self.store.record_forecast(r,origin)
+                context=r.get("input_quality",{}).get("a",{}).get("context_paired_slots")
+                self.context_blocked=context is not None and context<96
+                self.status.update(forecast_context_retry={"state":"ISSUED","origin_utc":origin.isoformat(),
+                    "trigger":"CONTEXT_READY" if retry_context else "SCHEDULE_OR_RECOVERY",
+                    "paired_slots":context})
                 self.forecast_recovery_quarters=received
                 self.shared_forecast_count=shared_outdoor
                 self.status.update(forecast=r["status"],forecast_write_utc=self.clock().isoformat(),forecast_write_origin_utc=origin.isoformat(),forecast_input_quality=r.get("input_quality"),forecast_input_quality_batch_id=forecast_id)

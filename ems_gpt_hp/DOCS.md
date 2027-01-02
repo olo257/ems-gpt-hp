@@ -881,3 +881,16 @@ Temperatura i bilans modelu odnoszą się do jawnego, opóźnionego kwadransa,
 nie do chwili odczytu HA. Nie uzupełniamy luk ani nie cofamy początku kohorty;
 brak danych zostaje oznaczony. Kontrakt, raport, automatyczna kalibracja,
 parametry, SQL i sterowanie pozostają bez zmian.
+
+
+### Kontekst prognozy i diagnostyka (0.5.46)
+
+Po odrzuceniu A z powodu niepełnego kontekstu lub B z powodu braku
+kontekstu przyczynowego pracownik wykonuje mały odczyt 24 h maksymalnie
+raz na minutę. Dopiero 96 poprawnych par pozwala na nową emisję w nowym
+kwadransie; nie zmienia wcześniejszych emisji ani minimum treningowego.
+Brak pełnego kontekstu nie wyzwala ponownego pełnego uczenia. Pozostałe
+przyczyny odrzucenia zachowują regularny harmonogram. WebUI rozróżnia braki
+CO, temperatury, wierszy i czas dostępności. Kalibracja otrzymuje dodatkowe
+diagnostyki, ale nie nowe progi. Domyślne okno odzysku to 168 h; istniejące
+ustawienia Supervisor nie są nadpisywane przez manifest.

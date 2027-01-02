@@ -1,5 +1,5 @@
 name: EMS-GPT HP
-version: "0.5.45"
+version: "0.5.46"
 slug: ems_gpt_hp
 description: Uczenie offline/shadow pompy ciepła bez sterowania
 url: https://github.com/olo257/ems-gpt-hp
@@ -25,7 +25,7 @@ options:
   timezone: Europe/Warsaw
   core_calendar_enabled: true
   recorder_recovery_enabled: true
-  recorder_recovery_hours: 24
+  recorder_recovery_hours: 168
   shared_temperature_from_utc: ""
   history_days: 40
   learning_interval_hours: 24
