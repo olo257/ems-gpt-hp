@@ -910,3 +910,19 @@ ponawiany maksymalnie raz na minutę; po zmianie origin nie zapisuje się emisji
 wstecz. Przyczynowa kwalifikacja całej historii B/C, progi, SQL i sterowanie
 pozostają bez zmian. Jeśli brak historyczny nie zostanie odzyskany, prognoza
 czeka aż 24-godzinne okno stanie się kompletne.
+
+
+### Audyt kwalifikacji B/C/C+ (0.5.48)
+
+Dla każdej rzeczywistej daty UTC wybierana jest najwyżej jedna zapisana emisja
+na model: najbliższa godzinie bieżącego origin (±3 h, także przez północ),
+następnie wcześniejszy origin i wcześniejsza decyzja. Kandydat musi mieć dojrzały
+horyzont 48 h, komplet 96 przyczynowo dostępnych kwadransów i przypisany przy
+emisji snapshot pogody; kolejne zapisane decyzje są sprawdzane po odrzuceniu
+poprzednich. C wymaga wsparcia odszraniania, C+ również kontekstu i wsparcia
+modulacji. Nie wybieramy na podstawie błędu prognozy ani nie uzupełniamy
+historycznych wejść późniejszymi danymi. Etykiety pomiarowe dostępne przy nowej
+decyzji mogą się nakładać; C+ zachowuje próg unikalnych etykiet.
+Tabela Prognoza pokazuje dzienne przyczyny odrzucenia i wybrane decyzje;
+brak audytu oznacza wcześniejszą blokadę lub starszą partię. Bez zmian progów,
+schematu SQL, kontraktu pomiarowego, kalibracji i trybu shadow.

@@ -43,9 +43,18 @@ class LiveArchive:
         self.weather,self.settings,self.decisions=weather,settings,decisions
         self.pinned=pinned or {}
     def select(self,origin,provider,max_age_hours=12):
-        if provider!=PROVIDER or (origin in self.pinned and self.pinned[origin] is None):return None
+        if origin in self.pinned and self.pinned[origin] is None:return None
+        return self._select(origin,provider,self.decisions.get(origin,origin),self.pinned.get(origin),max_age_hours)
+
+    def select_recorded(self,origin,provider,cutoff,snapshot_id):
+        # A recorded missing snapshot cannot be replaced with a later lookup.
+        if snapshot_id is None:return None
+        return self._select(origin,provider,cutoff,snapshot_id,12)
+
+    def _select(self,origin,provider,cutoff,snapshot_id,max_age_hours):
+        if provider!=PROVIDER:return None
         found=self.weather.select_as_of(self.settings,origin,max_age_hours,
-                                         decision_at=self.decisions.get(origin,origin),snapshot_id=self.pinned.get(origin))
+                                         decision_at=cutoff,snapshot_id=snapshot_id)
         if found is None:return None
         meta,rows=found
         return LiveVintage(meta["snapshot_id"],aware(meta["received_at_utc"])),tuple(
@@ -65,15 +74,20 @@ class ShadowStore(Store):
             cur.execute(f"SELECT forecast_id FROM {TABLE} WHERE forecast_id=%s",(forecast_id,))
             return cur.fetchone() is not None
 
-    def decisions(self,site,end):
+    def decision_candidates(self,site,end):
         with self.connection() as conn,conn.cursor() as cur:
-            cur.execute(f"""SELECT origin_utc,decision_at_utc,weather_snapshot_id FROM {TABLE}
+            cur.execute(f"""SELECT origin_utc,decision_at_utc,weather_snapshot_id,forecast_id FROM {TABLE}
                 WHERE site_key=%s AND origin_utc>=%s AND origin_utc<%s ORDER BY origin_utc,decision_at_utc,forecast_id""",
                 (site,sql(end-timedelta(days=DAYS)),sql(end)))
-            result={}
-            for r in cur.fetchall():
-                result.setdefault(aware(r["origin_utc"]),(aware(r["decision_at_utc"]),r["weather_snapshot_id"]))
-            return result
+            return [(aware(r["origin_utc"]),aware(r["decision_at_utc"]),r["weather_snapshot_id"],r["forecast_id"])
+                    for r in cur.fetchall()]
+
+    def decisions(self,site,end):
+        # Legacy diagnostic view; training uses every recorded candidate.
+        result={}
+        for origin,cutoff,snapshot,_ in self.decision_candidates(site,end):
+            result.setdefault(origin,(cutoff,snapshot))
+        return result
 
     def append(self,batch,decision,finished,site,report):
         import pymysql
@@ -231,8 +245,10 @@ def readiness(report):
     counted=(report.get("reason") in ("INSUFFICIENT_ARCHIVED_ISSUES","INSUFFICIENT_WEATHER_TRAINING")
              or report.get("status")=="RESEARCH_FORECAST")
     bc=len(vintages) if counted and isinstance(vintages,list) else None
+    qualification=report.get("training_qualification")
+    c_days=sum(d["c"]["examples"]>0 for d in qualification) if qualification is not None else None
     cp=report.get("c_plus_training_issue_days")
-    return {"bc_issue_days":bc,"bc_required_issue_days":MIN_ARCHIVED_ISSUE_DAYS,
+    return {"bc_issue_days":bc,"c_issue_days":c_days,"bc_required_issue_days":MIN_ARCHIVED_ISSUE_DAYS,
             "bc_missing_issue_days":max(0,MIN_ARCHIVED_ISSUE_DAYS-bc) if bc is not None else None,
             "c_plus_issue_days":cp,"c_plus_required_issue_days":MIN_ISSUE_DAYS,
             "c_plus_missing_issue_days":max(0,MIN_ISSUE_DAYS-cp) if type(cp) is int and counted else None}
@@ -242,7 +258,7 @@ class ShadowWorker:
     def __init__(self,opts,store,weather,archive,status,stop,*,clock=now):
         self.opts,self.store,self.weather,self.archive=opts,store,weather,archive
         self.status,self.stop,self.clock=status,stop,clock
-        self.last_metrics=None;self.summary=None;self.last_id=None;self.quality_id=None;self.latest_quality=None;self.latest_modulation=None;self.latest_readiness={}
+        self.last_metrics=None;self.summary=None;self.last_id=None;self.quality_id=None;self.latest_quality=None;self.latest_modulation=None;self.latest_readiness={};self.latest_qualification=None
     def tick(self):
         if not self.opts.weather.enabled:
             self.status.update(model_shadow={"state":"DISABLED","actuation":False});return
@@ -261,13 +277,11 @@ class ShadowWorker:
                     decision=self.clock()
                     if quarter_at(decision)!=origin:return
                     if any(r.quarter.start==origin-SLOT and r.available_at>decision for r in obs):return
-                    prior=self.archive.decisions(site,origin)
-                    decisions={t:v[0] for t,v in prior.items()}
-                    pinned={t:v[1] for t,v in prior.items()}
-                    adapter=LiveArchive(self.weather,self.opts.weather,{**decisions,origin:decision},pinned)
+                    prior=self.archive.decision_candidates(site,origin)
+                    adapter=LiveArchive(self.weather,self.opts.weather,{origin:decision})
                     began=perf_counter()
                     report=issue(obs,adapter,origin,PROVIDER,decision_at=decision,
-                                 historic_decisions=decisions,include_modulation=True)
+                                 historic_candidates=prior,include_modulation=True)
                     report["input_contract"]=INPUT_CONTRACT
                     report["input_quality"]=quality(inputs(rows,origin),origin,decision,days=min(DAYS,self.opts.history_days))
                     report["forecast_runtime_ms"]=round((perf_counter()-began)*1000,3)
@@ -304,9 +318,10 @@ class ShadowWorker:
                 self.latest_modulation=({k:v for k,v in archived["report"].items() if k.startswith("c_plus_")
                                          and k!="c_plus_training_vintages"} if archived else None)
                 self.latest_readiness=readiness(archived["report"] if archived else None)
+                self.latest_qualification=archived["report"].get("training_qualification") if archived else None
                 self.quality_id=archived["metadata"]["forecast_id"] if archived else None
             self.status.update(model_shadow={"state":"IDLE","actuation":False,"checked_at_utc":self.clock(),"latest":meta,
-                                              "metrics":self.summary,"input_quality":self.latest_quality,"c_plus":self.latest_modulation,"readiness":self.latest_readiness})
+                                              "metrics":self.summary,"input_quality":self.latest_quality,"c_plus":self.latest_modulation,"readiness":self.latest_readiness,"training_qualification":self.latest_qualification})
         except Exception:
             previous=self.status.get().get("model_shadow",{})
             self.status.update(model_shadow={"state":"UNAVAILABLE","actuation":False,

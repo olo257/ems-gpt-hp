@@ -134,3 +134,124 @@ class ReadinessTests(TestCase):
         self.assertEqual(r["bc_missing_issue_days"],4)
         self.assertEqual(r["c_plus_missing_issue_days"],5)
         self.assertIsNone(readiness(dict(reason="MISSING_OR_STALE_WEATHER",training_vintages=[]))["bc_missing_issue_days"])
+
+class HistoricalQualificationTests(TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from dataclasses import replace
+        cls.rows,cls.archive=fixture(days=18)
+        cls.rows=[replace(r,compressor_hz=35,operating_mode="HEAT") for r in cls.rows]
+        cls.origin=cls.rows[0].quarter.start+16*DAY
+    @classmethod
+    def tearDownClass(cls):
+        cls.archive.close()
+
+    def run_qualification(self,candidates,rows=None,origin=None):
+        from dataclasses import replace
+        origin=origin or self.origin
+        archive=Mock()
+        # A controlled archive supplies one immutable weather series per pin.
+        def pinned(t,provider,cutoff,snapshot):
+            if snapshot is None:return None
+            base,steps=self.archive.select(self.origin,"synthetic")
+            from ems_gpt_hp.model_shadow import LiveVintage
+            return LiveVintage(snapshot,t-timedelta(minutes=2)),tuple(
+                replace(w,start=t+i*SLOT) for i,w in enumerate(steps))
+        archive.select.side_effect=lambda t,p:pinned(t,p,t,"current")
+        archive.select_recorded.side_effect=pinned
+        report=issue(rows or self.rows,archive,origin,"synthetic",historic_candidates=candidates,
+                     include_modulation=True)
+        return report,archive
+
+    def test_retry_same_origin_and_alternate_emission(self):
+        from dataclasses import replace
+        first=self.origin-3*DAY
+        other=self.origin-4*DAY
+        rows=[replace(r,available_at=r.available_at+timedelta(minutes=3))
+              if r.quarter.start in (first-SLOT,other-SLOT) else r for r in self.rows]
+        candidates=[(first,first,"early","a"),(first,first+timedelta(minutes=4),"late","b"),
+                    (other,other,"invalid","c"),(other+SLOT,other+SLOT,"alternative","d")]
+        report,archive=self.run_qualification(candidates,rows)
+        days={d["day_utc"]:d for d in report["training_qualification"]}
+        a,b=days[first.date().isoformat()],days[other.date().isoformat()]
+        self.assertEqual(a["b"]["snapshot_id"],"late")
+        self.assertEqual(a["b"]["decision_at_utc"],(first+timedelta(minutes=4)).isoformat())
+        self.assertEqual(b["b"]["snapshot_id"],"alternative")
+        self.assertEqual(a["rejections"]["b:MISSING_CAUSAL_24H_CONTEXT"],1)
+        self.assertEqual(report["training_examples_b"],384)
+        self.assertEqual(len(report["training_vintages"]),2)
+        self.assertFalse(report["actuation"])
+        self.assertEqual(report["reason"],"INSUFFICIENT_ARCHIVED_ISSUES")
+        self.assertNotIn("early",[c.args[-1] for c in archive.select_recorded.call_args_list])
+
+    def test_actual_utc_day_once_and_immaturity(self):
+        t=self.origin-3*DAY
+        rows=[(t,t,"a","a"),(t+23*timedelta(hours=1),t+23*timedelta(hours=1),"b","b"),
+              (self.origin-DAY,self.origin-DAY,"young","c")]
+        report,_=self.run_qualification(rows)
+        self.assertEqual(len(report["training_vintages"]),1)
+        days={d["day_utc"]:d for d in report["training_qualification"]}
+        self.assertEqual(days[t.date().isoformat()]["b"]["snapshot_id"],"a")
+        self.assertEqual(days[(self.origin-DAY).date().isoformat()]["b"]["reason"],"IMMATURE_48H")
+
+    def test_missing_pin_not_replaced_and_late_import_not_backdated(self):
+        from dataclasses import replace
+        t=self.origin-3*DAY
+        rows=[replace(r,available_at=t+SLOT) if r.quarter.start==t-SLOT else r for r in self.rows]
+        report,archive=self.run_qualification([(t,t+timedelta(minutes=14),"known","a"),
+                                (t+DAY,t+DAY,None,"b")],rows)
+        days={d["day_utc"]:d for d in report["training_qualification"]}
+        self.assertEqual(days[t.date().isoformat()]["b"]["reason"],"MISSING_CAUSAL_24H_CONTEXT")
+        self.assertEqual(days[(t+DAY).date().isoformat()]["b"]["reason"],"MISSING_PINNED_WEATHER")
+        self.assertEqual(report["training_examples_b"],0)
+
+    def test_recorded_pin_explicit_cutoff(self):
+        w=Mock();w.select_as_of.return_value=None
+        a=LiveArchive(w,WeatherSettings(),{START:START})
+        a.select_recorded(START,PROVIDER,START+timedelta(minutes=4),None)
+        w.select_as_of.assert_not_called()
+        a.select_recorded(START,PROVIDER,START+timedelta(minutes=4),"pin")
+        self.assertEqual(w.select_as_of.call_args.kwargs["snapshot_id"],"pin")
+        self.assertEqual(w.select_as_of.call_args.kwargs["decision_at"],START+timedelta(minutes=4))
+
+    def test_model_specific_fallback_keeps_matched_labels(self):
+        from unittest.mock import patch
+        from ems_gpt_hp.weather_research import _duty
+        from ems_gpt_hp.modulation_research import profile
+        from dataclasses import replace
+        t=self.origin-3*DAY
+        later=t+SLOT
+        last=t+2*SLOT
+        # B first, C second, C+ third: earlier no C duty; second no
+        # recent frequency; third supports both. No outcome-based ranking.
+        def duty(history,cutoff):
+            return {} if cutoff==t else _duty(history,cutoff)
+        def mod(history,origin,cutoff):
+            actual=profile(history,origin,cutoff)
+            return replace(actual,recent_hz=None) if cutoff==later else actual
+        with patch("ems_gpt_hp.weather_research._duty",side_effect=duty), \
+             patch("ems_gpt_hp.weather_research.profile",side_effect=mod):
+            report,_=self.run_qualification([(t,t,"first","a"),(later,later,"second","b"),(last,last,"third","c")])
+        r=next(d for d in report["training_qualification"] if d["day_utc"]==t.date().isoformat())
+        self.assertEqual(r["b"]["snapshot_id"],"first")
+        self.assertEqual(r["c"]["snapshot_id"],"second")
+        self.assertEqual(r["c_plus"]["snapshot_id"],"third")
+        self.assertGreater(r["c_plus"]["examples"],0)
+        self.assertEqual(report["c_plus_training_examples"],r["c_plus"]["examples"])
+        self.assertEqual(report["c_plus_training_issue_days"],1)
+
+    def test_store_preserves_all_decisions_at_same_origin(self):
+        from ems_gpt_hp.model_shadow import ShadowStore
+        from unittest.mock import MagicMock
+        store=Mock(spec=ShadowStore)
+        conn=MagicMock()
+        store.connection.return_value.__enter__=Mock(return_value=conn)
+        store.connection.return_value.__exit__=Mock(return_value=False)
+        cursor=conn.cursor.return_value.__enter__.return_value
+        cursor.fetchall.return_value=[
+            dict(origin_utc=START,decision_at_utc=START+timedelta(minutes=1),weather_snapshot_id=None,forecast_id="a"),
+            dict(origin_utc=START,decision_at_utc=START+timedelta(minutes=4),weather_snapshot_id="pin",forecast_id="b")]
+        rows=ShadowStore.decision_candidates(store,"site",START+DAY)
+        self.assertEqual(len(rows),2)
+        self.assertEqual(rows[1],(START,START+timedelta(minutes=4),"pin","b"))
+        self.assertIn("ORDER BY origin_utc,decision_at_utc,forecast_id",cursor.execute.call_args.args[0])

@@ -238,7 +238,7 @@ def _predict(fitted, vector):
 
 MIN_ARCHIVED_ISSUE_DAYS = 7
 
-def issue(observations, archive, origin, provider, *, decision_at=None, historic_decisions=None, include_modulation=False):
+def issue(observations, archive, origin, provider, *, decision_at=None, historic_decisions=None, historic_candidates=None, include_modulation=False):
     """B weather, C weather + expected defrost duty. All fitting as of origin.
 
     Historic issue weather is selected by receipt and model run; training labels
@@ -294,42 +294,129 @@ def issue(observations, archive, origin, provider, *, decision_at=None, historic
     if not history or min(history)>origin-14*DAY:
         return empty("INSUFFICIENT_14D_HISTORY")
     origins=[]
-    for days in range(2,min(40,(origin-min(history))//DAY)+1):
-        earlier=origin-days*DAY
-        if live_decisions:
-            # One actually observed, fully matured issue per day, closest
-            # to the matching clock time (bounded deviation). Never replay
-            # unrecorded past issue timestamps.
-            candidates=[t for t in historic_decisions if abs(t-earlier)<=timedelta(hours=3)
-                        and t+HORIZON_SLOTS*SLOT<=origin]
-            if not candidates:continue
-            earlier=min(candidates,key=lambda t:(abs(t-earlier),t))
-            if earlier in origins:continue
-        past=archive.select(earlier,provider)
-        cutoff=historic_decisions.get(earlier,earlier)
-        if not earlier<=cutoff<earlier+SLOT:raise ValueError("invalid historical decision cutoff")
-        ctx=_context(history,earlier,cutoff)
-        if past is None or ctx is None:
-            continue
-        duty=_duty(history,cutoff)
-        old_vintage,steps=past
-        old_digest=old_vintage.digest
-        mod_profile=modulation_call(profile,history,earlier,cutoff)
-        n_before=len(y)
-        for lead,(w,f) in enumerate(zip(steps,_features(ctx,earlier,steps))):
-            target=history.get(w.start)
-            if target is None or target.quarter.electric_kw is None:
+    if historic_candidates is not None:
+        # Sort by clock distance, origin and actual decision. Group by actual
+        # UTC date (not nominal days); near-midnight windows may cross dates.
+        # Each model takes the first causally eligible emission, never the one
+        # with the best realized forecast error or most target observations.
+        def clock_distance(t):
+            delta=abs((t.hour-origin.hour)*3600+(t.minute-origin.minute)*60)
+            return min(delta,86400-delta)
+        by_date={}
+        for t,cutoff,snapshot,forecast_id in historic_candidates:
+            t,cutoff=_utc(t),_utc(cutoff)
+            if origin-40*DAY<=t<origin:
+                by_date.setdefault(t.date(),[]).append((t,cutoff,snapshot,forecast_id))
+        qualification=[]
+        for days in range(0,min(40,(origin-min(history))//DAY)+1):
+            day=(origin-days*DAY).date()
+            recorded=by_date.get(day,[])
+            candidates=sorted((r for r in recorded if clock_distance(r[0])<=10800),
+                              key=lambda r:(clock_distance(r[0]),r[0],r[1],r[3]))
+            models=("b","c","c_plus") if study is not None else ("b","c")
+            initial="NO_RECORDED_ISSUE" if not recorded else "NO_EMISSION_IN_WINDOW" if not candidates else "IMMATURE_48H"
+            row={"day_utc":day.isoformat(),"recorded":len(recorded),"in_window":len(candidates),
+                 "matured":sum(t+HORIZON_SLOTS*SLOT<=origin for t,_,_,_ in candidates),
+                 "rejections":{},**{m:{"examples":0,"reason":initial} for m in models}}
+            def reject(model,reason):
+                if not row[model]["examples"]:
+                    row[model]["reason"]=reason
+                    counts=row["rejections"]
+                    key=model+":"+reason
+                    counts[key]=counts.get(key,0)+1
+            def accept(model,count,t,cutoff,snapshot):
+                row[model]={"examples":count,"reason":"QUALIFIED","origin_utc":t.isoformat(),
+                            "decision_at_utc":cutoff.isoformat(),"snapshot_id":snapshot}
+            for earlier,cutoff,snapshot,_ in candidates:
+                if earlier+HORIZON_SLOTS*SLOT>origin:continue
+                pending=[m for m in models if not row[m]["examples"]]
+                if not pending:break
+                reason=None
+                if not earlier<=cutoff<earlier+SLOT:
+                    reason="INVALID_DECISION_CUTOFF"
+                elif (ctx:=_context(history,earlier,cutoff)) is None:
+                    reason="MISSING_CAUSAL_24H_CONTEXT"
+                elif (past:=archive.select_recorded(earlier,provider,cutoff,snapshot)) is None:
+                    reason="MISSING_PINNED_WEATHER"
+                if reason:
+                    for m in pending:reject(m,reason)
+                    continue
+                old_vintage,steps=past
+                items=[]
+                for lead,(w,f) in enumerate(zip(steps,_features(ctx,earlier,steps))):
+                    target=history.get(w.start)
+                    if target is not None and target.quarter.electric_kw is not None:
+                        items.append((w,lead,f,target.quarter.electric_kw))
+                if not items:
+                    for m in pending:reject(m,"NO_AVAILABLE_CO_LABELS")
+                    continue
+                if "b" in pending:
+                    x.extend(f for _,_,f,_ in items);y.extend(a for _,_,_,a in items)
+                    origins.append(earlier);result["training_vintages"].append(old_vintage.digest)
+                    accept("b",len(items),earlier,cutoff,snapshot)
+                if "c" not in pending and "c_plus" not in pending:continue
+                duty=_duty(history,cutoff)
+                matched=[(w,lead,f,a,risk) for w,lead,f,a in items
+                         if (risk:=duty.get(_bin(w.temperature_c,w.humidity_pct))) is not None]
+                if "c" in pending:
+                    if matched:
+                        xc.extend((*f,risk) for _,_,f,_,risk in matched)
+                        yc.extend(a for _,_,_,a,_ in matched)
+                        accept("c",len(matched),earlier,cutoff,snapshot)
+                    else:reject("c","NO_SUPPORTED_DEFROST_BINS")
+                if "c_plus" in pending:
+                    if not matched:
+                        reject("c_plus","NO_SUPPORTED_DEFROST_BINS");continue
+                    mod_profile=modulation_call(profile,history,earlier,cutoff)
+                    if modulation_failed:
+                        reject("c_plus","MODULATION_RESEARCH_FAILED");continue
+                    if not mod_profile.context_ready:
+                        reject("c_plus","INSUFFICIENT_RECENT_MODULATION_OR_DEFROST");continue
+                    before=len(study.y)
+                    for w,lead,f,a,risk in matched:
+                        modulation_call(study.add,mod_profile,w,lead,risk,f,a,earlier,old_vintage.digest)
+                    count=len(study.y)-before
+                    if count:accept("c_plus",count,earlier,cutoff,snapshot)
+                    else:reject("c_plus","NO_SUPPORTED_MODULATION_BINS")
+            qualification.append(row)
+        result["training_qualification"]=qualification
+    else:
+        for days in range(2,min(40,(origin-min(history))//DAY)+1):
+            earlier=origin-days*DAY
+            if live_decisions:
+                # One actually observed, fully matured issue per day, closest
+                # to the matching clock time (bounded deviation). Never replay
+                # unrecorded past issue timestamps.
+                candidates=[t for t in historic_decisions if abs(t-earlier)<=timedelta(hours=3)
+                            and t+HORIZON_SLOTS*SLOT<=origin]
+                if not candidates:continue
+                earlier=min(candidates,key=lambda t:(abs(t-earlier),t))
+                if earlier in origins:continue
+            past=archive.select(earlier,provider)
+            cutoff=historic_decisions.get(earlier,earlier)
+            if not earlier<=cutoff<earlier+SLOT:raise ValueError("invalid historical decision cutoff")
+            ctx=_context(history,earlier,cutoff)
+            if past is None or ctx is None:
                 continue
-            actual=target.quarter.electric_kw
-            x.append(f);y.append(actual)
-            risk=duty.get(_bin(w.temperature_c,w.humidity_pct))
-            if risk is not None:
-                xc.append((*f,risk));yc.append(actual)
-                if study is not None:
-                    modulation_call(study.add,mod_profile,w,lead,risk,f,actual,earlier,old_digest)
-        if len(y)>n_before:
-            origins.append(earlier)
-            result["training_vintages"].append(old_digest)
+            duty=_duty(history,cutoff)
+            old_vintage,steps=past
+            old_digest=old_vintage.digest
+            mod_profile=modulation_call(profile,history,earlier,cutoff)
+            n_before=len(y)
+            for lead,(w,f) in enumerate(zip(steps,_features(ctx,earlier,steps))):
+                target=history.get(w.start)
+                if target is None or target.quarter.electric_kw is None:
+                    continue
+                actual=target.quarter.electric_kw
+                x.append(f);y.append(actual)
+                risk=duty.get(_bin(w.temperature_c,w.humidity_pct))
+                if risk is not None:
+                    xc.append((*f,risk));yc.append(actual)
+                    if study is not None:
+                        modulation_call(study.add,mod_profile,w,lead,risk,f,actual,earlier,old_digest)
+            if len(y)>n_before:
+                origins.append(earlier)
+                result["training_vintages"].append(old_digest)
     result["training_examples_b"]=len(y)
     result["training_examples_c"]=len(yc)
     if len(origins)<MIN_ARCHIVED_ISSUE_DAYS:
