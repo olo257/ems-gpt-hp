@@ -258,7 +258,7 @@ class ShadowWorker:
     def __init__(self,opts,store,weather,archive,status,stop,*,clock=now):
         self.opts,self.store,self.weather,self.archive=opts,store,weather,archive
         self.status,self.stop,self.clock=status,stop,clock
-        self.last_metrics=None;self.summary=None;self.last_id=None;self.quality_id=None;self.latest_quality=None;self.latest_modulation=None;self.latest_readiness={};self.latest_qualification=None
+        self.last_metrics=None;self.summary=None;self.last_id=None;self.quality_id=None;self.latest_quality=None;self.latest_modulation=None;self.latest_readiness={};self.latest_qualification=None;self.latest_mapping=None
     def tick(self):
         if not self.opts.weather.enabled:
             self.status.update(model_shadow={"state":"DISABLED","actuation":False});return
@@ -272,16 +272,22 @@ class ShadowWorker:
                 origin=aware(batch["issued_at_utc"])
                 if origin==quarter_at(at) and not self.archive.exists(batch["forecast_id"]):
                     # Wait until final quarter has a conservatively available timestamp.
-                    rows=self.store.forecast_quarters(origin,min(DAYS,self.opts.history_days))
-                    obs=observations(rows)
+                    history=self.store.causal_forecast_history(origin,min(DAYS,self.opts.history_days))
                     decision=self.clock()
                     if quarter_at(decision)!=origin:return
-                    if any(r.quarter.start==origin-SLOT and r.available_at>decision for r in obs):return
+                    if history.pending_latest(origin,decision):return
+                    rows,source_meta=history.rows(decision,current=True)
+                    obs=observations(rows)
+                    def historical(cutoff):
+                        selected,meta=history.rows(cutoff)
+                        return ({r.quarter.start:r for r in observations(selected)} if selected is not None else None,meta)
                     prior=self.archive.decision_candidates(site,origin)
                     adapter=LiveArchive(self.weather,self.opts.weather,{origin:decision})
                     began=perf_counter()
                     report=issue(obs,adapter,origin,PROVIDER,decision_at=decision,
-                                 historic_candidates=prior,include_modulation=True)
+                                 historic_candidates=prior,include_modulation=True,historical_history=historical)
+                    report["temperature_mapping"]=source_meta
+                    report["historical_selection_contract"]="AS_OF_WHOLE_ROW_V1"
                     report["input_contract"]=INPUT_CONTRACT
                     report["input_quality"]=quality(inputs(rows,origin),origin,decision,days=min(DAYS,self.opts.history_days))
                     report["forecast_runtime_ms"]=round((perf_counter()-began)*1000,3)
@@ -319,9 +325,10 @@ class ShadowWorker:
                                          and k!="c_plus_training_vintages"} if archived else None)
                 self.latest_readiness=readiness(archived["report"] if archived else None)
                 self.latest_qualification=archived["report"].get("training_qualification") if archived else None
+                self.latest_mapping=archived["report"].get("temperature_mapping") if archived else None
                 self.quality_id=archived["metadata"]["forecast_id"] if archived else None
             self.status.update(model_shadow={"state":"IDLE","actuation":False,"checked_at_utc":self.clock(),"latest":meta,
-                                              "metrics":self.summary,"input_quality":self.latest_quality,"c_plus":self.latest_modulation,"readiness":self.latest_readiness,"training_qualification":self.latest_qualification})
+                                              "metrics":self.summary,"input_quality":self.latest_quality,"c_plus":self.latest_modulation,"readiness":self.latest_readiness,"training_qualification":self.latest_qualification,"temperature_mapping":self.latest_mapping})
         except Exception:
             previous=self.status.get().get("model_shadow",{})
             self.status.update(model_shadow={"state":"UNAVAILABLE","actuation":False,

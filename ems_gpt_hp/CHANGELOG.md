@@ -1,3 +1,7 @@
+## 0.5.49
+
+- B/C/C+: wybór całego rekordu według dostępności w chwili decyzji i wersjonowane źródło temperatury Core; bez zmian progów, A, sterowania lub emitowanych archiwów.
+
 ## 0.5.48
 
 - Kwalifikacja B, C i C+ przegląda wszystkie zapisane decyzje, ponawia wybór w oknie ±3 h i liczy rzeczywiste unikalne dni UTC. Każdy model wybiera pierwszą przyczynowo dopuszczalną emisję, z przypisanym snapshotem pogody i zakończonym horyzontem 48 h.
