@@ -11,6 +11,7 @@ from datetime import datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 from math import exp, isfinite, sqrt
 from hashlib import sha256
+from itertools import product
 import numpy as np
 from .data import SLOT
 from .learning_data import as_quarters, aware
@@ -24,7 +25,7 @@ CONTRACTS = (CONTRACT, FIREPLACE_CONTRACT, TWO_ZONE_CONTRACT, REFERENCE_V2_CONTR
 DT = .25
 TAUS = (.5, 1., 2., 3., 4., 6.)  # unchanged two-zone model grid
 HOUSE_TAUS = tuple(i / 2 for i in range(1, 13))
-HOUSE_ALGORITHM_REVISION = "HOUSE_DELAY_GRID_0_5H_V3_DIAGNOSTICS"
+HOUSE_ALGORITHM_REVISION = "HOUSE_DELAY_GRID_0_5H_V4_PHYSICAL_CONSTRAINED"
 BURN_IN = 96  # maximum 24 h; four storage time constants per candidate
 MIN_TRAIN = 7 * 96
 HORIZONS = (6, 12, 24)
@@ -202,6 +203,51 @@ def _pair(a, b, fa, fb):
     return x + (((fa[4]+fb[4])/2,) if len(fa)==5 else ()), (b.room-a.room)/DT
 
 
+def _physical_bounds(n):
+    # Coefficients in regression: U/C, Uw/C, solar/C, gain/C, 1/C, fire/C.
+    bounds={0:(.005,3.),1:(0.,.1),2:(0.,20.),3:(0.,10.)}
+    if n==6:bounds[5]=(0.,20.)
+    return bounds
+
+
+def _bounded_fit(z,y,scale):
+    """Exact small convex least squares on physical bounds, without SciPy.
+
+    Each ratio constraint is linear in scaled coefficients, e.g.
+    0 <= beta_solar <= 20*beta_inverse_capacity. Enumerate active faces,
+    minimize LS on each face, and choose the best feasible solution. Solve
+    only the small QR-reduced system; no new runtime dependency.
+    """
+    n=z.shape[1]; cidx=4; limits=_physical_bounds(n)
+    q,r=np.linalg.qr(z,mode="reduced"); target=q.T@y
+    best=None
+    for states in product((0,1,2),repeat=n):
+        fixed=np.zeros(n); cols=[]
+        # capacity coefficient (scaled inverse capacity) first
+        if states[cidx]:
+            fixed[cidx]=scale[cidx]*(1/200 if states[cidx]==1 else 1/.5)
+        else:
+            ccol=np.zeros(n);ccol[cidx]=1.;cols.append(ccol)
+        for i,(lo,hi) in limits.items():
+            if not states[i]:
+                col=np.zeros(n);col[i]=1.;cols.append(col)
+            else:
+                factor=(lo if states[i]==1 else hi)*scale[i]/scale[cidx]
+                if states[cidx]:fixed[i]=factor*fixed[cidx]
+                else:cols[0][i]=factor
+        if cols:
+            basis=np.column_stack(cols)
+            solution=np.linalg.lstsq(r@basis,target-r@fixed,rcond=None)[0]
+            beta=fixed+basis@solution
+        else:beta=fixed
+        coeff=beta/scale; inv=coeff[cidx]
+        if not 1/200-1e-10<=inv<=1/.5+1e-10:continue
+        if any(not lo-1e-9<=coeff[i]/inv<=hi+1e-9 for i,(lo,hi) in limits.items()):continue
+        err=float(np.sum((r@beta-target)**2))
+        if best is None or err<best[0]:best=err,coeff
+    return None if best is None else best[1]
+
+
 def _fit(pairs, tau, diagnostics=None, details=None):
     def reject(reason):
         if diagnostics is not None:diagnostics[reason]=diagnostics.get(reason,0)+1
@@ -220,33 +266,44 @@ def _fit(pairs, tau, diagnostics=None, details=None):
         details.update(rank=int(rank),condition_number=condition if condition is not None and isfinite(condition) else None)
     if rank != x.shape[1] or singular[-1] <= 0 or singular[0]/singular[-1] > 1e4:
         return reject("RANK_OR_CONDITION")
-    coef = coef/scale
-    a, b, solar, gain, inv_c = map(float, coef[:5])
-    if inv_c <= 0:
-        return reject("NONPOSITIVE_CAPACITY")
-    c = 1/inv_c
-    p = {"loss_kw_k":a*c, "wind_loss_kw_k_per_kmh":b*c,
-         "room_capacity_kwh_k":c, "solar_gain_kw_per_kwm2":solar*c,
-         "internal_gain_kw":gain*c, "floor_delay_h":tau}
-    bounds = {"loss_kw_k":(.005,3.), "wind_loss_kw_k_per_kmh":(0.,.1),
-              "room_capacity_kwh_k":(.5,200.), "solar_gain_kw_per_kwm2":(0.,20.),
-              "internal_gain_kw":(0.,10.), "floor_delay_h":(.5,6.)}
-    if len(coef)==6:
-        p["fireplace_gain_kw"]=float(coef[5])*c
-        bounds["fireplace_gain_kw"]=(0.,20.)
-    if any(not isfinite(p[k]) or not lo <= p[k] <= hi for k,(lo,hi) in bounds.items()):
+    coef=coef/scale
+    names={0:"loss_kw_k",1:"wind_loss_kw_k_per_kmh",2:"solar_gain_kw_per_kwm2",3:"internal_gain_kw",5:"fireplace_gain_kw"}
+    limits=_physical_bounds(len(coef))
+    def parameters(beta):
+        inv=float(beta[4])
+        if inv<=0:return None
+        return {"room_capacity_kwh_k":1/inv,"floor_delay_h":tau,
+                **{names[i]:float(beta[i])/inv for i in limits}}
+    bounds={names[i]:v for i,v in limits.items()}
+    bounds["room_capacity_kwh_k"]=(.5,200.)
+    p=parameters(coef)
+    violations={}
+    if p is None:violations["room_capacity_kwh_k"]={"direction":"NONPOSITIVE_INVERSE_CAPACITY"}
+    else:
         for k,(lo,hi) in bounds.items():
-            if not isfinite(p[k]) or not lo <= p[k] <= hi:
-                if details is not None:
-                    # Diagnostic excess only: never expose a rejected fit as model parameters.
-                    details.setdefault("bound_violations",{})[k]={"minimum":lo,"maximum":hi,
-                        "direction":"NONFINITE" if not isfinite(p[k]) else "BELOW_MIN" if p[k]<lo else "ABOVE_MAX",
-                        "distance_outside":float(lo-p[k] if p[k]<lo else p[k]-hi) if isfinite(p[k]) else None}
-                reject("OUT_OF_BOUNDS_"+k.upper())
-                # Direction only: never publish rejected coefficients as parameters.
-                reject(("NONFINITE_" if not isfinite(p[k]) else "BELOW_MIN_" if p[k]<lo else "ABOVE_MAX_")+k.upper())
-        return None
-    return float(np.mean((x@coef-y)**2)), p, float(singular[0]/singular[-1])
+            if not isfinite(p[k]) or not lo<=p[k]<=hi:
+                violations[k]={"minimum":lo,"maximum":hi,"direction":"NONFINITE" if not isfinite(p[k]) else "BELOW_MIN" if p[k]<lo else "ABOVE_MAX",
+                               "distance_outside":float(lo-p[k] if p[k]<lo else p[k]-hi) if isfinite(p[k]) else None}
+    if details is not None:
+        details.update(unconstrained_training_rmse_c_per_h=float(np.sqrt(np.mean((x@coef-y)**2))),
+                       unconstrained_bound_violations=violations, bound_violations=violations,
+                       fit_method="PHYSICAL_CONSTRAINED_LS" if violations else "UNCONSTRAINED_FEASIBLE")
+    if violations:
+        coef=_bounded_fit(z,y,scale)
+        if coef is None:return reject("NO_FEASIBLE_PHYSICAL_FIT")
+        p=parameters(coef)
+        if p is None:return reject("NONPOSITIVE_CAPACITY")
+        # Only roundoff at an already active mathematical boundary is corrected.
+        for k,(lo,hi) in bounds.items():
+            if not isfinite(p[k]) or not lo-1e-8<=p[k]<=hi+1e-8:return reject("NO_FEASIBLE_PHYSICAL_FIT")
+            p[k]=min(hi,max(lo,p[k]))
+        inv=1/p["room_capacity_kwh_k"]
+        coef=np.array([p[names[i]]*inv if i!=4 else inv for i in range(len(coef))])
+    mse=float(np.mean((x@coef-y)**2))
+    if details is not None:
+        details.update(constrained_training_rmse_c_per_h=sqrt(mse),
+                       active_bounds=[k for k,(lo,hi) in bounds.items() if min(abs(p[k]-lo),abs(p[k]-hi))<=1e-8])
+    return mse,p,float(singular[0]/singular[-1])
 
 
 def step(room, fa, fb, p):
@@ -304,6 +361,8 @@ def evaluate(raw, radiation, end, days, minute_heat=None, *, fireplace=None):
     input_sources=["QUARTER" if v is not None else "LIVE_MINUTE_CIRCUIT" if u is not None else None for v,u in zip(direct,inputs)]
     data = [[r.start.isoformat(),r.room,r.outdoor,r.wind,r.mode,u,source,
              raw_by_time.get(r.start,{}).get("source"),raw_by_time.get(r.start,{}).get("room_source"),
+             raw_by_time.get(r.start,{}).get("outdoor_source"),raw_by_time.get(r.start,{}).get("room_entity_id"),
+             raw_by_time.get(r.start,{}).get("outdoor_entity_id"),
              *radiation.get(r.start,(None,None))] for r,u,source in zip(rows,inputs,input_sources)]
     enabled=fireplace is not None and fireplace.enabled
     profiles=[fireplace.profile(r.start) for r in rows] if enabled else None
@@ -329,6 +388,13 @@ def evaluate(raw, radiation, end, days, minute_heat=None, *, fireplace=None):
                 and u is not None and type(v) in (int,float) and isfinite(v) and 0<=v<=1600
                 for r,u,v in zip(rows,inputs,values)),
            "fit_diagnostics":{}}
+    # Report actual source counts, without claiming that every mapped row is usable.
+    from collections import Counter
+    out["temperature_provenance"]={"outdoor_quarters_by_entity":dict(Counter(
+        raw_by_time[r.start]["outdoor_entity_id"] for r in rows if r.outdoor is not None
+        and raw_by_time.get(r.start,{}).get("outdoor_entity_id"))),
+        "mapping_status_counts":dict(Counter(raw_by_time[r.start]["thermal_temperature_mapping_status"]
+            for r in rows if raw_by_time.get(r.start,{}).get("thermal_temperature_mapping_status")))}
     if enabled:
         out["fireplace"]=fireplace.metadata()
         out["validation_kind"]="CONDITIONAL_HINDCAST_ASSUMED_FIREPLACE_SCHEDULE"
@@ -344,6 +410,24 @@ def evaluate(raw, radiation, end, days, minute_heat=None, *, fireplace=None):
     if cut<len(rows):out["holdout_from_utc"]=rows[cut].start.isoformat()
     if cut < MIN_TRAIN or len(rows)-cut < 2*96+2:
         return out
+    # Diagnostic only: a plateau is valid; correlation is not causal solar gain.
+    increments=[abs(rows[i+1].room-rows[i].room) for i in range(cut-1)
+                if rows[i].room is not None and rows[i+1].room is not None]
+    changed=[v for v in increments if v>1e-8]
+    lags=(0,2,4,8)
+    stamps=[i for i in range(max(lags),cut-1)
+            if rows[i].room is not None and rows[i+1].room is not None
+            and all(type(values[i-lag]) in (int,float) and isfinite(values[i-lag]) for lag in lags)]
+    dy=np.array([(rows[i+1].room-rows[i].room)/DT for i in stamps])
+    lag_diagnostics=[]
+    for lag in lags:
+        v=np.array([values[i-lag] for i in stamps])
+        corr=float(np.corrcoef(v,dy)[0,1]) if len(v)>1 and np.std(v)>1e-8 and np.std(dy)>1e-8 else None
+        lag_diagnostics.append({"delay_h":lag*DT,"correlation":corr,"pairs":len(stamps)})
+    out["measurement_diagnostics"]={"training_room_pairs":len(increments),"unchanged_room_pairs":len(increments)-len(changed),
+        "smallest_nonzero_room_change_c":min(changed) if changed else None,
+        "median_nonzero_room_change_c":float(np.median(changed)) if changed else None,
+        "solar_lag_association":lag_diagnostics,"interpretation":"TRAINING_ONLY_UNADJUSTED_ASSOCIATION_NOT_CAUSAL"}
     # Candidates can have different warm-up lengths. Compare training errors
     # on exactly the same eligible pairs, not on easier/different samples.
     candidates=[]

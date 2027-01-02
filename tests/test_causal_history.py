@@ -39,6 +39,24 @@ class CausalHistoryTests(TestCase):
         self.assertIsNotNone(_context(obs,ORIGIN,DECISION))
         current,_=h.rows(SWITCH+SLOT,current=True)
         self.assertTrue(all(normalize(r).quarter.outdoor_c==-4 for r in current))
+    def test_thermal_mapping_per_quarter_old_new_and_unknown(self):
+        from ems_gpt_hp.causal_history import thermal_temperature_rows
+        from ems_gpt_hp.shared_temperature import ESTIMATED_SOURCE
+        previous=SWITCH-2*SLOT; gap=SWITCH-SLOT; new=SWITCH
+        mappings=parse_mappings([mapped(START,SWITCH-SLOT/2,SWITCH+SLOT,OLD,"AUDITED_CONFIG_V1"),
+                                 mapped(SWITCH,None,SWITCH,NEW,"CONFIG_OBSERVED_V1")])
+        stamps=[previous,gap,new,new+SLOT]
+        canonical={ROOM:{t:(21.,t+SLOT,SOURCE) for t in stamps},
+                   OLD:{t:(-3.,t+SLOT,SOURCE) for t in stamps},
+                   NEW:{t:(-8.,t+SLOT,SOURCE) for t in stamps}}
+        canonical[NEW][new+SLOT]=(-9.,new+2*SLOT,ESTIMATED_SOURCE)
+        result=thermal_temperature_rows([{"slot_start_utc":t} for t in stamps],mappings,canonical,START)
+        self.assertEqual(result[previous]["outdoor"][0],-3.)
+        self.assertNotIn(gap,result)
+        self.assertEqual(result[new]["outdoor"][0],-8.)
+        self.assertNotIn("outdoor",result[new+SLOT])
+        self.assertEqual(result[previous]["outdoor"][3],OLD)
+
     def test_95_pairs_stays_ineligible(self):
         del self.canonical[OLD][self.times[0]]
         rows,_=self.view().rows(DECISION)

@@ -939,3 +939,17 @@ Czas publikacji temperatury i margines jednej minuty pozostają obowiązujące.
 Archiwum poprzednich emisji jest niezmienne. Wyniki kwalifikacji i metadane
 źródła są dostępne w kolejnych rzeczywistych raportach shadow, nie jako
 sztucznie antydatowane emisje. Progi i sterowanie bez zmian.
+
+
+### Kalibracja fizycznie ograniczona (0.5.50)
+Dopasowanie domu minimalizuje błąd na identycznych parach uczących wewnątrz
+dotychczasowych granic fizycznych. Granice współczynników względem odwrotności
+pojemności są liniowe; mały solver QR enumeruje ściany zbioru dopuszczalnego,
+bez nowych zależności i bez prostego obcinania parametrów. Raport porównuje
+błąd uczący przed i po ograniczeniu oraz aktywne granice; nigdy nie publikuje
+odrzuconych parametrów. Walidacja 6/12/24 h pozostaje bez zmian.
+Diagnostyka niezmiennej temperatury i korelacji opóźnień promieniowania
+0/0,5/1/2 h używa wyłącznie próby uczącej i nie służy do automatycznej
+zmiany opóźnienia słonecznego. Wspólne temperatury domu i garażu są
+odczytywane według wersji źródła obowiązującej przez pełny kwadrans; luki i
+estymacje nie są zastępowane aktualnym czujnikiem.

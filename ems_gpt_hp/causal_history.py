@@ -66,6 +66,26 @@ def mapping_at(mappings,cutoff):
         if older.end is not None and older.end>cutoff:return None
     return m
 
+
+def thermal_temperature_rows(rows,mappings,canonical,cutover):
+    """Use the source active throughout each measured quarter, not today's sensor.
+    A transition or undocumented interval is missing; no interpolation or as-of
+    forecast rule is needed for retrospective observations.
+    """
+    from .shared_temperature import SOURCE
+    result={}
+    for row in rows:
+        t=aware(row["slot_start_utc"])
+        if t<cutover:continue
+        m=mapping_at(mappings,t)
+        last=mapping_at(mappings,t+SLOT-timedelta(microseconds=1))
+        if m is None or m!=last:continue
+        for role,eid in (("room",m.room),("outdoor",m.outdoor)):
+            rec=canonical.get(eid,{}).get(t)
+            if rec is not None and rec[2]==SOURCE and validated(rec[0],role) is not None:
+                result.setdefault(t,{})[role]=(*rec,eid)
+    return result
+
 class CausalHistory:
     def __init__(self,live,seed,recovered,canonical,mappings,shared_from,current,*,mapping_status="AVAILABLE"):
         self.sources=(live,seed,recovered)

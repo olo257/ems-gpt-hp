@@ -159,7 +159,7 @@ class GarageWorker:
         base={**reference_metadata(),"checked_at_utc":at.isoformat()}
         try:
             site=site_key(self.opts.weather);fireplace=self.opts.fireplace
-            scope=sha256(dump([site,settings.scope,sorted(self.opts.entities.items()),
+            scope=sha256(dump([site,settings.scope,"HISTORICAL_TEMPERATURE_V1",sorted(self.opts.entities.items()),
                 self.opts.shared_temperature_from.isoformat() if self.opts.shared_temperature_from is not None else None,
                 reference_metadata(),fireplace.metadata() if fireplace.enabled else None]).encode()).hexdigest()
             if scope!=self.reference_scope:
@@ -173,7 +173,7 @@ class GarageWorker:
             if due and end>start:
                 self.reference_attempt=at
                 days=max(1,ceil((end-start)/timedelta(days=1)))
-                raw=self.history.quarters(end,days)
+                raw=self.history.quarters(end,days,historical_temperature=True)
                 rad=self.thermal.radiation(site,start,end)
                 radiation={t:(v,sha256(dump([secs,digest]).encode()).hexdigest()) for t,(v,secs,digest) in rad.items()}
                 heat=self.thermal.minute_circuit(start,end)
@@ -195,7 +195,7 @@ class GarageWorker:
         try:
             start=max(REFERENCE_FROM,settings.from_utc,end-PREVIEW_LOOKBACK)
             if end<=start:return {"state":"INSUFFICIENT_PREVIEW_HISTORY","points":[],"checked_at_utc":at.isoformat()}
-            raw=self.history.quarters(end,max(1,ceil((end-start)/timedelta(days=1))))
+            raw=self.history.quarters(end,max(1,ceil((end-start)/timedelta(days=1))),historical_temperature=True)
             rad=self.thermal.radiation(site,start,end)
             radiation={t:(v,digest) for t,(v,_,digest) in rad.items()}
             heat=self.thermal.minute_circuit(start,end)
@@ -250,7 +250,7 @@ class GarageWorker:
         if thermal_end<=settings.from_utc:return
         try:
             site=site_key(self.opts.weather);fireplace=self.opts.fireplace
-            scope=sha256(dump([site,settings.scope,sorted(self.opts.entities.items()),
+            scope=sha256(dump([site,settings.scope,"HISTORICAL_TEMPERATURE_V1",sorted(self.opts.entities.items()),
                 self.opts.shared_temperature_from.isoformat() if self.opts.shared_temperature_from is not None else None,
                 TWO_ZONE_CONTRACT,fireplace.metadata() if fireplace.enabled else None]).encode()).hexdigest()
             latest=self.thermal.latest(scope,contract=TWO_ZONE_CONTRACT)
@@ -260,7 +260,7 @@ class GarageWorker:
             if (due or probe) and (self.last_attempt is None or at-self.last_attempt>=timedelta(minutes=15)):
                 self.last_probe=at
                 model_start=max(settings.from_utc,thermal_end-timedelta(days=self.opts.history_days))
-                raw=self.history.quarters(thermal_end,self.opts.history_days)
+                raw=self.history.quarters(thermal_end,self.opts.history_days,historical_temperature=True)
                 rad=self.thermal.radiation(site,model_start,thermal_end)
                 radiation={t:(v,sha256(dump([secs,digest]).encode()).hexdigest()) for t,(v,secs,digest) in rad.items()}
                 heat=self.thermal.minute_circuit(model_start,thermal_end)

@@ -89,14 +89,16 @@ class RetryContext(unittest.TestCase):
         self.assertEqual(q["zero_co_slots"],1)
 
 class ThermalDiagnostic(unittest.TestCase):
-    def test_out_of_bounds_fit_stays_rejected_with_distance(self):
+    def test_out_of_bounds_fit_is_reoptimized_with_distance(self):
         import numpy as np
         from ems_gpt_hp.thermal_calibration import _fit
         x=np.random.default_rng(42).normal(size=(80,5))
         y=x@np.array([-.02,.001,.1,.2,.1])
         reasons={};details={}
-        self.assertIsNone(_fit(list(zip(x,y)),.5,reasons,details))
-        self.assertIn("BELOW_MIN_LOSS_KW_K",reasons)
+        fit=_fit(list(zip(x,y)),.5,reasons,details)
+        self.assertIsNotNone(fit)
+        self.assertAlmostEqual(fit[1]["loss_kw_k"],.005)
+        self.assertEqual(details["fit_method"],"PHYSICAL_CONSTRAINED_LS")
         self.assertEqual(details["rank"],5)
         v=details["bound_violations"]["loss_kw_k"]
         self.assertAlmostEqual(v["distance_outside"],.205)

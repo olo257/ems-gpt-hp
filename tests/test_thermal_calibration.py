@@ -104,6 +104,32 @@ class TestThermalModel(unittest.TestCase):
                 self.assertFalse(r['actuation'])
                 self.assertEqual(r['thresholds'],dict(training_pairs=672,blocks_per_horizon=2,rmse_c=.5,max_abs_c=1.5,minimum_improvement_pct=10.))
 
+    def test_constrained_refit_beats_naive_clipping_and_preserves_bounds(self):
+        import numpy as np
+        from ems_gpt_hp.thermal_calibration import _fit
+        rng=np.random.default_rng(42)
+        x=rng.normal(size=(800,6));x[:,2]+=.7*x[:,3]
+        coeff=np.array([.02,.0001,-.15,.2,.125,.1])
+        y=x@coeff
+        clipped=coeff.copy();clipped[2]=0
+        details={}
+        err,p,_=_fit(list(zip(x,y)),.5,details=details)
+        self.assertLess(err,np.mean((x@clipped-y)**2))
+        self.assertAlmostEqual(p["solar_gain_kw_per_kwm2"],0.)
+        self.assertGreaterEqual(p["fireplace_gain_kw"],0)
+        self.assertGreaterEqual(p["room_capacity_kwh_k"],.5)
+        self.assertLessEqual(p["room_capacity_kwh_k"],200.)
+        self.assertEqual(details["fit_method"],"PHYSICAL_CONSTRAINED_LS")
+        self.assertGreater(details["constrained_training_rmse_c_per_h"],details["unconstrained_training_rmse_c_per_h"])
+        self.assertIn("solar_gain_kw_per_kwm2",details["active_bounds"])
+
+    def test_measurement_diagnostics_never_uses_holdout(self):
+        raw=[dict(r) for r in self.raw];cut=int(len(raw)*.8)
+        before=evaluate(raw,self.rad,self.end,40)
+        for r in raw[cut:]:r["room"]+=1
+        after=evaluate(raw,self.rad,self.end,40)
+        self.assertEqual(before["measurement_diagnostics"],after["measurement_diagnostics"])
+
     def test_missing_input_excludes_long_warmups_without_relaxing_threshold(self):
         raw=[dict(r) for r in self.raw]
         for i in range(0,int(len(raw)*.8),32):

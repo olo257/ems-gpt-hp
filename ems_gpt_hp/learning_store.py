@@ -614,7 +614,7 @@ class Store:
                     missing_quarters=96-len(covered),schema_available=history is not None,
                     shared_quarters=len(shared),shared_outdoor_quarters=len(outdoor),shared_status=self.temperature_status)
 
-    def quarters(self,end,days):
+    def quarters(self,end,days,*,historical_temperature=False):
         if not 1<=days<=90:raise ValueError("history range")
         start=aware(end)-timedelta(days=days)
         with self.connection() as conn,conn.cursor() as cur:
@@ -627,12 +627,26 @@ class Store:
             if self.room_entity is None:return merged
             backfill=self._room_history(cur,start,end,15) or []
             merged=augment_room_history(merged,live,seed,backfill,"slot_start_utc")
-            if self.shared_from is not None:merged=overlay_quarters(merged,self._shared_rows(cur,start,end),self.shared_from)
+            if self.shared_from is not None:
+                if historical_temperature:
+                    from .causal_history import thermal_temperature_rows
+                    mappings,canonical,status=self._temperature_registry(cur,start,end)
+                    mapped=thermal_temperature_rows(merged,mappings,canonical,self.shared_from)
+                    merged=overlay_quarters(merged,mapped,self.shared_from)
+                    for row in merged:
+                        t=aware(row["slot_start_utc"])
+                        if t>=self.shared_from:
+                            evidence=mapped.get(t,{})
+                            row["thermal_temperature_mapping_status"]=("NO_MAPPED_MEASUREMENTS" if status=="AVAILABLE" else status) if not evidence else "MAPPED"
+                            for k in ("room","outdoor"):
+                                rec=evidence.get(k)
+                                row[k+"_entity_id"]=rec[3] if rec else None
+                else:merged=overlay_quarters(merged,self._shared_rows(cur,start,end),self.shared_from)
             return merged
 
     def causal_forecast_history(self,end,days):
         """Read all versions once; resolve historical inputs as of each decision."""
-        from .causal_history import CausalHistory, MAPPING_TABLE, parse_mappings
+        from .causal_history import CausalHistory
         if not 1<=days<=90:raise ValueError("history range")
         start=aware(end)-timedelta(days=days)
         with self.connection() as conn,conn.cursor() as cur:
@@ -640,36 +654,43 @@ class Store:
             live=list(cur.fetchall())
             seed=self._history(cur,"history_15","slot_start_utc",start,end,QUARTER_SOURCES)
             recovered=self._history(cur,"history_15_recovery","slot_start_utc",start,end,QUARTER_SOURCES)
-            mappings=[];canonical={};status="LEGACY"
+            mappings,canonical,status=self._temperature_registry(cur,start,end)
             current=(self.room_entity,self.outdoor_entity)
-            if self.shared_from is not None:
-                try:
-                    cur.execute("SELECT effective_from_utc,effective_until_utc,room_entity_id,outdoor_entity_id,recorded_at_utc,source,evidence FROM "+MAPPING_TABLE+
-                                " WHERE effective_from_utc<%s ORDER BY effective_from_utc",(sqltime(aware(end)+SLOT),))
-                    mappings=parse_mappings(cur.fetchall())
-                    status="AVAILABLE" if mappings else "EMPTY"
-                except ValueError:
-                    status="INVALID"
-                except Exception as exc:
-                    if not exc.args or exc.args[0] not in ROOM_SCHEMA_ERRORS+(1054,):raise
-                    status="UNAVAILABLE"
-                ids=sorted(set(current)|{eid for m in mappings for eid in (m.room,m.outdoor)})
-                marks=",".join(["%s"]*len(ids))
-                try:
-                    cur.execute("SELECT entity_id,slot_start_utc,temperature_c,recorded_at_utc,source FROM "+TEMPERATURE_TABLE+
-                                " WHERE entity_id IN ("+marks+") AND source IN (%s,%s) AND slot_start_utc >=%s AND slot_start_utc <%s",
-                                (*ids,TEMPERATURE_SOURCE,ESTIMATED_SOURCE,sqltime(max(start,self.shared_from)),sqltime(end)))
-                    for r in cur.fetchall():
-                        t=aware(r["slot_start_utc"]);published=aware(r["recorded_at_utc"])
-                        value=temperature_value(r["temperature_c"],"outdoor")
-                        if (r["entity_id"] in ids and value is not None and t==quarter_at(t)
-                            and max(start,self.shared_from)<=t<aware(end) and published>=t+SLOT
-                            and r["source"] in (TEMPERATURE_SOURCE,ESTIMATED_SOURCE)):
-                            canonical.setdefault(r["entity_id"],{})[t]=(value,published,r["source"])
-                except Exception as exc:
-                    if not exc.args or exc.args[0] not in ROOM_SCHEMA_ERRORS+(1054,):raise
-                    status="TEMPERATURE_UNAVAILABLE"
             return CausalHistory(live,seed,recovered,canonical,mappings,self.shared_from,current,mapping_status=status)
+
+    def _temperature_registry(self,cur,start,end):
+        """One shared read path for causal forecasting and retrospective thermal calibration."""
+        from .causal_history import MAPPING_TABLE, parse_mappings
+        mappings=[];canonical={};status="LEGACY"
+        current=(self.room_entity,self.outdoor_entity)
+        if self.shared_from is not None:
+            try:
+                cur.execute("SELECT effective_from_utc,effective_until_utc,room_entity_id,outdoor_entity_id,recorded_at_utc,source,evidence FROM "+MAPPING_TABLE+
+                            " WHERE effective_from_utc<%s ORDER BY effective_from_utc",(sqltime(aware(end)+SLOT),))
+                mappings=parse_mappings(cur.fetchall())
+                status="AVAILABLE" if mappings else "EMPTY"
+            except ValueError:
+                status="INVALID"
+            except Exception as exc:
+                if not exc.args or exc.args[0] not in ROOM_SCHEMA_ERRORS+(1054,):raise
+                status="UNAVAILABLE"
+            ids=sorted(set(current)|{eid for m in mappings for eid in (m.room,m.outdoor)})
+            marks=",".join(["%s"]*len(ids))
+            try:
+                cur.execute("SELECT entity_id,slot_start_utc,temperature_c,recorded_at_utc,source FROM "+TEMPERATURE_TABLE+
+                            " WHERE entity_id IN ("+marks+") AND source IN (%s,%s) AND slot_start_utc >=%s AND slot_start_utc <%s",
+                            (*ids,TEMPERATURE_SOURCE,ESTIMATED_SOURCE,sqltime(max(start,self.shared_from)),sqltime(end)))
+                for r in cur.fetchall():
+                    t=aware(r["slot_start_utc"]);published=aware(r["recorded_at_utc"])
+                    value=temperature_value(r["temperature_c"],"outdoor")
+                    if (r["entity_id"] in ids and value is not None and t==quarter_at(t)
+                        and max(start,self.shared_from)<=t<aware(end) and published>=t+SLOT
+                        and r["source"] in (TEMPERATURE_SOURCE,ESTIMATED_SOURCE)):
+                        canonical.setdefault(r["entity_id"],{})[t]=(value,published,r["source"])
+            except Exception as exc:
+                if not exc.args or exc.args[0] not in ROOM_SCHEMA_ERRORS+(1054,):raise
+                status="TEMPERATURE_UNAVAILABLE"
+        return mappings,canonical,status
 
     def forecast_quarters(self,end,days):
         """Read the three original sources without room/physical quality gating."""
