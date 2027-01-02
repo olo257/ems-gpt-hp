@@ -1,3 +1,8 @@
+## 0.5.48
+
+- Kwalifikacja B, C i C+ przegląda wszystkie zapisane decyzje, ponawia wybór w oknie ±3 h i liczy rzeczywiste unikalne dni UTC. Każdy model wybiera pierwszą przyczynowo dopuszczalną emisję, z przypisanym snapshotem pogody i zakończonym horyzontem 48 h.
+- Dzienny audyt kwalifikacji w Prognozie: liczba emisji, dojrzałych kandydatów, etykiety, wybrana decyzja i przyczyny odrzucenia. Bez zmiany progów, SQL, kalibracji, archiwalnych emisji ani sterowania (shadow).
+
 ## 0.5.47
 
 - Wszystkie wyzwalacze prognozy A przy aktywnej wspólnej temperaturze Core czekają na 96/96 par i przyczynową dostępność ostatniej zamkniętej pary (istniejący margines zapisu 1 min). Brak danych nie uruchamia pełnego dopasowania ani nie tworzy odrzuconej emisji. Ponowienie co minutę, bez emisji dla przedawnionego origin.

@@ -391,6 +391,10 @@
           <div><dt>Pary prognoza–pomiar: C i C+</dt><dd id="modulationPairs">—</dd></div>
           <div><dt>MAE C dopasowany / C+ (kWh/15 min)</dt><dd id="modulationMae">—</dd></div>
         </dl>
+        <h3>Kwalifikacja danych B, C i C+ według dni UTC</h3>
+        <p id="qualificationStatus" role="status">Oczekiwanie na audyt.</p>
+        <div class="analysis-table-wrap" tabindex="0"><table class="analysis-table"><thead><tr><th>Dzień UTC</th><th>Emisje / ±3 h / dojrzałe</th><th>B · etykiety, emisja → decyzja</th><th>C · etykiety, emisja → decyzja</th><th>C+ · etykiety, emisja → decyzja</th><th>Odrzucone próby</th></tr></thead><tbody id="qualificationRows"></tbody></table></div>
+        <p class="footnote">Jedna zakwalifikowana emisja na rzeczywisty dzień UTC dla każdego modelu; czasy emisji i decyzji pokazano lokalnie. Brak danych nie jest zerem. Liczby etykiet mogą obejmować nakładające się horyzonty; progi uczenia i walidacji pozostają bez zmian.</p>
         <p class="footnote">MAE — średni błąd bezwzględny EE w jednym kwadransie. B dopasowany i C dopasowany to modele odniesienia uczone na tej samej próbie co odpowiedni model rozszerzony. Porównania tylko z późniejszymi pomiarami; okna emisji mogą się nakładać, więc liczniki par nie są liczbą unikalnych kwadransów. Brak danych nie jest zerem. Bez sterowania.</p>
       </article>
       <article class="card">
