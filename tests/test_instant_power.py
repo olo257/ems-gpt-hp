@@ -93,6 +93,19 @@ class InstantPowerTests(TestCase):
         r=house_observation(rows,mapping,garage,instant_power(rows,mapping,T),T)
         self.assertIsNone(r['garage_c']);self.assertIsNone(r['losses']['home_loss_kw']);self.assertIsNone(r['losses']['exchange_kw'])
 
+    def test_outdoor_humidity_wind_valid_zero_missing_and_invalid(self):
+        mapping={**MAPPING,"rh":"sensor.outdoor_rh","wind":"sensor.wind"}
+        for humidity,unit,wind,wind_unit,expected in [
+            (80,"%",10,"km/h",(80,10)),(0,"%",0,"km/h",(0,0)),
+            (100,"%",5,"km/h",(100,5)),(101,"%",-1,"km/h",(None,None)),
+            ("unavailable","%",10,"m/s",(None,None)),(80,"°C","unknown","km/h",(None,None))]:
+            rows=fixture()+[row(mapping["rh"],humidity,unit,T-timedelta(days=5)),
+                            row(mapping["wind"],wind,wind_unit)]
+            r=house_observation(rows,mapping,"sensor.garage",instant_power(rows,mapping,T),T)
+            self.assertEqual((r["outdoor_rh_pct"],r["wind_kmh"]),expected)
+        r=house_observation([],mapping,"sensor.garage",instant_power([],mapping,T),T)
+        self.assertIsNone(r["outdoor_rh_pct"]);self.assertIsNone(r["wind_kmh"])
+
     def test_house_room_circuit_separation(self):
         for mode,expected in [('HEAT',3),('DHW',0),('COOL',-1.8),('DEFROST',0)]:
             rows=fixture(mode);r=house_observation(rows,MAPPING,'sensor.garage',instant_power(rows,MAPPING,T),T)

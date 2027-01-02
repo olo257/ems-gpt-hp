@@ -116,6 +116,7 @@ def house_observation(states,mapping,garage_entity,instant,at):
     garage=reading(garage_entity,'°C',-30,55)
     outdoor=reading(mapping.get('outdoor'),'°C',-50,55)
     wind=reading(mapping.get('wind'),'km/h',0,150)
+    rh=reading(mapping.get('rh'),'%',0,100)
     mode=instant['mode'];thermal=instant['thermal_kw'];source=instant['thermal_source']
     # Only the room circuit. DHW and tank-sourced defrost are not CO.
     if mode=='HEAT':circuit=thermal
@@ -124,7 +125,7 @@ def house_observation(states,mapping,garage_entity,instant,at):
     elif mode in ('DHW','IDLE') or (mode=='DEFROST' and instant['defrost_heat_source']=='CWU'):
         circuit=0.;source='CONFIRMED_NO_ROOM_CIRCUIT'
     else:circuit=None
-    return {'checked_at_utc':at,'home_c':home,'garage_c':garage,'outdoor_c':outdoor,'wind_kmh':wind,
+    return {'checked_at_utc':at,'home_c':home,'garage_c':garage,'outdoor_c':outdoor,'wind_kmh':wind,'outdoor_rh_pct':rh,
             'circuit_kw':circuit,'circuit_source':source if circuit is not None else None,
             'losses':reference_losses(home,garage,outdoor,wind)}
 
