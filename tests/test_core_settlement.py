@@ -111,6 +111,78 @@ class RecoveredEconomicTests(unittest.TestCase):
         self.assertIsNone(s[-1]["grid_power_w"])
 
 
+class RecoveryQueueTests(unittest.TestCase):
+    def setup_queue(self):
+        h,s,p,trace=fixture();stamp=h["slot_start_utc"].replace(tzinfo=timezone.utc)
+        at=[stamp+timedelta(hours=2)];status=Status();st=Mock()
+        st.candidates.return_value=[];st.summary.return_value={};st.coverage_stamps.return_value=({stamp},set())
+        st.trace_for.return_value=trace;st.read_slot.return_value=(s[:-1],p)
+        st.read_recorder_slot.return_value=[recorder_row(h,14)]
+        st.recovery_index.return_value={stamp:(1,stamp+timedelta(hours=1))}
+        st.headers_for.return_value=[h]
+        w=SettlementWorker(True,st,status,threading.Event(),clock=lambda:at[0])
+        w.cursor=stamp-Q  # chronological scan already passed the missing quarter
+        w.reason_slots[stamp]=("MINUTE_COVERAGE","14")
+        return h,s,p,trace,stamp,at,status,st,w
+
+    def test_priority_and_restart_from_durable_recorder_without_cursor(self):
+        h,s,p,t,stamp,at,status,st,w=self.setup_queue()
+        w.tick()
+        self.assertEqual(st.archive.call_args.args[0]["quality"],"RECOVERED")
+        self.assertEqual(status.get()["core_settlement"]["recovery_queue"]["attempted_slots"],1)
+        self.assertIsNone(w.cursor)
+        w2=SettlementWorker(True,st,Status(),threading.Event(),clock=lambda:at[0])
+        st.archive.reset_mock();w2.tick();st.archive.assert_called_once()
+
+    def test_same_evidence_cooldown_new_recorder_bypasses(self):
+        h,s,p,t,stamp,at,status,st,w=self.setup_queue()
+        st.read_slot.return_value=(s[:-2],p);w.tick();st.archive.assert_not_called()
+        self.assertEqual(w.reason_slots[stamp][0],"MINUTE_COVERAGE")
+        st.headers_for.reset_mock();at[0]+=timedelta(minutes=1);w.tick();st.headers_for.assert_not_called()
+        st.recovery_index.return_value={stamp:(2,at[0])}
+        st.read_recorder_slot.return_value=[recorder_row(h,13),recorder_row(h,14)]
+        at[0]+=timedelta(minutes=1);w.tick();st.archive.assert_called_once()
+        self.assertEqual(st.archive.call_args.args[0]["recovered_minutes"],2)
+
+    def test_permanent_not_priority_and_forecast_audit_retains_gate(self):
+        h,s,p,t,stamp,at,status,st,w=self.setup_queue()
+        w.reason_slots[stamp]=("FORECAST_CHANGED",("forecast_load_kwh",))
+        h["forecast_load_kwh"]+=.1
+        w.tick();st.archive.assert_not_called()
+        report=status.get()["core_settlement"]
+        self.assertEqual(report["coverage_168h"]["permanent_rejected_slots"],1)
+        self.assertEqual(report["coverage_168h"]["temporary_rejected_slots"],0)
+        self.assertEqual(report["forecast_audit"]["checked_slots"],1)
+        self.assertAlmostEqual(report["forecast_audit"]["max_abs_delta_kwh"]["forecast_load_kwh"],.1)
+        st.headers_for.reset_mock();at[0]+=timedelta(minutes=1);w.tick();st.headers_for.assert_not_called()
+        self.assertIn(stamp,st.candidates.call_args_list[-2].kwargs["exclude"])
+
+    def test_optional_index_failure_no_live_block(self):
+        h,s,p,t,stamp,at,status,st,w=self.setup_queue()
+        st.recovery_index.side_effect=RuntimeError("optional index down")
+        st.candidates.return_value=[h];st.read_slot.return_value=(s,p)
+        w.tick();st.archive.assert_called_once()
+        self.assertEqual(status.get()["core_settlement"]["recovery_queue"]["state"],"UNAVAILABLE")
+        self.assertNotIn("quality",st.archive.call_args.args[0])
+
+    def test_recovered_cost_and_latency_only_from_recovered_minutes(self):
+        from ems_gpt_hp.core_settlement import recovered_economics
+        from test_core_settlement_analysis import archived
+        from ems_gpt_hp.core_settlement_analysis import read_metric
+        h,s,p,t=fixture();stamp=h["slot_start_utc"].replace(tzinfo=timezone.utc)
+        row=recorder_row(h,14);e=reconcile(h,s[:-1],p,t,recorder=[row])
+        at=row["recovered_at_utc"]+timedelta(seconds=30)
+        r=recovered_economics(e,at)
+        self.assertAlmostEqual(r["recovered_export_kwh"],.01)
+        self.assertAlmostEqual(r["recovered_net_pln"],-.01*e["sell_pln_kwh"])
+        self.assertEqual(r["recovered_latency_seconds"],30)
+        a=archived(e,stamp);a["archived_at_utc"]=at
+        self.assertEqual(read_metric(a)["recovered_latency_seconds"],30)
+        summary=summarize([e],stamp,stamp+Q,archived_times=[at])
+        self.assertAlmostEqual(summary["recovered_net_pln"],r["recovered_net_pln"])
+        self.assertEqual(summary["recovered_latency_max_seconds"],30)
+
+
 class SettlementTests(unittest.TestCase):
     def test_partial_original_minute_still_rejected(self):
         h,s,ppd,trace=fixture()

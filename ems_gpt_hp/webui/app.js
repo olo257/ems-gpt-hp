@@ -336,6 +336,8 @@ function renderAnalysis(a){
   put("analysisCoveragePct",fmt(a.coverage_pct,1,"%"));
   put("analysisCosts",pair(a.observed_net_pln,a.planned_net_pln,3));
   put("analysisQuality",fmt(a.live_slots,0)+" LIVE · "+fmt(a.recovered_slots,0)+" RECOVERED · "+fmt(a.recovered_minutes,0)+" min");
+  put("analysisRecoveredCosts",fmt(a.recovered_purchase_pln,4)+" / "+fmt(a.recovered_export_revenue_pln,4)+" / "+fmt(a.recovered_net_pln,4));
+  put("analysisRecoveryLatency",fmt(a.recovered_latency_mean_seconds,0,"s")+" / "+fmt(a.recovered_latency_max_seconds,0,"s")+" · n="+fmt(a.recovered_latency_samples,0));
   put("analysisDelta",fmt(a.net_delta_pln,3));
   put("analysisHP",fmt(a.conditioning_actual_kwh,2));
   put("analysisPeriod",a.window_start_utc?date(a.window_start_utc)+" – "+date(a.window_end_utc)+" · raport "+date(a.checked_at_utc)+" · "+fmt(a.elapsed_ms,0,"ms"):"—");
@@ -650,7 +652,12 @@ function renderStatus(s){
   put("settlementReasons",Object.entries(se.reasons||{}).map(([k,v])=>k+": "+v).join(" · ")||"—");
   put("settlementReasons168",Number.isInteger(se.rejection_unique_slots)?se.rejection_unique_slots+" · "+(Object.entries(se.rejection_reasons||{}).map(([k,v])=>k+": "+v).join(" · ")||"brak odrzuceń"):"—");
   put("settlementForecastFields",Object.entries(se.forecast_changed_fields||{}).map(([k,v])=>k+": "+v).join(" · ")||"—");
-  const sc=se.coverage_168h;
+  const sc=se.coverage_168h,rq=se.recovery_queue||{},fa=se.forecast_audit||{};
+  put("settlementRecoveryQueue",rq.state==="OK"?fmt(rq.due_slots,0)+" gotowe do ponownej próby · "+fmt(rq.waiting_slots,0)+" wymagających uzupełnienia / weryfikacji":"—");
+  put("settlementRejectedKinds",fmt(sc?.permanent_rejected_slots,0)+" / "+fmt(sc?.temporary_rejected_slots,0));
+  put("settlementForecastAudit",fmt(fa.checked_slots,0)+" / "+fmt(fa.rejected_slots,0)+" · "+(Object.entries(fa.max_abs_delta_kwh||{}).map(([k,v])=>k+": "+fmt(v,5,"kWh")).join(" · ")||"—"));
+  put("settlementRecoveredCosts",fmt(se.recovered_purchase_pln,4)+" / "+fmt(se.recovered_export_revenue_pln,4)+" / "+fmt(se.recovered_net_pln,4));
+  put("settlementRecoveryLatency",fmt(se.recovered_latency_mean_seconds,0,"s")+" / "+fmt(se.recovered_latency_max_seconds,0,"s")+" · n="+fmt(se.recovered_latency_samples,0));
   put("analysisSourceCoverage",sc?fmt(sc.archived_slots,0)+" / "+fmt(sc.expected_slots,0):"—");
   put("analysisMissingHeaders",fmt(sc?.source_header_missing_slots,0));
   put("analysisPending",fmt(sc?.pending_slots,0));

@@ -10,7 +10,7 @@ import time
 
 from .core_replay_archive import _strict_json
 from .core_settlement import (
-    ARCHIVE, CONTRACT, LAG, settlement_supported, MONEY_METHOD, RECOVERED_METHOD, economic_quality, PROCESSES, Q, Missing, digest, need, number, same,
+    ARCHIVE, CONTRACT, LAG, settlement_supported, MONEY_METHOD, RECOVERED_METHOD, economic_quality, recovered_economics, recovered_totals, PROCESSES, Q, Missing, digest, need, number, same,
 )
 from .learning_store import Store
 from .weather_shadow import now, sql, utc, read_utc
@@ -98,7 +98,8 @@ def read_metric(row):
             process["observed"] is None,
             process["effective"] == "OFF" and process["observed"] == "RUNNING",
         )
-    return dict(stamp=s, core_version=e["core_version"], quality=quality, recovered_minutes=recovered_minutes, observed_net_pln=observed_net,
+    return dict(stamp=s, core_version=e["core_version"], quality=quality, recovered_minutes=recovered_minutes,
+                **recovered_economics(e,row.get("archived_at_utc")), observed_net_pln=observed_net,
                 planned_net_pln=planned_net, import_delta_pln=import_delta,
                 export_effect_pln=export_effect, net_delta_pln=import_delta + export_effect,
                 observed_import_kwh=imp, observed_export_kwh=exp,
@@ -146,7 +147,7 @@ def totals(rows):
     if not rows:
         return {}
     out = {k: fsum(r[k] for r in rows) for k in SUM_FIELDS}
-    return dict(out, conditioning_error=paired_error(rows, "conditioning"),
+    return dict(out, **recovered_totals(rows), conditioning_error=paired_error(rows, "conditioning"),
                 pv_error=paired_error(rows, "pv"),
                 soc_end_mae_pct=fsum(abs(r["soc_end_error_pct"]) for r in rows) / len(rows),
                 soc_end_bias_pct=fsum(r["soc_end_error_pct"] for r in rows) / len(rows),
@@ -198,7 +199,7 @@ class SettlementAnalysisStore(Store):
             # Primary-key pagination. Do not select arbitrarily large JSON blobs.
             while True:
                 budget()
-                c.execute(f"""SELECT slot_start_utc,slot_id,plan_run_id,ppd_run_id,attempt_id,evidence_sha256,
+                c.execute(f"""SELECT slot_start_utc,slot_id,plan_run_id,ppd_run_id,attempt_id,evidence_sha256,archived_at_utc,
                     CASE WHEN OCTET_LENGTH(evidence_json)<=%s THEN evidence_json ELSE NULL END AS evidence_json
                     FROM {ARCHIVE} WHERE slot_start_utc>=%s AND slot_start_utc<%s
                     AND slot_start_utc>%s ORDER BY slot_start_utc LIMIT %s""",
