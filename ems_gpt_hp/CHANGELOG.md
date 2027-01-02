@@ -1,3 +1,8 @@
+## 0.5.61
+
+- Kalibracja czterostrefowa może ponowić próbę po odzyskaniu co najmniej 24 kompletnych kwadransów we wspólnej części okna pomiarów. Uwzględnia temperatury, irradiancję i udokumentowaną moc obiegu CO.
+- Kontrola odzysku działa najwyżej raz na godzinę pomiędzy zaplanowanymi przebiegami. Zachowano progi akceptacji, archiwum SQL i tryb shadow.
+
 ## 0.5.59
 
 - Wycofano aktywne kalibracje jedno- i dwustrefowe, podgląd referencyjny V2 i dawny pilot domu. Dom i Uczenie pokazują wyłącznie model czterostrefowy; modele A/B/C/C+ pozostają bez zmian.
