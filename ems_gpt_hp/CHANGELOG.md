@@ -1,3 +1,8 @@
+## 0.5.63
+
+- Ekonomika publikuje raport po pierwszym zakończonym cyklu kolektora dla nowego kwadransa. Kwoty, pokrycie i diagnostyka korzystają z jednego odczytu archiwum.
+- Procesy PPD mają stałą kolejność i polskie nazwy. Schemat Dom używa etykiety Podłoga.
+
 ## 0.5.62
 
 - Rozliczenia shadow stosują odstęp 15 minut dla tej samej sygnatury Recorder w kolejce priorytetowej, ostatnim zamkniętym kwadransie i przeglądzie historii. Nowe dowody są kwalifikowane w najbliższym cyklu. Zachowano kompletność 15/15, pełny przegląd co sześć godzin i archiwum INSERT-only.

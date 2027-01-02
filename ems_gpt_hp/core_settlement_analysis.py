@@ -10,7 +10,9 @@ import time
 
 from .core_replay_archive import _strict_json
 from .core_settlement import (
-    ARCHIVE, CONTRACT, LAG, settlement_supported, MONEY_METHOD, RECOVERED_METHOD, economic_quality, recovered_economics, recovered_totals, PROCESSES, Q, Missing, digest, need, number, same,
+    ARCHIVE, CONTRACT, LAG, SLOTS, settlement_supported, MONEY_METHOD, RECOVERED_METHOD,
+    economic_quality, recovered_economics, recovered_totals, PROCESSES, Q, Missing, digest,
+    need, number, same, coverage_stamps, classify_coverage, classify_daily_coverage,
 )
 from .learning_store import Store
 from .weather_shadow import now, sql, utc, read_utc
@@ -188,7 +190,7 @@ def summarize_window(rows, start, end, zone):
 
 class SettlementAnalysisStore(Store):
     """SELECT only, existing archive, one consistent snapshot, bounded raw pages."""
-    def read_window(self, start, end, zone, stop, *, monotonic=time.monotonic):
+    def read_window(self, start, end, zone, stop, *, monotonic=time.monotonic, rejections=None):
         window_grid(start, end)
         rows, after, seen_bytes = [], start - Q, 0
         deadline = monotonic() + BUDGET_SECONDS
@@ -220,16 +222,25 @@ class SettlementAnalysisStore(Store):
                     after = metric["stamp"]
                 if len(page) < PAGE:
                     break
+            if rejections is not None:
+                budget()
+                headers = coverage_stamps(c, SLOTS, start, end)
         budget()
         result = summarize_window(rows, start, end, zone)
+        if rejections is not None:
+            # Use these verified archive rows as the accepted set for both views.
+            archived = {r["stamp"] for r in rows}
+            result["collector_coverage"] = classify_coverage(start, end, headers, archived, rejections)
+            result["collector_coverage_days"] = classify_daily_coverage(start, end, headers, archived, rejections, zone)
         budget()
         return dict(result, evidence_bytes=seen_bytes)
 
 
 class SettlementAnalysisWorker:
-    def __init__(self, enabled, store, status, stop, zone, *, clock=now, monotonic=time.monotonic):
+    def __init__(self, enabled, store, status, stop, zone, *, settlement_snapshot, clock=now, monotonic=time.monotonic):
         self.enabled, self.store, self.status, self.stop, self.zone = enabled, store, status, stop, zone
-        self.clock, self.monotonic, self.next = clock, monotonic, None
+        self.settlement_snapshot = settlement_snapshot
+        self.clock, self.monotonic, self.last_window_end = clock, monotonic, None
         self.publish(dict(state="WAITING" if enabled else "DISABLED"))
 
     def publish(self, report):
@@ -239,15 +250,24 @@ class SettlementAnalysisWorker:
 
     def tick(self):
         at = utc(self.clock())
-        if not self.enabled or self.stop.is_set() or self.next is not None and at < self.next:
+        if not self.enabled or self.stop.is_set():
             return
-        self.next = at + timedelta(seconds=INTERVAL)
         end = end_at(at)
+        if self.last_window_end is not None and end <= self.last_window_end:
+            return
+        settlement = self.settlement_snapshot()
+        if settlement is None:
+            return
+        start, collected_end, collector_checked_at, rejections = settlement
+        if collected_end != end or start != end - WINDOW:
+            return
+        self.last_window_end = end
         t = self.monotonic()
         try:
-            result = self.store.read_window(end-WINDOW, end, self.zone, self.stop, monotonic=self.monotonic)
+            result = self.store.read_window(start, end, self.zone, self.stop,
+                monotonic=self.monotonic, rejections=rejections)
             state = "COMPLETE" if result["complete_window"] else "PARTIAL" if result["accepted_slots"] else "NO_DATA"
-            self.publish(dict(state=state, checked_at_utc=at,
+            self.publish(dict(state=state, checked_at_utc=at, collector_checked_at_utc=collector_checked_at,
                               elapsed_ms=round((self.monotonic()-t)*1000, 1), **result))
         except Missing as exc:
             self.publish(dict(state="UNAVAILABLE", checked_at_utc=at, reason=str(exc)))

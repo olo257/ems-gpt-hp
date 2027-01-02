@@ -120,7 +120,10 @@ class SettlementMariaDB(unittest.TestCase):
         self.assertEqual(store.headers_for([start]),[])
         self.assertEqual(store.summary(start,end)["accepted_slots"],1)
         # 0.5.10 reads the existing archive through the same minimally scoped account.
-        analysis=SettlementAnalysisStore(conf).read_window(end-WINDOW,end,ZoneInfo("Europe/Warsaw"),Event())
+        analysis=SettlementAnalysisStore(conf).read_window(end-WINDOW,end,ZoneInfo("Europe/Warsaw"),Event(),
+            rejections={start:("MINUTE_COVERAGE",14)})
+        self.assertEqual(analysis["collector_coverage"]["archived_slots"],analysis["accepted_slots"])
+        self.assertEqual(analysis["collector_coverage"]["rejected_slots"],0)
         self.assertEqual(analysis["accepted_slots"],1)
         self.assertEqual(analysis["recovered_slots"],1)
         self.assertFalse(analysis["complete_window"])

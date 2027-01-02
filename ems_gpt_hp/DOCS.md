@@ -393,12 +393,16 @@ uniemożliwiają traktowanie różnicy salda jako oszczędności. Core bez zmian
 
 ### Analiza rozliczeń 0.5.10 — 7 × 24 h shadow
 
-Gdy `core_settlement_enabled: true`, drugi, niezależny wątek czyta wyłącznie
-istniejącą tabelę archiwum rozliczeń. Brak nowych opcji, DDL, uprawnień,
-INSERT/UPDATE i zmian w kolektorze rozliczeń. Odczyt co 15 minut:
-jedna migawka REPEATABLE READ, strony po 96 kwadransów, najwyżej 672 poprawne
-kwadranse, 64 KiB na wiersz, 16 MiB łącznie, kontrola budżetu 12 s pomiędzy
-odczytami i rekordami (nie jest to twardy limit czasu oczekiwania na MariaDB).
+Gdy `core_settlement_enabled: true`, wątek raportu czeka na zakończenie
+pierwszego cyklu kolektora dla nowego zamkniętego kwadransa. Raport powstaje
+raz na takie okno. Koszty i kompletność korzystają z tych samych zweryfikowanych
+wierszy archiwum, a nagłówki Core są odczytywane w tej samej migawce SQL.
+Powody odrzuceń pochodzą z zakończonego cyklu kolektora. Kolejne zapisy trafią
+do następnego raportu.
+
+Odczyt pobiera najwyżej 672 poprawne kwadranse w partiach po 96. Limit wynosi
+64 KiB na wiersz i 16 MiB na raport. Budżet 12 s jest sprawdzany pomiędzy
+odczytami i rekordami.
 Weryfikacja SHA-256, tożsamości slotu i partii, metody rozliczenia, 15
 minut, energii, ceny i sum kosztów. Niewiarygodny rekord lub błąd odczytu
 unieważnia raport, nie modyfikuje kolektora ani archiwum.
